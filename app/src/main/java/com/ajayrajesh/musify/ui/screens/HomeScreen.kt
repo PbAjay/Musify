@@ -1,5 +1,11 @@
 package com.ajayrajesh.musify.ui.screens
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,14 +28,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -40,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -50,7 +56,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.ajayrajesh.musify.R
-import com.ajayrajesh.musify.model.CuratedMix
 import com.ajayrajesh.musify.model.Song
 import com.ajayrajesh.musify.ui.theme.MusifyAccent
 import com.ajayrajesh.musify.ui.theme.MusifyBackground
@@ -68,6 +73,8 @@ fun HomeScreen(
 ) {
     val homeSections by vm.homeSections.collectAsState()
     val isLoading by vm.isLoadingHome.collectAsState()
+    val isLoadingMore by vm.isLoadingMoreHome.collectAsState()
+    val hasMoreMixes by vm.hasMoreHomeMixes.collectAsState()
     val settings by vm.settings.collectAsState()
 
     val moods = listOf(
@@ -77,7 +84,10 @@ fun HomeScreen(
         "Malayalam 2026",
         "Tamil 2026",
         "Top 2026",
-        "Chill Lo-Fi"
+        "Melody",
+        "Phonk & Gym",
+        "Chill Lo-Fi",
+        "Hindi Hits"
     )
     var selectedMood by remember { mutableStateOf("All") }
 
@@ -90,8 +100,9 @@ fun HomeScreen(
                 )
             )
             .statusBarsPadding(),
-        contentPadding = PaddingValues(bottom = 26.dp)
+        contentPadding = PaddingValues(bottom = 28.dp)
     ) {
+        // Clean Brand Header (Top-right Search icon removed as requested)
         item {
             Row(
                 modifier = Modifier
@@ -102,8 +113,9 @@ fun HomeScreen(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Image(
-                        painter = painterResource(id = R.drawable.ic_musify_logo),
+                        painter = painterResource(id = R.drawable.musify_logo),
                         contentDescription = "Musify",
+                        contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .size(40.dp)
                             .clip(RoundedCornerShape(11.dp))
@@ -126,7 +138,7 @@ fun HomeScreen(
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "${settings.spatialAudioMode.shortBadge} • Lossless DSP",
+                                text = settings.spatialAudioMode.shortBadge,
                                 color = MusifyTextMuted,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -135,19 +147,15 @@ fun HomeScreen(
                     }
                 }
 
-                Row {
-                    IconButton(onClick = onOpenSearch) {
-                        Icon(Icons.Rounded.Search, contentDescription = "Search", tint = Color.White)
-                    }
-                    IconButton(onClick = {
-                        vm.loadPersonalizedHome(if (selectedMood == "All") null else selectedMood)
-                    }) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = Color.White)
-                    }
+                IconButton(onClick = {
+                    vm.loadPersonalizedHome(if (selectedMood == "All") null else selectedMood)
+                }) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = Color.White)
                 }
             }
         }
 
+        // Category Filter Pills
         item {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 18.dp),
@@ -177,47 +185,13 @@ fun HomeScreen(
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(16.dp))
         }
 
-        if (selectedMood == "All") {
-            item {
-                Column(modifier = Modifier.padding(horizontal = 18.dp)) {
-                    vm.curatedMixes.chunked(2).forEach { pair ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 9.dp),
-                            horizontalArrangement = Arrangement.spacedBy(9.dp)
-                        ) {
-                            pair.forEach { mix ->
-                                CuratedMixTile(
-                                    mix = mix,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { vm.playCuratedMix(mix, onOpenPlayer) }
-                                )
-                            }
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(14.dp))
-            }
-        }
-
+        // Animated Shimmer Loading Skeleton OR 22+ Spotify-Style Carousels
         if (isLoading) {
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(220.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(color = MusifyAccent)
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text("Loading 2026 hits & curated mixes...", color = MusifyTextMuted)
-                    }
-                }
+            items(3) {
+                ShimmerCarouselPlaceholder()
             }
         } else {
             items(homeSections) { section ->
@@ -252,54 +226,119 @@ fun HomeScreen(
                     }
                 }
             }
+
+            if (selectedMood == "All" && hasMoreMixes) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isLoadingMore) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.padding(vertical = 12.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    color = MusifyAccent,
+                                    strokeWidth = 2.5.dp,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text("Loading more AI & 2026 mixes...", color = MusifyTextMuted, fontSize = 13.sp)
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = { vm.loadMoreHomeMixes() },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    "Explore More Mixes (${homeSections.size} loaded)",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun CuratedMixTile(
-    mix: CuratedMix,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    val accent = Color(mix.accentHex)
-    Row(
-        modifier = modifier
-            .height(58.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(MusifySurfaceElevated)
-            .clickable { onClick() },
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+private fun ShimmerCarouselPlaceholder() {
+    val transition = rememberInfiniteTransition(label = "shimmer")
+    val translate by transition.animateFloat(
+        initialValue = -300f,
+        targetValue = 900f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1250, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "shimmerOffset"
+    )
+    val brush = Brush.linearGradient(
+        colors = listOf(
+            Color(0xFF171724),
+            Color(0xFF2B2444),
+            Color(0xFF171724)
+        ),
+        start = Offset(translate, 0f),
+        end = Offset(translate + 320f, 180f)
+    )
+
+    Column(modifier = Modifier.padding(bottom = 22.dp)) {
         Box(
             modifier = Modifier
-                .size(58.dp)
-                .background(
-                    Brush.linearGradient(
-                        listOf(accent, accent.copy(alpha = 0.45f))
-                    )
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.PlayArrow,
-                contentDescription = mix.title,
-                tint = Color.White,
-                modifier = Modifier.size(26.dp)
-            )
-        }
-        Text(
-            text = mix.title,
-            color = Color.White,
-            fontWeight = FontWeight.Bold,
-            fontSize = 12.sp,
-            lineHeight = 15.sp,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 9.dp)
+                .padding(horizontal = 18.dp)
+                .width(190.dp)
+                .height(20.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(brush)
         )
+        Spacer(modifier = Modifier.height(6.dp))
+        Box(
+            modifier = Modifier
+                .padding(horizontal = 18.dp)
+                .width(130.dp)
+                .height(12.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(brush)
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.padding(horizontal = 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            repeat(3) {
+                Column(modifier = Modifier.width(148.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .size(148.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(brush)
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(115.dp)
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(brush)
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(78.dp)
+                            .height(11.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(brush)
+                    )
+                }
+            }
+        }
     }
 }
 

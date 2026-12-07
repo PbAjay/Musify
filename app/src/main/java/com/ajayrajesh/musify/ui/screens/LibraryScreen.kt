@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -41,10 +42,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.ajayrajesh.musify.model.Playlist
+import com.ajayrajesh.musify.model.Song
 import com.ajayrajesh.musify.ui.theme.MusifyAccent
 import com.ajayrajesh.musify.ui.theme.MusifyBackground
 import com.ajayrajesh.musify.ui.theme.MusifyMagenta
@@ -60,7 +66,12 @@ fun LibraryScreen(
 ) {
     val likedSongs by vm.likedSongs.collectAsState()
     val playlists by vm.playlists.collectAsState()
+    val history by vm.history.collectAsState()
     val tasteProfile by vm.tasteProfile.collectAsState()
+
+    val recentSongs = remember(history) {
+        history.map { it.song }.distinctBy { it.id }.take(12)
+    }
 
     var showCreateDialog by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
@@ -163,10 +174,10 @@ fun LibraryScreen(
             }
             else -> {
                 LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                     contentPadding = PaddingValues(bottom = 24.dp)
                 ) {
-                    // Liked Songs Card
+                    // Liked Songs Card with real cover art collage when songs exist
                     item {
                         Row(
                             modifier = Modifier
@@ -176,15 +187,27 @@ fun LibraryScreen(
                                     Brush.horizontalGradient(listOf(MusifyAccent, MusifyMagenta))
                                 )
                                 .clickable { showLikedView = true }
-                                .padding(16.dp),
+                                .padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Favorite,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(32.dp)
-                            )
+                            if (likedSongs.isNotEmpty()) {
+                                PlaylistArtworkCollage(songs = likedSongs, size = 54.dp)
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(54.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color.White.copy(alpha = 0.18f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Favorite,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
+                            }
                             Spacer(modifier = Modifier.width(14.dp))
                             Column {
                                 Text(
@@ -195,9 +218,62 @@ fun LibraryScreen(
                                 )
                                 Text(
                                     "${likedSongs.size} songs saved",
-                                    color = Color.White.copy(alpha = 0.85f),
+                                    color = Color.White.copy(alpha = 0.88f),
                                     fontSize = 13.sp
                                 )
+                            }
+                        }
+                    }
+
+                    // Recently Played Visual Artwork Strip
+                    if (recentSongs.isNotEmpty()) {
+                        item {
+                            Column {
+                                Text(
+                                    "Recently Played",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 17.sp
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    items(recentSongs) { song ->
+                                        Column(
+                                            modifier = Modifier
+                                                .width(114.dp)
+                                                .clickable {
+                                                    vm.playSong(song, recentSongs)
+                                                    onOpenPlayer()
+                                                }
+                                        ) {
+                                            AsyncImage(
+                                                model = song.thumbnailUrl,
+                                                contentDescription = song.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(114.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(MusifySurface)
+                                            )
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(
+                                                text = song.title,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 13.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = song.artist,
+                                                color = MusifyTextMuted,
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -236,14 +312,6 @@ fun LibraryScreen(
                                     fontWeight = FontWeight.Medium
                                 )
                             }
-                            if (tasteProfile.topGenres.isNotEmpty()) {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    "Favorite Vibes: ${tasteProfile.topGenres.take(4).joinToString(", ") { it.first }}",
-                                    color = MusifyAccent,
-                                    fontSize = 13.sp
-                                )
-                            }
                         }
                     }
 
@@ -267,7 +335,7 @@ fun LibraryScreen(
                                     .padding(20.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text("Tap + to create your first personal playlist", color = MusifyTextMuted)
+                                Text("Tap + to create your first playlist", color = MusifyTextMuted)
                             }
                         }
                     } else {
@@ -278,18 +346,10 @@ fun LibraryScreen(
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(MusifySurface)
                                     .clickable { openedPlaylist = pl }
-                                    .padding(14.dp),
+                                    .padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(MusifySurfaceElevated),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = MusifyAccent)
-                                }
+                                PlaylistArtworkCollage(songs = pl.songs, size = 56.dp)
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(pl.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
@@ -334,5 +394,54 @@ fun LibraryScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun PlaylistArtworkCollage(songs: List<Song>, size: Dp) {
+    val urls = songs.mapNotNull { it.thumbnailUrl.takeIf { url -> url.isNotBlank() } }.distinct()
+    val shape = RoundedCornerShape(12.dp)
+
+    when {
+        urls.size >= 4 -> {
+            val half = size / 2
+            Column(
+                modifier = Modifier
+                    .size(size)
+                    .clip(shape)
+                    .background(MusifySurfaceElevated)
+            ) {
+                Row {
+                    AsyncImage(model = urls[0], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(half))
+                    AsyncImage(model = urls[1], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(half))
+                }
+                Row {
+                    AsyncImage(model = urls[2], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(half))
+                    AsyncImage(model = urls[3], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(half))
+                }
+            }
+        }
+        urls.isNotEmpty() -> {
+            AsyncImage(
+                model = urls.first(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(size)
+                    .clip(shape)
+                    .background(MusifySurfaceElevated)
+            )
+        }
+        else -> {
+            Box(
+                modifier = Modifier
+                    .size(size)
+                    .clip(shape)
+                    .background(MusifySurfaceElevated),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = MusifyAccent)
+            }
+        }
     }
 }
