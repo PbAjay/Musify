@@ -59,8 +59,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private val _isLoadingHome = MutableStateFlow(true)
     val isLoadingHome: StateFlow<Boolean> = _isLoadingHome.asStateFlow()
 
-    private val _mixCoverMap = MutableStateFlow>(emptyMap())
-    val mixCoverMap: StateFlow> = _mixCoverMap.asStateFlow()
+    private val _mixCoverMap = MutableStateFlow<Map<String, String>>(emptyMap())
+    val mixCoverMap: StateFlow<Map<String, String>> = _mixCoverMap.asStateFlow()
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
