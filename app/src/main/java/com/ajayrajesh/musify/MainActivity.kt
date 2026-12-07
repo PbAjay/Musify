@@ -1,0 +1,239 @@
+package com.ajayrajesh.musify
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.ajayrajesh.musify.ui.components.MiniPlayer
+import com.ajayrajesh.musify.ui.components.NowPlayingSheet
+import com.ajayrajesh.musify.ui.components.SplashScreen
+import com.ajayrajesh.musify.ui.screens.HomeScreen
+import com.ajayrajesh.musify.ui.screens.LibraryScreen
+import com.ajayrajesh.musify.ui.screens.SearchScreen
+import com.ajayrajesh.musify.ui.screens.SettingsScreen
+import com.ajayrajesh.musify.ui.theme.MusifyAccent
+import com.ajayrajesh.musify.ui.theme.MusifyBackground
+import com.ajayrajesh.musify.ui.theme.MusifySurface
+import com.ajayrajesh.musify.ui.theme.MusifyTextMuted
+import com.ajayrajesh.musify.ui.theme.MusifyTheme
+import com.ajayrajesh.musify.viewmodel.MusifyViewModel
+import kotlinx.coroutines.delay
+
+class MainActivity : ComponentActivity() {
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* Permission result handled gracefully */ }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        requestNotificationPermissionIfNeeded()
+
+        setContent {
+            MusifyTheme {
+                MusifyRootApp()
+            }
+        }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+}
+
+private data class NavTab(val label: String, val icon: ImageVector)
+
+@Composable
+fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
+    var showSplash by remember { mutableStateOf(true) }
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var showNowPlaying by remember { mutableStateOf(false) }
+
+    val playerState by vm.playerState.collectAsState()
+    val snackbarMessage by vm.snackbarMessage.collectAsState()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(Unit) {
+        delay(2100L)
+        showSplash = false
+    }
+
+    LaunchedEffect(snackbarMessage) {
+        snackbarMessage?.let { msg ->
+            snackbarHostState.showSnackbar(msg)
+            vm.clearSnackbar()
+        }
+    }
+
+    val tabs = remember {
+        listOf(
+            NavTab("Home", Icons.Rounded.Home),
+            NavTab("Search", Icons.Rounded.Search),
+            NavTab("Library", Icons.Rounded.LibraryMusic),
+            NavTab("Settings", Icons.Rounded.Settings)
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MusifyBackground)
+    ) {
+        Scaffold(
+            containerColor = MusifyBackground,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            bottomBar = {
+                Column(
+                    modifier = Modifier
+                        .background(Color(0xF50B0B12))
+                        .navigationBarsPadding()
+                ) {
+                    AnimatedVisibility(
+                        visible = playerState.currentSong != null,
+                        enter = fadeIn(),
+                        exit = fadeOut()
+                    ) {
+                        playerState.currentSong?.let { song ->
+                            MiniPlayer(
+                                song = song,
+                                isPlaying = playerState.isPlaying,
+                                isLoading = playerState.isLoadingStream,
+                                progress = if (playerState.durationMs > 0) {
+                                    (playerState.positionMs.toFloat() / playerState.durationMs.toFloat()).coerceIn(0f, 1f)
+                                } else 0f,
+                                onTogglePlay = { vm.togglePlayPause() },
+                                onNext = { vm.skipNext() },
+                                onClick = { showNowPlaying = true }
+                            )
+                        }
+                    }
+
+                    NavigationBar(
+                        containerColor = Color.Transparent,
+                        tonalElevation = 0.dp
+                    ) {
+                        tabs.forEachIndexed { index, tab ->
+                            val selected = selectedTab == index
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { selectedTab = index },
+                                icon = {
+                                    Icon(
+                                        imageVector = tab.icon,
+                                        contentDescription = tab.label
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = tab.label,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = Color.White,
+                                    selectedTextColor = Color.White,
+                                    unselectedIconColor = MusifyTextMuted,
+                                    unselectedTextColor = MusifyTextMuted,
+                                    indicatorColor = MusifyAccent.copy(alpha = 0.22f)
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                Crossfade(targetState = selectedTab, label = "tabCrossfade") { tab ->
+                    when (tab) {
+                        0 -> HomeScreen(
+                            vm = vm,
+                            onOpenSearch = { selectedTab = 1 },
+                            onOpenPlayer = { showNowPlaying = true }
+                        )
+                        1 -> SearchScreen(
+                            vm = vm,
+                            onOpenPlayer = { showNowPlaying = true }
+                        )
+                        2 -> LibraryScreen(
+                            vm = vm,
+                            onOpenPlayer = { showNowPlaying = true }
+                        )
+                        3 -> SettingsScreen(vm = vm)
+                    }
+                }
+            }
+        }
+
+        if (showNowPlaying && playerState.currentSong != null) {
+            NowPlayingSheet(
+                vm = vm,
+                onDismiss = { showNowPlaying = false }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showSplash,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            SplashScreen()
+        }
+    }
+}
