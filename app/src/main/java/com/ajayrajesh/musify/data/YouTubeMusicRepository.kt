@@ -134,7 +134,7 @@ class YouTubeMusicRepository {
             val info = StreamInfo.getInfo(ServiceList.YouTube, targetUrl)
             val bestAudio = pickBestAudioStream(info.audioStreams, quality) ?: return@withContext null
 
-            val rawDesc = runCatching { info.description?.content() ?: "" }.getOrDefault("")
+            val rawDesc = runCatching { info.description?.content ?: "" }.getOrDefault("")
             val credits = parseCredits(
                 title = cleanTrackTitle(info.name ?: song.title),
                 artist = cleanArtistName(info.uploaderName ?: song.artist),
