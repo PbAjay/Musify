@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Favorite
@@ -55,7 +56,6 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.ajayrajesh.musify.model.Playlist
 import com.ajayrajesh.musify.model.Song
-import com.ajayrajesh.musify.model.WrappedPeriod
 import com.ajayrajesh.musify.ui.theme.MusifyAccent
 import com.ajayrajesh.musify.ui.theme.MusifyBackground
 import com.ajayrajesh.musify.ui.theme.MusifyEmerald
@@ -69,12 +69,14 @@ import com.ajayrajesh.musify.viewmodel.MusifyViewModel
 fun LibraryScreen(
     vm: MusifyViewModel,
     onOpenPlayer: () -> Unit,
-    onOpenWrapped: (WrappedPeriod) -> Unit
+    onOpenStats: () -> Unit,
+    onOpenWrappedStory: () -> Unit
 ) {
     val likedSongs by vm.likedSongs.collectAsState()
     val playlists by vm.playlists.collectAsState()
     val history by vm.history.collectAsState()
     val tasteProfile by vm.tasteProfile.collectAsState()
+    val wrappedSnapshot by vm.wrappedSnapshot.collectAsState()
 
     var showCreateDialog by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
@@ -92,7 +94,7 @@ fun LibraryScreen(
             .statusBarsPadding()
             .padding(horizontal = 16.dp)
     ) {
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(Modifier.height(10.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -128,7 +130,7 @@ fun LibraryScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(Modifier.height(10.dp))
 
         when {
             showLikedView -> {
@@ -193,19 +195,10 @@ fun LibraryScreen(
                                 size = 62.dp,
                                 isLikedBadge = true
                             )
-                            Spacer(modifier = Modifier.width(14.dp))
+                            Spacer(Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    "Liked Songs",
-                                    color = Color.White,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 17.sp
-                                )
-                                Text(
-                                    "Playlist • ${likedSongs.size} songs",
-                                    color = MusifyTextMuted,
-                                    fontSize = 13.sp
-                                )
+                                Text("Liked Songs", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                                Text("Playlist • ${likedSongs.size} songs", color = MusifyTextMuted, fontSize = 13.sp)
                             }
                             if (likedSongs.isNotEmpty()) {
                                 Box(
@@ -231,10 +224,8 @@ fun LibraryScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(
-                                    Brush.horizontalGradient(listOf(Color(0xFF28124B), Color(0xFF171326)))
-                                )
-                                .clickable { onOpenWrapped(WrappedPeriod.WEEKLY) }
+                                .background(MusifySurface)
+                                .clickable { onOpenStats() }
                                 .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -243,42 +234,53 @@ fun LibraryScreen(
                                     model = topArt,
                                     contentDescription = "Listening Stats",
                                     contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(56.dp)
-                                        .clip(CircleShape)
+                                    modifier = Modifier.size(54.dp).clip(CircleShape)
                                 )
                             } else {
                                 Box(
-                                    modifier = Modifier
-                                        .size(56.dp)
-                                        .clip(CircleShape)
-                                        .background(MusifyAccent.copy(alpha = 0.25f)),
+                                    modifier = Modifier.size(54.dp).clip(CircleShape).background(MusifySurfaceElevated),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Rounded.BarChart, contentDescription = null, tint = MusifyEmerald, modifier = Modifier.size(28.dp))
+                                    Icon(Icons.Rounded.BarChart, contentDescription = null, tint = MusifyEmerald, modifier = Modifier.size(26.dp))
                                 }
                             }
-                            Spacer(modifier = Modifier.width(14.dp))
+                            Spacer(Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    "Listening Stats & Wrapped",
-                                    color = Color.White,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 16.sp
-                                )
+                                Text("Listening stats", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
                                 Text(
                                     "${tasteProfile.totalPlays} plays • ${tasteProfile.totalMinutesListened} min listened",
                                     color = MusifyEmerald,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
-                                if (tasteProfile.topArtists.isNotEmpty()) {
+                            }
+                        }
+                    }
+
+                    if (wrappedSnapshot.isTemporarySeason) {
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Brush.horizontalGradient(listOf(Color(0xFF3B0764), Color(0xFF831843))))
+                                    .clickable { onOpenWrappedStory() }
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(54.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.3f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MusifyEmerald, modifier = Modifier.size(26.dp))
+                                }
+                                Spacer(Modifier.width(14.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("${wrappedSnapshot.year} Wrapped", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
                                     Text(
-                                        "Top: ${tasteProfile.topArtists.take(3).joinToString(", ") { it.first }}",
-                                        color = MusifyTextMuted,
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        "Seasonal highlight • Vibe: ${wrappedSnapshot.dominantVibe}",
+                                        color = Color.White.copy(alpha = 0.8f),
+                                        fontSize = 12.sp
                                     )
                                 }
                             }
@@ -287,12 +289,7 @@ fun LibraryScreen(
 
                     if (recentPlayed.isNotEmpty()) {
                         item {
-                            Text(
-                                "Recently played",
-                                color = Color.White,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 17.sp
-                            )
+                            Text("Recently played", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
                         }
                         item {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -309,27 +306,11 @@ fun LibraryScreen(
                                             model = song.thumbnailUrl,
                                             contentDescription = song.title,
                                             contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .size(108.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(MusifySurfaceElevated)
+                                            modifier = Modifier.size(108.dp).clip(RoundedCornerShape(10.dp)).background(MusifySurfaceElevated)
                                         )
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        Text(
-                                            song.title,
-                                            color = Color.White,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            song.artist,
-                                            color = MusifyTextMuted,
-                                            fontSize = 11.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(song.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(song.artist, color = MusifyTextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                             }
@@ -337,12 +318,7 @@ fun LibraryScreen(
                     }
 
                     item {
-                        Text(
-                            "Playlists (${playlists.size})",
-                            color = Color.White,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 17.sp
-                        )
+                        Text("Playlists (${playlists.size})", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
                     }
 
                     if (playlists.isEmpty()) {
@@ -370,12 +346,8 @@ fun LibraryScreen(
                                     .padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                PlaylistCoverCollage(
-                                    songs = pl.songs,
-                                    size = 58.dp,
-                                    isLikedBadge = false
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
+                                PlaylistCoverCollage(songs = pl.songs, size = 58.dp, isLikedBadge = false)
+                                Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(pl.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                                     Text("Playlist • ${pl.songs.size} tracks", color = MusifyTextMuted, fontSize = 12.sp)
@@ -446,12 +418,8 @@ private fun PlaylistDetailView(
                     .padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                PlaylistCoverCollage(
-                    songs = songs,
-                    size = 92.dp,
-                    isLikedBadge = isLikedCollection
-                )
-                Spacer(modifier = Modifier.width(14.dp))
+                PlaylistCoverCollage(songs = songs, size = 92.dp, isLikedBadge = isLikedCollection)
+                Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black, maxLines = 2)
                     Text(subtitle, color = MusifyTextMuted, fontSize = 13.sp)
@@ -473,17 +441,10 @@ private fun PlaylistDetailView(
 
         if (songs.isEmpty()) {
             item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 48.dp),
-                    contentAlignment = Alignment.Center
-                ) {
+                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
                     Text(
-                        if (isLikedCollection)
-                            "Tap '+' or the heart on any song to save it here."
-                        else
-                            "No songs yet. Open the 3-dot menu on any playing song to add it here.",
+                        if (isLikedCollection) "Tap '+' or the heart on any song to save it here."
+                        else "No songs yet. Open the 3-dot menu on any playing song to add it here.",
                         color = MusifyTextMuted,
                         fontSize = 14.sp
                     )
@@ -503,11 +464,7 @@ private fun PlaylistDetailView(
 }
 
 @Composable
-fun PlaylistCoverCollage(
-    songs: List<Song>,
-    size: Dp,
-    isLikedBadge: Boolean
-) {
+fun PlaylistCoverCollage(songs: List<Song>, size: Dp, isLikedBadge: Boolean) {
     val thumbs = songs.mapNotNull { it.thumbnailUrl.takeIf { url -> url.isNotBlank() } }.distinct()
 
     Box(
@@ -526,42 +483,17 @@ fun PlaylistCoverCollage(
             thumbs.size >= 4 -> {
                 Column(modifier = Modifier.fillMaxSize()) {
                     Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        AsyncImage(
-                            model = thumbs[0],
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.weight(1f).fillMaxHeight()
-                        )
-                        AsyncImage(
-                            model = thumbs[1],
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.weight(1f).fillMaxHeight()
-                        )
+                        AsyncImage(model = thumbs[0], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight())
+                        AsyncImage(model = thumbs[1], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight())
                     }
                     Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        AsyncImage(
-                            model = thumbs[2],
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.weight(1f).fillMaxHeight()
-                        )
-                        AsyncImage(
-                            model = thumbs[3],
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.weight(1f).fillMaxHeight()
-                        )
+                        AsyncImage(model = thumbs[2], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight())
+                        AsyncImage(model = thumbs[3], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight())
                     }
                 }
             }
             thumbs.isNotEmpty() -> {
-                AsyncImage(
-                    model = thumbs.first(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
+                AsyncImage(model = thumbs.first(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             }
             else -> {
                 Icon(
