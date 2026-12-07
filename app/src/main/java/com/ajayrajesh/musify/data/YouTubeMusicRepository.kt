@@ -34,7 +34,6 @@ class YouTubeMusicRepository {
         val query = rawQuery.trim()
         if (query.isBlank()) return@withContext emptyList()
 
-        // If user pasted a direct YouTube / YouTube Music link, resolve it directly as audio!
         if (isYouTubeUrl(query)) {
             val direct = resolveSongFromUrl(query)
             return@withContext if (direct != null) listOf(direct) else emptyList()
@@ -42,7 +41,6 @@ class YouTubeMusicRepository {
 
         val songs = mutableListOf<Song>()
 
-        // 1. Primary: YouTube Music SONGS-only filter (pure music, filters out non-music videos)
         try {
             val service = ServiceList.YouTube
             val qh = service.searchQHFactory.fromQuery(
@@ -57,15 +55,12 @@ class YouTubeMusicRepository {
                 .map { item -> item.toSong(query) }
             songs.addAll(items)
         } catch (_: Exception) {
-            // Fall through to backup filters
         }
 
-        // 2. Optional YouTube Data API v3 Music Category (videoCategoryId=10) if user added API key
         if (songs.isEmpty() && optionalApiKey.isNotBlank()) {
             songs.addAll(searchViaYouTubeDataApi(query, optionalApiKey))
         }
 
-        // 3. Fallback: YouTube Music Videos filter with strict music duration filter
         if (songs.isEmpty()) {
             try {
                 val service = ServiceList.YouTube
@@ -81,7 +76,6 @@ class YouTubeMusicRepository {
                     .map { item -> item.toSong(query) }
                 songs.addAll(items)
             } catch (_: Exception) {
-                // Keep empty
             }
         }
 
@@ -131,7 +125,6 @@ class YouTubeMusicRepository {
     ): ResolvedAudio? = withContext(Dispatchers.IO) {
         val cacheKey = "${song.id}_${quality.name}"
         val cached = streamCache[cacheKey]
-        // Reuse cached audio stream URL for up to 25 minutes for instant playback
         if (cached != null && (System.currentTimeMillis() - cached.first) < 25 * 60 * 1000L) {
             return@withContext cached.second
         }
@@ -206,9 +199,11 @@ class YouTubeMusicRepository {
         val valid = streams.filter { it.isUrl && it.content.isNotBlank() }
         if (valid.isEmpty()) return null
 
-        // Prefer M4A/MP4A or WEBM/OPUS for seamless ExoPlayer playback
         return when (quality) {
-            AudioQuality.HIGH -> valid.maxByOrNull { it.averageBitrate }
+            AudioQuality.HIGH -> valid.maxWithOrNull(
+                compareBy<AudioStream> { it.averageBitrate }
+                    .thenBy { if (it.format?.name?.contains("M4A", true) == true) 1 else 0 }
+            )
             AudioQuality.BALANCED -> valid.minByOrNull { kotlin.math.abs(it.averageBitrate - 128) }
             AudioQuality.SAVER -> valid.minByOrNull { kotlin.math.abs(it.averageBitrate - 64) }
         }
@@ -222,44 +217,59 @@ class YouTubeMusicRepository {
         viewCount: Long,
         uploadDate: String
     ): TrackCredits {
-        val lines = description.lines().map { it.trim() }
+        val normalized = description
+            .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
+            .replace(Regex("<[^>]+>"), "")
+            .replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
 
-        fun findCredit(vararg prefixes: String): String {
+        val lines = normalized.lines().map { it.trim() }.filter { it.isNotBlank() }
+
+        fun findCredit(vararg keys: String): String {
+            val found = mutableListOf<String>()
             for (line in lines) {
-                for (prefix in prefixes) {
-                    if (line.startsWith(prefix, ignoreCase = true)) {
-                        val value = line.substringAfter(":").trim()
-                        if (value.isNotBlank()) return value
-                    }
+                val colonIdx = line.indexOf(':')
+                if (colonIdx <= 0) continue
+                val rolePart = line.substring(0, colonIdx).trim()
+                val valuePart = line.substring(colonIdx + 1).trim()
+                if (valuePart.isBlank()) continue
+                if (keys.any { rolePart.contains(it, ignoreCase = true) }) {
+                    found.add(valuePart)
                 }
             }
-            return "Not listed"
+            return found.distinct().joinToString(", ").ifBlank { "Not listed" }
         }
 
         val labelLine = lines.firstOrNull { it.startsWith("Provided to YouTube by", ignoreCase = true) }
             ?.substringAfter("by", "")
             ?.trim()
             ?.takeIf { it.isNotBlank() }
+            ?: lines.firstOrNull { it.startsWith("℗") }
+                ?.removePrefix("℗")
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
             ?: "YouTube Music"
 
-        val releaseLine = lines.firstOrNull { it.startsWith("Released on:", ignoreCase = true) }
+        val rawRelease = lines.firstOrNull { it.startsWith("Released on:", ignoreCase = true) }
             ?.substringAfter(":", "")
             ?.trim()
             ?.takeIf { it.isNotBlank() }
             ?: uploadDate
+        val cleanRelease = rawRelease.substringBefore("T").trim()
 
         return TrackCredits(
             title = title,
             artist = artist,
-            composer = findCredit("Composer:", "Music:", "Music Director:", "Music by:"),
-            lyricist = findCredit("Lyricist:", "Lyrics:", "Writer:", "Lyrics by:"),
-            producer = findCredit("Producer:", "Music Producer:", "Arranged by:"),
+            composer = findCredit("Composer", "Music Director", "Music by", "Music"),
+            lyricist = findCredit("Lyricist", "Lyrics by", "Lyrics", "Writer"),
+            producer = findCredit("Producer", "Music Producer", "Arranged by", "Mastering", "Mixing"),
             label = labelLine,
-            releaseDate = releaseLine,
+            releaseDate = cleanRelease,
             audioCodec = audioStream.format?.name ?: "AAC / OPUS",
             bitrateKbps = if (audioStream.averageBitrate > 0) audioStream.averageBitrate else 128,
             viewCount = viewCount,
-            rawDescription = description.take(600)
+            rawDescription = normalized.take(600)
         )
     }
 
@@ -316,9 +326,9 @@ class YouTubeMusicRepository {
     private fun extractTags(title: String, artist: String, query: String): List<String> {
         val combined = "$title $artist $query".lowercase()
         val knownGenres = listOf(
-            "malayalam", "hindi", "tamil", "lofi", "lo-fi", "phonk", "hip hop", "rap",
+            "malayalam", "hindi", "tamil", "anirudh", "lofi", "lo-fi", "phonk", "hip hop", "rap",
             "pop", "rock", "edm", "chill", "melody", "acoustic", "indie", "bollywood",
-            "workout", "sad", "romantic", "party", "retro", "classical", "synthwave", "r&b"
+            "workout", "sad", "romantic", "party", "retro", "classical", "synthwave", "r&b", "swag", "mass"
         )
         return knownGenres.filter { combined.contains(it) }
     }
