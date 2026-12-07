@@ -2,23 +2,22 @@ package com.ajayrajesh.musify.player
 
 import android.app.PendingIntent
 import android.content.Intent
+import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.ajayrajesh.musify.MainActivity
+import com.ajayrajesh.musify.audio.MusifyAudioEnhancer
 
-/**
- * Foreground MediaSessionService enabling:
- * - True background playback when leaving the app
- * - Continuous playback when the phone screen is turned off (WAKE_MODE_NETWORK)
- * - Rich Android media notification & lock-screen controls (Play/Pause/Next/Prev/Seek)
- */
 class MusifyPlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
 
+    @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
 
@@ -32,6 +31,16 @@ class MusifyPlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+
+        if (player.audioSessionId != 0) {
+            MusifyAudioEnhancer.attachToSession(this, player.audioSessionId)
+        }
+
+        player.addListener(object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                MusifyAudioEnhancer.attachToSession(this@MusifyPlaybackService, audioSessionId)
+            }
+        })
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -60,6 +69,7 @@ class MusifyPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        MusifyAudioEnhancer.releaseEffects()
         mediaSession?.run {
             player.release()
             release()
