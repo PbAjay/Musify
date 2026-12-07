@@ -8,6 +8,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,16 +26,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -56,7 +58,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.ajayrajesh.musify.R
+import com.ajayrajesh.musify.model.MixPreset
 import com.ajayrajesh.musify.model.Song
+import com.ajayrajesh.musify.model.WrappedPeriod
 import com.ajayrajesh.musify.ui.theme.MusifyAccent
 import com.ajayrajesh.musify.ui.theme.MusifyBackground
 import com.ajayrajesh.musify.ui.theme.MusifyEmerald
@@ -68,64 +72,59 @@ import com.ajayrajesh.musify.viewmodel.MusifyViewModel
 @Composable
 fun HomeScreen(
     vm: MusifyViewModel,
-    onOpenSearch: () -> Unit,
+    onOpenWrapped: (WrappedPeriod) -> Unit,
     onOpenPlayer: () -> Unit
 ) {
     val homeSections by vm.homeSections.collectAsState()
     val isLoading by vm.isLoadingHome.collectAsState()
-    val isLoadingMore by vm.isLoadingMoreHome.collectAsState()
-    val hasMoreMixes by vm.hasMoreHomeMixes.collectAsState()
+    val mixCoverMap by vm.mixCoverMap.collectAsState()
     val settings by vm.settings.collectAsState()
 
-    val moods = listOf(
-        "All",
-        "Anirudh",
-        "Swag Bangers",
-        "Malayalam 2026",
-        "Tamil 2026",
-        "Top 2026",
-        "Melody",
-        "Phonk & Gym",
-        "Chill Lo-Fi",
-        "Hindi Hits"
-    )
-    var selectedMood by remember { mutableStateOf("All") }
+    val filterTabs = listOf("All", "Wrapped", "Malayalam", "Tamil", "Vibe", "Global", "Classics", "Hindi")
+    var selectedTab by remember { mutableStateOf("All") }
+
+    val filteredStations = remember(selectedTab, vm.allMixPresets) {
+        if (selectedTab == "All" || selectedTab == "Wrapped") {
+            vm.allMixPresets
+        } else {
+            vm.allMixPresets.filter { it.category.equals(selectedTab, ignoreCase = true) }
+        }
+    }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(Color(0xFF19102E), MusifyBackground, MusifyBackground)
+                    colors = listOf(Color(0xFF1A0F2E), MusifyBackground, MusifyBackground)
                 )
             )
             .statusBarsPadding(),
-        contentPadding = PaddingValues(bottom = 28.dp)
+        contentPadding = PaddingValues(bottom = 26.dp)
     ) {
-        // Clean Brand Header (Top-right Search icon removed as requested)
+        // Clean Spotify-style Top Bar (Top-right search button removed)
         item {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Image(
-                        painter = painterResource(id = R.drawable.musify_logo),
+                        painter = painterResource(id = R.drawable.ic_musify_logo),
                         contentDescription = "Musify",
-                        contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(11.dp))
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(10.dp))
                     )
-                    Spacer(modifier = Modifier.width(12.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(
                             text = "Musify",
                             color = Color.White,
-                            fontSize = 22.sp,
+                            fontSize = 21.sp,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = (-0.5).sp
                         )
@@ -134,7 +133,7 @@ fun HomeScreen(
                                 imageVector = Icons.Rounded.GraphicEq,
                                 contentDescription = null,
                                 tint = MusifyEmerald,
-                                modifier = Modifier.size(13.dp)
+                                modifier = Modifier.size(12.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
@@ -147,60 +146,219 @@ fun HomeScreen(
                     }
                 }
 
-                IconButton(onClick = {
-                    vm.loadPersonalizedHome(if (selectedMood == "All") null else selectedMood)
-                }) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = Color.White)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(MusifySurfaceElevated)
+                            .clickable { onOpenWrapped(WrappedPeriod.WEEKLY) }
+                            .padding(horizontal = 11.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.BarChart,
+                            contentDescription = "Listening Stats",
+                            tint = MusifyEmerald,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Stats",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                    IconButton(onClick = {
+                        vm.loadPersonalizedHome(if (selectedTab == "All" || selectedTab == "Wrapped") null else selectedTab)
+                    }) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = Color.White)
+                    }
                 }
             }
         }
 
-        // Category Filter Pills
+        // Spotify-Style Horizontal Pill Filter Chips
         item {
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 18.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(moods) { mood ->
-                    val selected = selectedMood == mood
+                items(filterTabs) { tab ->
+                    val selected = selectedTab == tab
+                    val isWrappedPill = tab == "Wrapped"
                     FilterChip(
                         selected = selected,
                         onClick = {
-                            selectedMood = mood
-                            vm.loadPersonalizedHome(if (mood == "All") null else mood)
+                            selectedTab = tab
+                            if (tab == "Wrapped") {
+                                onOpenWrapped(WrappedPeriod.YEARLY)
+                            } else {
+                                vm.loadPersonalizedHome(if (tab == "All") null else tab)
+                            }
                         },
                         label = {
                             Text(
-                                mood,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                tab,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = 13.sp
                             )
                         },
+                        shape = RoundedCornerShape(50),
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MusifyAccent,
-                            selectedLabelColor = Color.White,
+                            selectedContainerColor = MusifyEmerald,
+                            selectedLabelColor = Color.Black,
                             containerColor = MusifySurfaceElevated,
-                            labelColor = Color.White.copy(alpha = 0.88f)
+                            labelColor = Color.White
                         ),
-                        border = null
+                        border = if (isWrappedPill && !selected) {
+                            FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = false,
+                                borderColor = MusifyAccent,
+                                borderWidth = 1.2.dp
+                            )
+                        } else null
                     )
                 }
             }
             Spacer(modifier = Modifier.height(16.dp))
         }
 
-        // Animated Shimmer Loading Skeleton OR 22+ Spotify-Style Carousels
+        // Weekly Wrapped, Monthly Wrapped & 2026 Yearly Wrapped Hub
+        if (selectedTab == "All" || selectedTab == "Wrapped") {
+            item {
+                Column(modifier = Modifier.padding(bottom = 20.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        Text(
+                            text = "Explore your listening",
+                            color = MusifyTextMuted,
+                            fontSize = 12.sp
+                        )
+                        Text(
+                            text = "Your Wrapped & Stats",
+                            color = Color.White,
+                            fontSize = 21.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        item {
+                            WrappedHomeCard(
+                                badge = "THIS WEEK",
+                                title = "Weekly\nWrapped",
+                                caption = "Your top songs & minutes this week.",
+                                gradientColors = listOf(Color(0xFF4F46E5), Color(0xFF7C3AED), Color(0xFF1E1B4B)),
+                                onClick = { onOpenWrapped(WrappedPeriod.WEEKLY) }
+                            )
+                        }
+                        item {
+                            WrappedHomeCard(
+                                badge = "30 DAYS",
+                                title = "Monthly\nWrapped",
+                                caption = "Your top artists & heavy rotation.",
+                                gradientColors = listOf(Color(0xFF059669), Color(0xFF0D9488), Color(0xFF064E3B)),
+                                onClick = { onOpenWrapped(WrappedPeriod.MONTHLY) }
+                            )
+                        }
+                        item {
+                            WrappedHomeCard(
+                                badge = "2026",
+                                title = "Your 2026\nWrapped",
+                                caption = "The songs you played most this year.",
+                                gradientColors = listOf(Color(0xFFEC4899), Color(0xFF8B5CF6), Color(0xFF2563EB)),
+                                onClick = { onOpenWrapped(WrappedPeriod.YEARLY) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 24 Spotify-Style AI & Recommended Stations (2 Carousels)
+        item {
+            val firstHalf = filteredStations.take(12)
+            val secondHalf = if (filteredStations.size > 12) filteredStations.drop(12) else emptyList()
+
+            Column(modifier = Modifier.padding(bottom = 20.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    Text(
+                        text = if (selectedTab == "All") "Recommended Stations" else "$selectedTab Stations",
+                        color = Color.White,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        text = "${filteredStations.size} curated mixes — tap any station for instant radio",
+                        color = MusifyTextMuted,
+                        fontSize = 12.sp
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(firstHalf) { preset ->
+                        StationRadioCard(
+                            preset = preset,
+                            coverUrl = mixCoverMap[preset.id],
+                            onClick = { vm.playMixPreset(preset, onOpenPlayer) }
+                        )
+                    }
+                }
+            }
+
+            if (secondHalf.isNotEmpty()) {
+                Column(modifier = Modifier.padding(bottom = 22.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        Text(
+                            text = "More AI Mixes & Moods",
+                            color = Color.White,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = "Classics, Indie, Focus, Drive & Global vibes",
+                            color = MusifyTextMuted,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(secondHalf) { preset ->
+                            StationRadioCard(
+                                preset = preset,
+                                coverUrl = mixCoverMap[preset.id],
+                                onClick = { vm.playMixPreset(preset, onOpenPlayer) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Animated Shimmer Loading Skeleton OR Live Music Carousels
         if (isLoading) {
-            items(3) {
-                ShimmerCarouselPlaceholder()
+            item {
+                HomeShimmerLoader()
             }
         } else {
             items(homeSections) { section ->
                 Column(modifier = Modifier.padding(bottom = 22.dp)) {
-                    Column(modifier = Modifier.padding(horizontal = 18.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                         Text(
                             text = section.title,
                             color = Color.White,
-                            fontSize = 19.sp,
+                            fontSize = 20.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
@@ -211,54 +369,17 @@ fun HomeScreen(
                     }
                     Spacer(modifier = Modifier.height(11.dp))
                     LazyRow(
-                        contentPadding = PaddingValues(horizontal = 18.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(13.dp)
                     ) {
                         items(section.songs) { song ->
                             SpotifySquareCard(
                                 song = song,
                                 onClick = {
-                                    vm.playSong(song, section.songs)
+                                    vm.playSong(song, section.songs, contextLabel = section.title)
                                     onOpenPlayer()
                                 }
                             )
-                        }
-                    }
-                }
-            }
-
-            if (selectedMood == "All" && hasMoreMixes) {
-                item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (isLoadingMore) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.padding(vertical = 12.dp)
-                            ) {
-                                CircularProgressIndicator(
-                                    color = MusifyAccent,
-                                    strokeWidth = 2.5.dp,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Text("Loading more AI & 2026 mixes...", color = MusifyTextMuted, fontSize = 13.sp)
-                            }
-                        } else {
-                            OutlinedButton(
-                                onClick = { vm.loadMoreHomeMixes() },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    "Explore More Mixes (${homeSections.size} loaded)",
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
                         }
                     }
                 }
@@ -268,77 +389,166 @@ fun HomeScreen(
 }
 
 @Composable
-private fun ShimmerCarouselPlaceholder() {
-    val transition = rememberInfiniteTransition(label = "shimmer")
-    val translate by transition.animateFloat(
-        initialValue = -300f,
-        targetValue = 900f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1250, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "shimmerOffset"
-    )
-    val brush = Brush.linearGradient(
-        colors = listOf(
-            Color(0xFF171724),
-            Color(0xFF2B2444),
-            Color(0xFF171724)
-        ),
-        start = Offset(translate, 0f),
-        end = Offset(translate + 320f, 180f)
-    )
-
-    Column(modifier = Modifier.padding(bottom = 22.dp)) {
+private fun WrappedHomeCard(
+    badge: String,
+    title: String,
+    caption: String,
+    gradientColors: List<Color>,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .width(152.dp)
+            .clickable { onClick() }
+    ) {
         Box(
             modifier = Modifier
-                .padding(horizontal = 18.dp)
-                .width(190.dp)
-                .height(20.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(brush)
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Box(
-            modifier = Modifier
-                .padding(horizontal = 18.dp)
-                .width(130.dp)
-                .height(12.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(brush)
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        Row(
-            modifier = Modifier.padding(horizontal = 18.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                .size(152.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Brush.linearGradient(gradientColors))
+                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(16.dp))
+                .padding(14.dp)
         ) {
-            repeat(3) {
-                Column(modifier = Modifier.width(148.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .size(148.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(brush)
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .width(115.dp)
-                            .height(14.dp)
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(brush)
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Box(
-                        modifier = Modifier
-                            .width(78.dp)
-                            .height(11.dp)
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(brush)
-                    )
-                }
-            }
+            Text(
+                text = badge,
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 1.4.sp,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.28f))
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
+            )
+            Text(
+                text = title,
+                color = Color.White,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Black,
+                lineHeight = 25.sp,
+                modifier = Modifier.align(Alignment.BottomStart)
+            )
         }
+        Spacer(modifier = Modifier.height(7.dp))
+        Text(
+            text = caption,
+            color = MusifyTextMuted,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun StationRadioCard(
+    preset: MixPreset,
+    coverUrl: String?,
+    onClick: () -> Unit
+) {
+    val c1 = Color(preset.accentHex)
+    val c2 = Color(preset.secondaryHex)
+
+    Column(
+        modifier = Modifier
+            .width(154.dp)
+            .clickable { onClick() }
+    ) {
+        Box(
+            modifier = Modifier
+                .size(154.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Brush.linearGradient(listOf(c1, c2)))
+        ) {
+            if (!coverUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = coverUrl,
+                    contentDescription = preset.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    c1.copy(alpha = 0.45f),
+                                    Color.Black.copy(alpha = 0.25f),
+                                    Color.Black.copy(alpha = 0.82f)
+                                )
+                            )
+                        )
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(100.dp)
+                        .align(Alignment.Center)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.14f))
+                )
+                Icon(
+                    imageVector = Icons.Rounded.Radio,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.35f),
+                    modifier = Modifier
+                        .size(54.dp)
+                        .align(Alignment.Center)
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = preset.category.uppercase(),
+                    color = Color.White,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 1.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+                Text(
+                    text = "RADIO",
+                    color = Color.White.copy(alpha = 0.9f),
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 1.2.sp
+                )
+            }
+
+            Text(
+                text = preset.title,
+                color = Color.White,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.ExtraBold,
+                lineHeight = 18.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(10.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = preset.subtitle,
+            color = MusifyTextMuted,
+            fontSize = 12.sp,
+            maxLines = 2,
+            lineHeight = 15.sp,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -349,7 +559,7 @@ private fun SpotifySquareCard(
 ) {
     Column(
         modifier = Modifier
-            .width(148.dp)
+            .width(146.dp)
             .clickable { onClick() }
     ) {
         AsyncImage(
@@ -357,11 +567,11 @@ private fun SpotifySquareCard(
             contentDescription = song.title,
             contentScale = ContentScale.Crop,
             modifier = Modifier
-                .size(148.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .size(146.dp)
+                .clip(RoundedCornerShape(12.dp))
                 .background(MusifySurface)
         )
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(7.dp))
         Text(
             text = song.title,
             color = Color.White,
@@ -377,5 +587,66 @@ private fun SpotifySquareCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+fun HomeShimmerLoader() {
+    val transition = rememberInfiniteTransition(label = "shimmer")
+    val shimmerX by transition.animateFloat(
+        initialValue = -300f,
+        targetValue = 900f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "shimmerX"
+    )
+    val shimmerBrush = Brush.linearGradient(
+        colors = listOf(
+            Color(0xFF171725),
+            Color(0xFF2B2444),
+            Color(0xFF171725)
+        ),
+        start = Offset(shimmerX, 0f),
+        end = Offset(shimmerX + 280f, 180f)
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
+    ) {
+        repeat(2) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    modifier = Modifier
+                        .width(180.dp)
+                        .height(20.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(shimmerBrush)
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    repeat(3) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(138.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(shimmerBrush)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(110.dp)
+                                    .height(12.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(shimmerBrush)
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
