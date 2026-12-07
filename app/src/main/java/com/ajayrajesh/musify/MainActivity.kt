@@ -13,16 +13,8 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Home
@@ -30,27 +22,8 @@ import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -59,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.ajayrajesh.musify.model.WrappedPeriod
 import com.ajayrajesh.musify.ui.components.MiniPlayer
 import com.ajayrajesh.musify.ui.components.NowPlayingSheet
 import com.ajayrajesh.musify.ui.components.SplashScreen
@@ -66,12 +40,8 @@ import com.ajayrajesh.musify.ui.screens.HomeScreen
 import com.ajayrajesh.musify.ui.screens.LibraryScreen
 import com.ajayrajesh.musify.ui.screens.SearchScreen
 import com.ajayrajesh.musify.ui.screens.SettingsScreen
-import com.ajayrajesh.musify.ui.theme.MusifyAccent
-import com.ajayrajesh.musify.ui.theme.MusifyBackground
-import com.ajayrajesh.musify.ui.theme.MusifyMagenta
-import com.ajayrajesh.musify.ui.theme.MusifySurface
-import com.ajayrajesh.musify.ui.theme.MusifyTextMuted
-import com.ajayrajesh.musify.ui.theme.MusifyTheme
+import com.ajayrajesh.musify.ui.screens.WrappedStatsScreen
+import com.ajayrajesh.musify.ui.theme.*
 import com.ajayrajesh.musify.viewmodel.MusifyViewModel
 import kotlinx.coroutines.delay
 
@@ -113,6 +83,7 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
     var showSplash by remember { mutableStateOf(true) }
     var selectedTab by remember { mutableIntStateOf(0) }
     var showNowPlaying by remember { mutableStateOf(false) }
+    var openedWrappedPeriod by remember { mutableStateOf<WrappedPeriod?>(null) }
 
     val playerState by vm.playerState.collectAsState()
     val snackbarMessage by vm.snackbarMessage.collectAsState()
@@ -123,7 +94,7 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(Unit) {
-        delay(1900L)
+        delay(2200L)
         showSplash = false
     }
 
@@ -185,13 +156,11 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
                             val selected = selectedTab == index
                             NavigationBarItem(
                                 selected = selected,
-                                onClick = { selectedTab = index },
-                                icon = {
-                                    Icon(
-                                        imageVector = tab.icon,
-                                        contentDescription = tab.label
-                                    )
+                                onClick = {
+                                    openedWrappedPeriod = null
+                                    selectedTab = index
                                 },
+                                icon = { Icon(tab.icon, contentDescription = tab.label) },
                                 label = {
                                     Text(
                                         text = tab.label,
@@ -221,8 +190,8 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
                     when (tab) {
                         0 -> HomeScreen(
                             vm = vm,
-                            onOpenSearch = { selectedTab = 1 },
-                            onOpenPlayer = { showNowPlaying = true }
+                            onOpenPlayer = { showNowPlaying = true },
+                            onOpenWrapped = { openedWrappedPeriod = it }
                         )
                         1 -> SearchScreen(
                             vm = vm,
@@ -230,12 +199,22 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
                         )
                         2 -> LibraryScreen(
                             vm = vm,
-                            onOpenPlayer = { showNowPlaying = true }
+                            onOpenPlayer = { showNowPlaying = true },
+                            onOpenWrapped = { openedWrappedPeriod = it }
                         )
                         3 -> SettingsScreen(vm = vm)
                     }
                 }
             }
+        }
+
+        openedWrappedPeriod?.let { period ->
+            WrappedStatsScreen(
+                vm = vm,
+                initialPeriod = period,
+                onBack = { openedWrappedPeriod = null },
+                onOpenPlayer = { showNowPlaying = true }
+            )
         }
 
         if (showNowPlaying && playerState.currentSong != null) {
@@ -256,11 +235,7 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
                 containerColor = MusifySurface,
                 shape = RoundedCornerShape(22.dp),
                 icon = {
-                    Icon(
-                        imageVector = Icons.Rounded.SystemUpdate,
-                        contentDescription = "Update Available",
-                        tint = MusifyMagenta
-                    )
+                    Icon(Icons.Rounded.SystemUpdate, contentDescription = "Update Available", tint = MusifyMagenta)
                 },
                 title = {
                     Text(
@@ -278,7 +253,7 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 13.sp
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(Modifier.height(8.dp))
                         Text(
                             text = info.changelog,
                             color = Color.White.copy(alpha = 0.88f),
@@ -286,14 +261,14 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
                             lineHeight = 19.sp
                         )
                         if (isDownloadingUpdate) {
-                            Spacer(modifier = Modifier.height(14.dp))
+                            Spacer(Modifier.height(14.dp))
                             LinearProgressIndicator(
                                 progress = { updateProgress },
                                 color = MusifyAccent,
                                 trackColor = Color.White.copy(alpha = 0.14f),
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            Spacer(modifier = Modifier.height(6.dp))
+                            Spacer(Modifier.height(6.dp))
                             Text(
                                 text = "Downloading update... ${(updateProgress * 100).toInt()}%",
                                 color = MusifyTextMuted,
@@ -308,10 +283,7 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
                         enabled = !isDownloadingUpdate,
                         colors = ButtonDefaults.buttonColors(containerColor = MusifyAccent)
                     ) {
-                        Text(
-                            text = if (isDownloadingUpdate) "Downloading..." else "Update Now",
-                            fontWeight = FontWeight.Bold
-                        )
+                        Text(if (isDownloadingUpdate) "Downloading..." else "Update Now", fontWeight = FontWeight.Bold)
                     }
                 },
                 dismissButton = {
@@ -326,8 +298,8 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
 
         AnimatedVisibility(
             visible = showSplash,
-            enter = fadeIn(tween(200)),
-            exit = fadeOut(tween(500)) + scaleOut(targetScale = 1.08f, animationSpec = tween(500))
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(520))
         ) {
             SplashScreen()
         }
