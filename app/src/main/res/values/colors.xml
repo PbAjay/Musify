@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="musify_bg">#09090F</color>
+    <color name="musify_purple">#7C3AED</color>
+    <color name="musify_magenta">#EC4899</color>
+    <color name="musify_blue">#2563EB</color>
+</resources>
