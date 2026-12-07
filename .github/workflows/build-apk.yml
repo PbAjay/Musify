@@ -1,13 +1,16 @@
-name: Build Musify APK
+name: Build & Release Musify APK
 
 on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
-    name: Build Musify Android APK
+    name: Build Signed Musify APK & Publish Release
     runs-on: ubuntu-latest
     env:
       GIT_DEFAULT_HASH: sha256
@@ -22,19 +25,45 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
+      - name: Decode Release Keystore (if configured)
+        id: keystore
+        run: |
+          if [ -n "${{ secrets.MUSIFY_KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.MUSIFY_KEYSTORE_BASE64 }}" | base64 -d > app/musify-release.jks
+            echo "has_keystore=true" >> $GITHUB_OUTPUT
+          else
+            echo "has_keystore=false" >> $GITHUB_OUTPUT
+          fi
+
       - name: Set up Gradle 8.10.2
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.10.2'
           cache-provider: basic
 
-      - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon --stacktrace
-
-      - name: Rename APK for easy install
+      - name: Build Signed Release APK
+        env:
+          MUSIFY_KEYSTORE_PASSWORD: ${{ secrets.MUSIFY_KEYSTORE_PASSWORD }}
+          MUSIFY_KEY_ALIAS: ${{ secrets.MUSIFY_KEY_ALIAS }}
+          MUSIFY_KEY_PASSWORD: ${{ secrets.MUSIFY_KEY_PASSWORD }}
         run: |
-          mkdir -p release-output
-          cp app/build/outputs/apk/debug/app-debug.apk release-output/Musify-By-Ajay-Rajesh.apk
+          if [ "${{ steps.keystore.outputs.has_keystore }}" = "true" ]; then
+            gradle assembleRelease --no-daemon --stacktrace
+            mkdir -p release-output
+            cp app/build/outputs/apk/release/app-release.apk release-output/Musify-By-Ajay-Rajesh.apk
+          else
+            gradle assembleDebug --no-daemon --stacktrace
+            mkdir -p release-output
+            cp app/build/outputs/apk/debug/app-debug.apk release-output/Musify-By-Ajay-Rajesh.apk
+          fi
+
+      - name: Extract App Version
+        id: version
+        run: |
+          VER_NAME=$(grep 'versionName' app/build.gradle.kts | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
+          VER_CODE=$(grep 'versionCode' app/build.gradle.kts | head -1 | sed -E 's/[^0-9]*([0-9]+).*/\1/')
+          echo "tag=v${VER_NAME}+${VER_CODE}" >> $GITHUB_OUTPUT
+          echo "title=Musify v${VER_NAME}" >> $GITHUB_OUTPUT
 
       - name: Upload Musify APK Artifact
         uses: actions/upload-artifact@v7
@@ -42,3 +71,16 @@ jobs:
           path: release-output/Musify-By-Ajay-Rajesh.apk
           archive: false
           retention-days: 30
+
+      - name: Publish GitHub Release for In-App Auto-Updater
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: ${{ steps.version.outputs.title }}
+          body: |
+            - Real-time Spatial Audio & Adaptive Beat/Instrument Enhancer
+            - New 2026 Curated Mixes (Anirudh Hits, Swag Bangers, Malayalam & Tamil Movie Hits)
+            - Personal AI On/Off toggle in Settings & Song Credits HTML fix
+          files: release-output/Musify-By-Ajay-Rajesh.apk
+          draft: false
+          prerelease: false
