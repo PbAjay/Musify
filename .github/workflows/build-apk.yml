@@ -29,19 +29,13 @@ jobs:
         id: keystore
         env:
           KEYSTORE_B64: ${{ secrets.MUSIFY_KEYSTORE_BASE64 }}
-          KS_PASS: ${{ secrets.MUSIFY_KEYSTORE_PASSWORD }}
-          KS_ALIAS: ${{ secrets.MUSIFY_KEY_ALIAS }}
         run: |
           CLEAN_B64=$(printf '%s' "$KEYSTORE_B64" | tr -d ' \n\r\t')
-          ALIAS="${KS_ALIAS:-musify}"
-          if [ -n "$CLEAN_B64" ] \
-             && printf '%s' "$CLEAN_B64" | base64 -d > app/musify-release.jks 2>/dev/null \
-             && keytool -list -keystore app/musify-release.jks \
-                  -storepass "$KS_PASS" -alias "$ALIAS" >/dev/null 2>&1; then
+          if [ -n "$CLEAN_B64" ] && printf '%s' "$CLEAN_B64" | base64 -d > app/musify-release.jks 2>/dev/null; then
             echo "has_keystore=true" >> $GITHUB_OUTPUT
           else
             rm -f app/musify-release.jks
-            echo "Keystore missing/invalid/wrong password or alias - falling back to Debug APK."
+            echo "Keystore secret missing or invalid Base64 — falling back to Debug APK."
             echo "has_keystore=false" >> $GITHUB_OUTPUT
           fi
 
@@ -88,11 +82,8 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           name: ${{ steps.version.outputs.title }}
           body: |
-            - New Musify logo & monochrome media notification badge
-            - Hi-Res 24-bit Float PCM DAC & Spatial Audio engine
-            - 24 AI Radio Stations, Weekly/Monthly/2026 Wrapped & Listening Stats
-            - Categorized Settings with exact Internet Data Consumption tracker
-            - Minimalist Now Playing screen with 3-dot menu & Lyrics preview
+            - Signed Musify release build
+            - In-app auto-updater & bug fixes
           files: release-output/Musify-By-Ajay-Rajesh.apk
           draft: false
           prerelease: false
