@@ -4,10 +4,12 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ajayrajesh.musify.ai.TasteEngine
+import com.ajayrajesh.musify.audio.MusifyAudioEnhancer
 import com.ajayrajesh.musify.data.LocalStorage
 import com.ajayrajesh.musify.data.LyricsRepository
 import com.ajayrajesh.musify.data.YouTubeMusicRepository
 import com.ajayrajesh.musify.model.AudioQuality
+import com.ajayrajesh.musify.model.CuratedMix
 import com.ajayrajesh.musify.model.HomeSection
 import com.ajayrajesh.musify.model.ListeningRecord
 import com.ajayrajesh.musify.model.LyricsData
@@ -15,9 +17,12 @@ import com.ajayrajesh.musify.model.PlayerUiState
 import com.ajayrajesh.musify.model.Playlist
 import com.ajayrajesh.musify.model.RepeatModeState
 import com.ajayrajesh.musify.model.Song
+import com.ajayrajesh.musify.model.SpatialAudioMode
 import com.ajayrajesh.musify.model.TasteProfile
+import com.ajayrajesh.musify.model.UpdateInfo
 import com.ajayrajesh.musify.model.UserSettings
 import com.ajayrajesh.musify.player.PlayerController
+import com.ajayrajesh.musify.update.AppUpdater
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,6 +37,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private val ytRepo = YouTubeMusicRepository()
     private val lyricsRepo = LyricsRepository()
     private val tasteEngine = TasteEngine()
+    private val appUpdater = AppUpdater(application)
 
     private val _playerState = MutableStateFlow(PlayerUiState())
     val playerState: StateFlow<PlayerUiState> = _playerState.asStateFlow()
@@ -78,6 +84,54 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
+    private val _availableUpdate = MutableStateFlow<UpdateInfo?>(null)
+    val availableUpdate: StateFlow<UpdateInfo?> = _availableUpdate.asStateFlow()
+
+    private val _isDownloadingUpdate = MutableStateFlow(false)
+    val isDownloadingUpdate: StateFlow<Boolean> = _isDownloadingUpdate.asStateFlow()
+
+    private val _updateDownloadProgress = MutableStateFlow(0f)
+    val updateDownloadProgress: StateFlow<Float> = _updateDownloadProgress.asStateFlow()
+
+    val curatedMixes: List<CuratedMix> = listOf(
+        CuratedMix(
+            title = "Anirudh Ravichander Hits",
+            subtitle = "Kollywood chartbusters & mass anthems",
+            query = "Anirudh Ravichander top hit songs",
+            accentHex = 0xFF7C3AED
+        ),
+        CuratedMix(
+            title = "Swag & Mass Bangers",
+            subtitle = "High-energy South & Indian hype tracks",
+            query = "Tamil Malayalam mass swag banger songs 2026",
+            accentHex = 0xFFEC4899
+        ),
+        CuratedMix(
+            title = "Malayalam Movie Hits 2026",
+            subtitle = "Latest Mollywood cinema soundtracks",
+            query = "Malayalam new movie hit songs 2026",
+            accentHex = 0xFF2563EB
+        ),
+        CuratedMix(
+            title = "Tamil Movie Hits 2026",
+            subtitle = "Latest Kollywood movie songs",
+            query = "Tamil new movie hit songs 2026",
+            accentHex = 0xFF0D9488
+        ),
+        CuratedMix(
+            title = "Top 2026 Chart Hits",
+            subtitle = "Trending viral & global hits of 2026",
+            query = "Top trending hit songs 2026 official audio",
+            accentHex = 0xFFD97706
+        ),
+        CuratedMix(
+            title = "Malayalam Soul & Melodies",
+            subtitle = "Soothing vocals & acoustic favorites",
+            query = "Malayalam melody hit songs",
+            accentHex = 0xFF059669
+        )
+    )
+
     private var playJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var trackStartPositionMs: Long = 0L
@@ -91,9 +145,11 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         playerController.connect()
+        MusifyAudioEnhancer.setMode(application, _settings.value.spatialAudioMode)
         recomputeTasteProfile()
         loadPersonalizedHome()
         startProgressTicker()
+        checkForAppUpdates(silent = true)
     }
 
     private fun startProgressTicker() {
@@ -117,78 +173,178 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun checkForAppUpdates(silent: Boolean = false) {
+        viewModelScope.launch {
+            if (!silent) {
+                _snackbarMessage.value = "Checking for Musify updates..."
+            }
+            val update = appUpdater.checkForUpdate()
+            if (update != null) {
+                _availableUpdate.value = update
+            } else if (!silent) {
+                _snackbarMessage.value = "You are on the latest version of Musify!"
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        if (!_isDownloadingUpdate.value) {
+            _availableUpdate.value = null
+        }
+    }
+
+    fun startUpdateDownload() {
+        val info = _availableUpdate.value ?: return
+        if (_isDownloadingUpdate.value) return
+
+        viewModelScope.launch {
+            _isDownloadingUpdate.value = true
+            _updateDownloadProgress.value = 0f
+            val res = appUpdater.downloadAndInstallApk(info.apkUrl) { progress ->
+                _updateDownloadProgress.value = progress
+            }
+            _isDownloadingUpdate.value = false
+            res.onSuccess {
+                _availableUpdate.value = null
+                _snackbarMessage.value = "Update downloaded! Tap Install on the Android prompt."
+            }.onFailure { err ->
+                _snackbarMessage.value = "Update failed: ${err.message ?: "Check internet connection"}"
+            }
+        }
+    }
+
+    fun setSpatialAudioMode(mode: SpatialAudioMode) {
+        MusifyAudioEnhancer.setMode(getApplication(), mode)
+        updateSettings(spatialAudioMode = mode)
+        _snackbarMessage.value = "Audio Engine: ${mode.label}"
+    }
+
+    fun playCuratedMix(mix: CuratedMix, onReadyToOpenPlayer: () -> Unit) {
+        viewModelScope.launch {
+            _snackbarMessage.value = "Loading ${mix.title}..."
+            val songs = ytRepo.searchMusicOnly(mix.query, _settings.value.youtubeApiKey)
+            if (songs.isNotEmpty()) {
+                playSong(songs.first(), songs)
+                onReadyToOpenPlayer()
+            } else {
+                _snackbarMessage.value = "Couldn't load ${mix.title} right now. Check connection."
+            }
+        }
+    }
+
     fun loadPersonalizedHome(moodFilter: String? = null) {
         viewModelScope.launch {
             _isLoadingHome.value = true
+            val aiEnabled = _settings.value.personalAiEnabled
             val profile = _tasteProfile.value
             val sections = mutableListOf<HomeSection>()
             val apiKey = _settings.value.youtubeApiKey
 
-            val heavyRotation = tasteEngine.getHeavyRotation(_history.value, _likedSongs.value)
-            if (heavyRotation.isNotEmpty() && moodFilter == null) {
-                sections.add(
-                    HomeSection(
-                        title = "Your Heavy Rotation",
-                        subtitle = "Songs you keep coming back to",
-                        songs = heavyRotation
-                    )
-                )
-            }
-
             if (moodFilter != null) {
-                val moodSongs = ytRepo.searchMusicOnly("$moodFilter music songs", apiKey)
+                val queryMap = when (moodFilter) {
+                    "Anirudh" -> "Anirudh Ravichander top hit songs"
+                    "Swag Bangers" -> "Tamil Malayalam swag mass banger songs 2026"
+                    "Malayalam 2026" -> "Malayalam new movie hit songs 2026"
+                    "Tamil 2026" -> "Tamil new movie hit songs 2026"
+                    "Top 2026" -> "Top trending hit songs 2026 official audio"
+                    "Chill Lo-Fi" -> "Chill lofi beats music"
+                    else -> "$moodFilter hit songs"
+                }
+                val moodSongs = ytRepo.searchMusicOnly(queryMap, apiKey)
                 if (moodSongs.isNotEmpty()) {
                     sections.add(
                         HomeSection(
-                            title = "$moodFilter Mix",
-                            subtitle = "Curated audio-only picks for your vibe",
+                            title = "$moodFilter Essentials",
+                            subtitle = "Curated high-clarity audio tracks",
                             songs = moodSongs
                         )
                     )
                 }
-            } else {
-                // Personalized AI sections driven by listening history
-                val primaryQuery = profile.recommendedQueries.firstOrNull() ?: "Top Trending Songs 2026"
-                val madeForYou = ytRepo.searchMusicOnly(primaryQuery, apiKey)
-                if (madeForYou.isNotEmpty()) {
-                    val firstName = _settings.value.listenerName.substringBefore(" ").ifBlank { "You" }
+                _homeSections.value = sections
+                _isLoadingHome.value = false
+                return@launch
+            }
+
+            if (aiEnabled) {
+                val heavyRotation = tasteEngine.getHeavyRotation(_history.value, _likedSongs.value)
+                if (heavyRotation.isNotEmpty()) {
                     sections.add(
                         HomeSection(
-                            title = "Made For $firstName",
-                            subtitle = if (profile.topArtists.isNotEmpty())
-                                "Personalized AI mix from your taste"
-                            else
-                                "Fresh hits to train your personal AI",
-                            songs = madeForYou
+                            title = "Your Heavy Rotation",
+                            subtitle = "Tracks you replay the most",
+                            songs = heavyRotation
                         )
                     )
                 }
 
-                val topArtist = profile.topArtists.firstOrNull()?.first
-                if (topArtist != null) {
-                    val artistMix = ytRepo.searchMusicOnly("$topArtist songs mix", apiKey)
-                    if (artistMix.isNotEmpty()) {
+                if (profile.topArtists.isNotEmpty()) {
+                    val topArtist = profile.topArtists.first().first
+                    val aiMix = ytRepo.searchMusicOnly("$topArtist hit songs mix", apiKey)
+                    if (aiMix.isNotEmpty()) {
                         sections.add(
                             HomeSection(
-                                title = "Because You Listened To $topArtist",
-                                subtitle = "Similar sound & artist radio",
-                                songs = artistMix
+                                title = "AI Mix • Inspired by $topArtist",
+                                subtitle = "Personalized from your listening taste",
+                                songs = aiMix
                             )
                         )
                     }
                 }
+            }
 
-                val secondaryQuery = profile.recommendedQueries.getOrNull(1) ?: "Malayalam Hit Songs"
-                val discoverSongs = ytRepo.searchMusicOnly(secondaryQuery, apiKey)
-                if (discoverSongs.isNotEmpty()) {
-                    sections.add(
-                        HomeSection(
-                            title = "Discover Weekly AI",
-                            subtitle = "Handpicked songs matching your vibe",
-                            songs = discoverSongs
-                        )
+            val anirudhSongs = ytRepo.searchMusicOnly("Anirudh Ravichander hit songs", apiKey)
+            if (anirudhSongs.isNotEmpty()) {
+                sections.add(
+                    HomeSection(
+                        title = "Anirudh Ravichander Hits",
+                        subtitle = "Blockbuster Tamil themes & chartbusters",
+                        songs = anirudhSongs
                     )
-                }
+                )
+            }
+
+            val swagSongs = ytRepo.searchMusicOnly("Tamil Malayalam swag mass banger songs 2026", apiKey)
+            if (swagSongs.isNotEmpty()) {
+                sections.add(
+                    HomeSection(
+                        title = "Swag & Mass Bangers",
+                        subtitle = "Heavy bass & adrenaline anthems",
+                        songs = swagSongs
+                    )
+                )
+            }
+
+            val malayalamMovie2026 = ytRepo.searchMusicOnly("Malayalam new movie hit songs 2026", apiKey)
+            if (malayalamMovie2026.isNotEmpty()) {
+                sections.add(
+                    HomeSection(
+                        title = "Malayalam Movie Hits 2026",
+                        subtitle = "Fresh Mollywood cinema tracks",
+                        songs = malayalamMovie2026
+                    )
+                )
+            }
+
+            val tamilMovie2026 = ytRepo.searchMusicOnly("Tamil new movie hit songs 2026", apiKey)
+            if (tamilMovie2026.isNotEmpty()) {
+                sections.add(
+                    HomeSection(
+                        title = "Tamil Movie Hits 2026",
+                        subtitle = "Latest Kollywood movie soundtracks",
+                        songs = tamilMovie2026
+                    )
+                )
+            }
+
+            val top2026 = ytRepo.searchMusicOnly("Top trending hit songs 2026 official audio", apiKey)
+            if (top2026.isNotEmpty()) {
+                sections.add(
+                    HomeSection(
+                        title = "Top 2026 Hits",
+                        subtitle = "Biggest tracks streaming right now",
+                        songs = top2026
+                    )
+                )
             }
 
             _homeSections.value = sections
@@ -205,10 +361,12 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         if (q.isBlank()) return
         _searchQuery.value = q
 
-        val updatedSearches = (listOf(q) + _recentSearches.value.filterNot { it.equals(q, true) }).take(12)
-        _recentSearches.value = updatedSearches
-        storage.saveRecentSearches(updatedSearches)
-        recomputeTasteProfile()
+        if (_settings.value.personalAiEnabled) {
+            val updatedSearches = (listOf(q) + _recentSearches.value.filterNot { it.equals(q, true) }).take(12)
+            _recentSearches.value = updatedSearches
+            storage.saveRecentSearches(updatedSearches)
+            recomputeTasteProfile()
+        }
 
         viewModelScope.launch {
             _isSearching.value = true
@@ -222,7 +380,6 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun playSong(song: Song, queueContext: List<Song> = emptyList()) {
-        // Record previous track's listen session (detect early skips vs listens)
         recordCurrentTrackEngagement(completed = false)
 
         val newQueue = if (queueContext.isNotEmpty()) {
@@ -252,12 +409,14 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             val resolved = ytRepo.extractAudioStream(song, _settings.value.audioQuality)
             if (resolved == null) {
                 _playerState.update { it.copy(isLoadingStream = false, isPlaying = false) }
-                _snackbarMessage.value = "Couldn't extract audio for '${song.title}'. Trying next track..."
+                _snackbarMessage.value = "Couldn't extract audio for '${song.title}'."
                 return@launch
             }
 
-            // Merge related music tracks into queue automatically if queue is short
-            val mergedQueue = if (_settings.value.autoQueueRecommendations && newQueue.size <= 2 && resolved.relatedSongs.isNotEmpty()) {
+            MusifyAudioEnhancer.adaptToTrack(getApplication(), resolved.song)
+
+            val shouldAutoQueue = _settings.value.personalAiEnabled && _settings.value.autoQueueRecommendations
+            val mergedQueue = if (shouldAutoQueue && newQueue.size <= 2 && resolved.relatedSongs.isNotEmpty()) {
                 (newQueue + resolved.relatedSongs).distinctBy { it.id }
             } else {
                 newQueue
@@ -369,6 +528,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun recordCurrentTrackEngagement(completed: Boolean) {
+        if (!_settings.value.personalAiEnabled) return
         val current = _playerState.value.currentSong ?: return
         val listenedMs = (playerController.currentPositionMs() - trackStartPositionMs).coerceAtLeast(0L)
         val totalMs = (_playerState.value.durationMs).coerceAtLeast(1L)
@@ -408,8 +568,6 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         _snackbarMessage.value = if (exists) "Removed from Liked Songs" else "Added to Liked Songs"
     }
 
-    fun isLiked(songId: String): Boolean = _likedSongs.value.any { it.id == songId }
-
     fun createPlaylist(name: String) {
         val clean = name.trim()
         if (clean.isBlank()) return
@@ -434,14 +592,6 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         _playlists.value = updated
         storage.savePlaylists(updated)
         _snackbarMessage.value = "Added '${song.title}' to playlist"
-    }
-
-    fun removeSongFromPlaylist(playlistId: String, songId: String) {
-        val updated = _playlists.value.map { pl ->
-            if (pl.id == playlistId) pl.copy(songs = pl.songs.filterNot { it.id == songId }) else pl
-        }
-        _playlists.value = updated
-        storage.savePlaylists(updated)
     }
 
     fun setSleepTimerMinutes(minutes: Int) {
@@ -478,17 +628,25 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         gmailProfile: String = _settings.value.gmailProfile,
         youtubeApiKey: String = _settings.value.youtubeApiKey,
         audioQuality: AudioQuality = _settings.value.audioQuality,
-        autoQueue: Boolean = _settings.value.autoQueueRecommendations
+        autoQueue: Boolean = _settings.value.autoQueueRecommendations,
+        personalAiEnabled: Boolean = _settings.value.personalAiEnabled,
+        spatialAudioMode: SpatialAudioMode = _settings.value.spatialAudioMode
     ) {
+        val aiChanged = personalAiEnabled != _settings.value.personalAiEnabled
         val updated = UserSettings(
-            listenerName = listenerName.ifBlank { "Ajay Rajesh" },
+            listenerName = listenerName.ifBlank { "Listener" },
             gmailProfile = gmailProfile.trim(),
             youtubeApiKey = youtubeApiKey.trim(),
             audioQuality = audioQuality,
-            autoQueueRecommendations = autoQueue
+            autoQueueRecommendations = autoQueue,
+            personalAiEnabled = personalAiEnabled,
+            spatialAudioMode = spatialAudioMode
         )
         _settings.value = updated
         storage.saveSettings(updated)
+        if (aiChanged) {
+            loadPersonalizedHome()
+        }
         _snackbarMessage.value = "Settings saved"
     }
 
