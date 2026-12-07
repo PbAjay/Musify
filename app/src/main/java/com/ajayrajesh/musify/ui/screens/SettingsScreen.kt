@@ -1,396 +1,216 @@
 package com.ajayrajesh.musify.ui.screens
 
 import androidx.compose.animation.Crossfade
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.HighQuality
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.RadioButtonDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ajayrajesh.musify.BuildConfig
-import com.ajayrajesh.musify.R
+import com.ajayrajesh.musify.audio.MusifyAudioEnhancer
+import com.ajayrajesh.musify.data.DataUsageTracker
 import com.ajayrajesh.musify.model.AudioQuality
 import com.ajayrajesh.musify.model.SpatialAudioMode
-import com.ajayrajesh.musify.ui.theme.MusifyAccent
-import com.ajayrajesh.musify.ui.theme.MusifyBackground
-import com.ajayrajesh.musify.ui.theme.MusifyBlue
-import com.ajayrajesh.musify.ui.theme.MusifyEmerald
-import com.ajayrajesh.musify.ui.theme.MusifyMagenta
-import com.ajayrajesh.musify.ui.theme.MusifySurface
-import com.ajayrajesh.musify.ui.theme.MusifyTextMuted
+import com.ajayrajesh.musify.ui.theme.*
 import com.ajayrajesh.musify.viewmodel.MusifyViewModel
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-private enum class SettingsPage {
-    MENU, SPATIAL_AUDIO, PERSONAL_AI, STREAM_QUALITY, ACCOUNT_API, ABOUT_UPDATES
+private enum class SettingsPage(val title: String) {
+    ROOT("Settings"),
+    ACCOUNT("Account & API"),
+    AUDIO_DAC("Hi-Res 24-bit DAC & DSP"),
+    MEDIA_QUALITY("Media quality"),
+    PLAYBACK("Playback"),
+    DATA_USAGE("Data usage & saver"),
+    AI_PRIVACY("Personal AI & privacy"),
+    ABOUT("About & updates")
 }
 
 @Composable
 fun SettingsScreen(vm: MusifyViewModel) {
-    val settings by vm.settings.collectAsState()
-    var activePage by remember { mutableStateOf(SettingsPage.MENU) }
+    var activePage by remember { mutableStateOf(SettingsPage.ROOT) }
 
-    Crossfade(
-        targetState = activePage,
-        label = "settingsNav",
+    LaunchedEffect(activePage) {
+        if (activePage == SettingsPage.DATA_USAGE || activePage == SettingsPage.ROOT) {
+            vm.refreshDataUsage()
+        }
+    }
+
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MusifyBackground)
             .statusBarsPadding()
-    ) { page ->
-        when (page) {
-            SettingsPage.MENU -> {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = "Settings",
-                        color = Color.White,
-                        fontSize = 28.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    SettingsCategoryRow(
-                        icon = Icons.Rounded.GraphicEq,
-                        iconTint = MusifyEmerald,
-                        title = "Spatial Audio & Enhancer",
-                        subtitle = settings.spatialAudioMode.label,
-                        onClick = { activePage = SettingsPage.SPATIAL_AUDIO }
-                    )
-
-                    SettingsCategoryRow(
-                        icon = Icons.Rounded.AutoAwesome,
-                        iconTint = MusifyMagenta,
-                        title = "Personal AI Recommendations",
-                        subtitle = if (settings.personalAiEnabled) "Active • Learning your taste" else "Off • Pure editorial mixes",
-                        onClick = { activePage = SettingsPage.PERSONAL_AI }
-                    )
-
-                    SettingsCategoryRow(
-                        icon = Icons.Rounded.HighQuality,
-                        iconTint = MusifyAccent,
-                        title = "Stream Quality",
-                        subtitle = settings.audioQuality.label,
-                        onClick = { activePage = SettingsPage.STREAM_QUALITY }
-                    )
-
-                    SettingsCategoryRow(
-                        icon = Icons.Rounded.Person,
-                        iconTint = MusifyBlue,
-                        title = "Account & API",
-                        subtitle = settings.listenerName.ifBlank { "Optional profile & YouTube key" },
-                        onClick = { activePage = SettingsPage.ACCOUNT_API }
-                    )
-
-                    SettingsCategoryRow(
-                        icon = Icons.Rounded.Info,
-                        iconTint = Color(0xFFF59E0B),
-                        title = "About & App Updates",
-                        subtitle = "Musify v${BuildConfig.VERSION_NAME}",
-                        onClick = { activePage = SettingsPage.ABOUT_UPDATES }
-                    )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = if (activePage == SettingsPage.ROOT) 16.dp else 6.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (activePage != SettingsPage.ROOT) {
+                IconButton(onClick = { activePage = SettingsPage.ROOT }) {
+                    Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
                 }
             }
+            Text(
+                text = activePage.title,
+                color = Color.White,
+                fontSize = if (activePage == SettingsPage.ROOT) 26.sp else 20.sp,
+                fontWeight = FontWeight.Black
+            )
+        }
 
-            SettingsPage.SPATIAL_AUDIO -> {
-                SettingsSubPage(
-                    title = "Spatial Audio & Enhancer",
-                    onBack = { activePage = SettingsPage.MENU }
-                ) {
-                    Text(
-                        "Real-time 10-band multi-band DSP for 3D headphone separation, crisp vocals, and deep punch.",
-                        color = MusifyTextMuted,
-                        fontSize = 13.sp
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MusifySurface)
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        SpatialAudioMode.entries.forEach { mode ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { vm.setSpatialAudioMode(mode) }
-                                    .padding(vertical = 6.dp, horizontal = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(
-                                    selected = settings.spatialAudioMode == mode,
-                                    onClick = { vm.setSpatialAudioMode(mode) },
-                                    colors = RadioButtonDefaults.colors(selectedColor = MusifyEmerald)
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(mode.label, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                    Text(mode.description, color = MusifyTextMuted, fontSize = 12.sp)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            SettingsPage.PERSONAL_AI -> {
-                SettingsSubPage(
-                    title = "Personal AI",
-                    onBack = { activePage = SettingsPage.MENU }
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MusifySurface)
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Personal AI Recommendations", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                                Text(
-                                    if (settings.personalAiEnabled)
-                                        "ON — Learns your favorite artists & personalizes Home mixes"
-                                    else
-                                        "OFF — Shows editorial mixes without tracking history",
-                                    color = if (settings.personalAiEnabled) MusifyEmerald else MusifyTextMuted,
-                                    fontSize = 12.sp
-                                )
-                            }
-                            Switch(
-                                checked = settings.personalAiEnabled,
-                                onCheckedChange = { vm.updateSettings(personalAiEnabled = it) },
-                                colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = MusifyAccent)
-                            )
-                        }
-
-                        if (settings.personalAiEnabled) {
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("AI Auto-Queue Similar Songs", color = Color.White, fontWeight = FontWeight.SemiBold)
-                                    Text("Automatically queue matching tracks after playback", color = MusifyTextMuted, fontSize = 12.sp)
-                                }
-                                Switch(
-                                    checked = settings.autoQueueRecommendations,
-                                    onCheckedChange = { vm.updateSettings(autoQueue = it) },
-                                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = MusifyAccent)
-                                )
-                            }
-
-                            OutlinedButton(
-                                onClick = { vm.resetPersonalAiData() },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Reset AI Listening History", color = MusifyMagenta)
-                            }
-                        }
-                    }
-                }
-            }
-
-            SettingsPage.STREAM_QUALITY -> {
-                SettingsSubPage(
-                    title = "Stream Quality",
-                    onBack = { activePage = SettingsPage.MENU }
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MusifySurface)
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        AudioQuality.entries.forEach { quality ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { vm.updateSettings(audioQuality = quality) }
-                                    .padding(vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(
-                                    selected = settings.audioQuality == quality,
-                                    onClick = { vm.updateSettings(audioQuality = quality) },
-                                    colors = RadioButtonDefaults.colors(selectedColor = MusifyAccent)
-                                )
-                                Text(quality.label, color = Color.White, fontSize = 15.sp)
-                            }
-                        }
-                    }
-                }
-            }
-
-            SettingsPage.ACCOUNT_API -> {
-                var listenerName by remember(settings.listenerName) { mutableStateOf(settings.listenerName) }
-                var gmailProfile by remember(settings.gmailProfile) { mutableStateOf(settings.gmailProfile) }
-                var youtubeApiKey by remember(settings.youtubeApiKey) { mutableStateOf(settings.youtubeApiKey) }
-
-                SettingsSubPage(
-                    title = "Account & API",
-                    onBack = { activePage = SettingsPage.MENU }
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MusifySurface)
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = listenerName,
-                            onValueChange = { listenerName = it },
-                            label = { Text("Display Name") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = gmailProfile,
-                            onValueChange = { gmailProfile = it },
-                            label = { Text("Gmail Tag (Optional)") },
-                            placeholder = { Text("you@gmail.com") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = youtubeApiKey,
-                            onValueChange = { youtubeApiKey = it },
-                            label = { Text("YouTube Data API v3 Key (Optional)") },
-                            placeholder = { Text("Leave blank — works automatically without key") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Button(
-                            onClick = {
-                                vm.updateSettings(
-                                    listenerName = listenerName,
-                                    gmailProfile = gmailProfile,
-                                    youtubeApiKey = youtubeApiKey
-                                )
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = MusifyAccent),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Save Changes", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-
-            SettingsPage.ABOUT_UPDATES -> {
-                SettingsSubPage(
-                    title = "About & Updates",
-                    onBack = { activePage = SettingsPage.MENU }
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(MusifySurface)
-                            .padding(22.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.musify_logo),
-                            contentDescription = "Musify Logo",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(92.dp)
-                                .clip(RoundedCornerShape(22.dp))
-                        )
-                        Text("Musify", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
-                        Text("By Ajay Rajesh", color = MusifyMagenta, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            text = "Version ${BuildConfig.VERSION_NAME}",
-                            color = MusifyTextMuted,
-                            fontSize = 13.sp
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Button(
-                            onClick = { vm.checkForAppUpdates(silent = false) },
-                            colors = ButtonDefaults.buttonColors(containerColor = MusifyAccent),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Check for App Updates", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
+        Crossfade(targetState = activePage, label = "settingsNav") { page ->
+            when (page) {
+                SettingsPage.ROOT -> SettingsRootList(vm = vm, onOpenPage = { activePage = it })
+                SettingsPage.ACCOUNT -> AccountSettingsPage(vm = vm)
+                SettingsPage.AUDIO_DAC -> AudioDacSettingsPage(vm = vm)
+                SettingsPage.MEDIA_QUALITY -> MediaQualitySettingsPage(vm = vm)
+                SettingsPage.PLAYBACK -> PlaybackSettingsPage(vm = vm)
+                SettingsPage.DATA_USAGE -> DataUsageSettingsPage(vm = vm)
+                SettingsPage.AI_PRIVACY -> AiPrivacySettingsPage(vm = vm)
+                SettingsPage.ABOUT -> AboutSettingsPage(vm = vm)
             }
         }
     }
 }
 
 @Composable
-private fun SettingsCategoryRow(
+private fun SettingsRootList(
+    vm: MusifyViewModel,
+    onOpenPage: (SettingsPage) -> Unit
+) {
+    val settings by vm.settings.collectAsState()
+    val usage by vm.dataUsage.collectAsState()
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            QuickSettingCard(
+                icon = Icons.Rounded.DataSaverOn,
+                title = "Data Saver mode",
+                subtitle = if (settings.dataSaverMode) "On" else "Off",
+                active = settings.dataSaverMode,
+                modifier = Modifier.weight(1f),
+                onClick = { vm.updateSettings(dataSaverMode = !settings.dataSaverMode) }
+            )
+            QuickSettingCard(
+                icon = Icons.Rounded.VisibilityOff,
+                title = "Private session",
+                subtitle = if (settings.privateSession) "On" else "Off",
+                active = settings.privateSession,
+                modifier = Modifier.weight(1f),
+                onClick = { vm.updateSettings(privateSession = !settings.privateSession) }
+            )
+        }
+
+        Spacer(Modifier.height(4.dp))
+
+        SettingsTopicRow(
+            icon = Icons.Rounded.PersonOutline,
+            title = "Account & API",
+            subtitle = "${settings.listenerName} • Optional YouTube API key",
+            onClick = { onOpenPage(SettingsPage.ACCOUNT) }
+        )
+        SettingsTopicRow(
+            icon = Icons.Rounded.Headphones,
+            title = "Hi-Res 24-bit DAC & Spatial Audio",
+            subtitle = settings.spatialAudioMode.label,
+            onClick = { onOpenPage(SettingsPage.AUDIO_DAC) }
+        )
+        SettingsTopicRow(
+            icon = Icons.Rounded.GraphicEq,
+            title = "Media quality",
+            subtitle = "Wi-Fi: ${settings.wifiQuality.label} • Cellular: ${settings.cellularQuality.label}",
+            onClick = { onOpenPage(SettingsPage.MEDIA_QUALITY) }
+        )
+        SettingsTopicRow(
+            icon = Icons.Rounded.PlayCircleOutline,
+            title = "Playback",
+            subtitle = "Normalize volume • Gapless • Autoplay",
+            onClick = { onOpenPage(SettingsPage.PLAYBACK) }
+        )
+        SettingsTopicRow(
+            icon = Icons.Rounded.DataUsage,
+            title = "Internet data consumption",
+            subtitle = "Today: ${DataUsageTracker.formatBytes(usage.todayBytes)} • Month: ${DataUsageTracker.formatBytes(usage.monthBytes)}",
+            onClick = { onOpenPage(SettingsPage.DATA_USAGE) }
+        )
+        SettingsTopicRow(
+            icon = Icons.Rounded.AutoAwesome,
+            title = "Personal AI & privacy",
+            subtitle = if (settings.personalAiEnabled) "Personal AI ON • Listening stats active" else "Personal AI OFF",
+            onClick = { onOpenPage(SettingsPage.AI_PRIVACY) }
+        )
+        SettingsTopicRow(
+            icon = Icons.Rounded.Info,
+            title = "About & updates",
+            subtitle = "Version ${BuildConfig.VERSION_NAME} • Check for updates",
+            onClick = { onOpenPage(SettingsPage.ABOUT) }
+        )
+
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun QuickSettingCard(
     icon: ImageVector,
-    iconTint: Color,
+    title: String,
+    subtitle: String,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (active) MusifyAccent.copy(alpha = 0.25f) else MusifySurface)
+            .clickable { onClick() }
+            .padding(14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = title,
+            tint = if (active) MusifyEmerald else Color.White,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(subtitle, color = if (active) MusifyEmerald else MusifyTextMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun SettingsTopicRow(
+    icon: ImageVector,
     title: String,
     subtitle: String,
     onClick: () -> Unit
@@ -398,7 +218,7 @@ private fun SettingsCategoryRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(MusifySurface)
             .clickable { onClick() }
             .padding(horizontal = 14.dp, vertical = 14.dp),
@@ -406,51 +226,480 @@ private fun SettingsCategoryRow(
     ) {
         Box(
             modifier = Modifier
-                .size(42.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(iconTint.copy(alpha = 0.16f)),
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(MusifySurfaceElevated),
             contentAlignment = Alignment.Center
         ) {
-            Icon(imageVector = icon, contentDescription = null, tint = iconTint)
+            Icon(icon, contentDescription = title, tint = Color.White, modifier = Modifier.size(20.dp))
         }
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(2.dp))
             Text(subtitle, color = MusifyTextMuted, fontSize = 12.sp)
         }
-        Icon(imageVector = Icons.Rounded.ChevronRight, contentDescription = null, tint = MusifyTextMuted)
+        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MusifyTextMuted)
     }
 }
 
 @Composable
-private fun SettingsSubPage(
-    title: String,
-    onBack: () -> Unit,
-    content: @Composable () -> Unit
-) {
+private fun AudioDacSettingsPage(vm: MusifyViewModel) {
+    val context = LocalContext.current
+    val settings by vm.settings.collectAsState()
+    val outputDevice = remember(settings.spatialAudioMode) {
+        MusifyAudioEnhancer.getOutputDeviceLabel(context)
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(MusifySurface)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
-            }
-            Spacer(modifier = Modifier.width(6.dp))
+            Text("Active Audio Pipeline", color = MusifyEmerald, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text("24-bit Float PCM DAC • $outputDevice", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
             Text(
-                text = title,
-                color = Color.White,
-                fontSize = 21.sp,
-                fontWeight = FontWeight.ExtraBold
+                "Uses ExoPlayer high-precision float PCM output with real-time 10-band EQ, 4-band dynamic compressor, and 3D headphone virtualization.",
+                color = MusifyTextMuted,
+                fontSize = 12.sp
             )
         }
-        Spacer(modifier = Modifier.height(14.dp))
-        content()
-        Spacer(modifier = Modifier.height(24.dp))
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(MusifySurface)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text("Audio Enhancement Profile", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            SpatialAudioMode.entries.forEach { mode ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { vm.setSpatialAudioMode(mode) }
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(
+                        selected = settings.spatialAudioMode == mode,
+                        onClick = { vm.setSpatialAudioMode(mode) },
+                        colors = RadioButtonDefaults.colors(selectedColor = MusifyEmerald)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(mode.label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(mode.description, color = MusifyTextMuted, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
+    val settings by vm.settings.collectAsState()
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        QualitySelectionCard(
+            title = "Wi-Fi streaming quality",
+            description = "Choose audio quality when connected to Wi-Fi.",
+            selected = settings.wifiQuality,
+            onSelect = { vm.updateSettings(wifiQuality = it) }
+        )
+
+        QualitySelectionCard(
+            title = "Cellular streaming quality",
+            description = "Choose audio quality when using mobile data.",
+            selected = settings.cellularQuality,
+            onSelect = { vm.updateSettings(cellularQuality = it) }
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(MusifySurface)
+                .padding(16.dp)
+        ) {
+            SettingsSwitchRow(
+                title = "Auto-adjust quality",
+                subtitle = "Adjust streaming quality automatically based on network speed",
+                checked = settings.autoAdjustQuality,
+                onCheckedChange = { vm.updateSettings(autoAdjustQuality = it) }
+            )
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun QualitySelectionCard(
+    title: String,
+    description: String,
+    selected: AudioQuality,
+    onSelect: (AudioQuality) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MusifySurface)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Text(description, color = MusifyTextMuted, fontSize = 12.sp)
+        Spacer(Modifier.height(6.dp))
+        AudioQuality.entries.forEach { q ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onSelect(q) }
+                    .padding(vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(q.label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(q.subtitle, color = MusifyTextMuted, fontSize = 11.sp)
+                }
+                RadioButton(
+                    selected = selected == q,
+                    onClick = { onSelect(q) },
+                    colors = RadioButtonDefaults.colors(selectedColor = MusifyEmerald)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaybackSettingsPage(vm: MusifyViewModel) {
+    val settings by vm.settings.collectAsState()
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(MusifySurface)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            SettingsSwitchRow(
+                title = "Normalize volume",
+                subtitle = "Keep consistent loudness across quiet and loud songs",
+                checked = settings.normalizeVolume,
+                onCheckedChange = { vm.updateSettings(normalizeVolume = it) }
+            )
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+            SettingsSwitchRow(
+                title = "Gapless playback",
+                subtitle = "Minimize silence between consecutive tracks",
+                checked = settings.gaplessPlayback,
+                onCheckedChange = { vm.updateSettings(gaplessPlayback = it) }
+            )
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+            SettingsSwitchRow(
+                title = "Autoplay similar songs",
+                subtitle = "Automatically queue matching tracks when your queue ends",
+                checked = settings.autoQueueRecommendations,
+                onCheckedChange = { vm.updateSettings(autoQueue = it) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun DataUsageSettingsPage(vm: MusifyViewModel) {
+    val usage by vm.dataUsage.collectAsState()
+    val settings by vm.settings.collectAsState()
+    val totalNetwork = (usage.wifiBytes + usage.cellularBytes).coerceAtLeast(1L)
+    val wifiRatio = (usage.wifiBytes.toFloat() / totalNetwork.toFloat()).coerceIn(0f, 1f)
+    val resetDate = remember(usage.lastResetEpochMs) {
+        SimpleDateFormat("d MMM yyyy, h:mm a", Locale.US).format(Date(usage.lastResetEpochMs))
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(MusifySurface)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Exact Internet Consumption", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                TextButton(onClick = { vm.refreshDataUsage() }) {
+                    Text("Refresh", color = MusifyEmerald, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                DataStatTile("Today", DataUsageTracker.formatBytes(usage.todayBytes), MusifyEmerald, Modifier.weight(1f))
+                DataStatTile("This Month", DataUsageTracker.formatBytes(usage.monthBytes), MusifyAccent, Modifier.weight(1f))
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                DataStatTile("This Session", DataUsageTracker.formatBytes(usage.sessionBytes), Color.White, Modifier.weight(1f))
+                DataStatTile("Total Used", DataUsageTracker.formatBytes(usage.totalBytes), MusifyMagenta, Modifier.weight(1f))
+            }
+
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Wi-Fi: ${DataUsageTracker.formatBytes(usage.wifiBytes)}", color = MusifyEmerald, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("Mobile Data: ${DataUsageTracker.formatBytes(usage.cellularBytes)}", color = MusifyMagenta, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+            LinearProgressIndicator(
+                progress = { wifiRatio },
+                color = MusifyEmerald,
+                trackColor = MusifyMagenta.copy(alpha = 0.65f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(50))
+            )
+
+            Text(
+                text = "Measured directly via Android UID TrafficStats since $resetDate",
+                color = MusifyTextMuted,
+                fontSize = 11.sp
+            )
+
+            OutlinedButton(
+                onClick = { vm.resetDataUsage() },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Reset Data Usage Counters", color = MusifyMagenta)
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(MusifySurface)
+                .padding(16.dp)
+        ) {
+            SettingsSwitchRow(
+                title = "Data Saver mode",
+                subtitle = "Locks streaming to Low bitrate (24–48 kbps) to save mobile data",
+                checked = settings.dataSaverMode,
+                onCheckedChange = { vm.updateSettings(dataSaverMode = it) }
+            )
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun DataStatTile(label: String, value: String, valueColor: Color, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(MusifySurfaceElevated)
+            .padding(12.dp)
+    ) {
+        Text(label, color = MusifyTextMuted, fontSize = 11.sp)
+        Spacer(Modifier.height(4.dp))
+        Text(value, color = valueColor, fontSize = 19.sp, fontWeight = FontWeight.Black)
+    }
+}
+
+@Composable
+private fun AiPrivacySettingsPage(vm: MusifyViewModel) {
+    val settings by vm.settings.collectAsState()
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(MusifySurface)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            SettingsSwitchRow(
+                title = "Personal AI Recommendations",
+                subtitle = "Learn favorite artists & build AI mixes on your Home screen",
+                checked = settings.personalAiEnabled,
+                onCheckedChange = { vm.updateSettings(personalAiEnabled = it) }
+            )
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+            SettingsSwitchRow(
+                title = "Private session",
+                subtitle = "Pause recording songs into Listening Stats, Wrapped, and AI history",
+                checked = settings.privateSession,
+                onCheckedChange = { vm.updateSettings(privateSession = it) }
+            )
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+            OutlinedButton(
+                onClick = { vm.resetPersonalAiData() },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Reset Listening Stats & AI History", color = MusifyMagenta)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccountSettingsPage(vm: MusifyViewModel) {
+    val settings by vm.settings.collectAsState()
+    var listenerName by remember(settings.listenerName) { mutableStateOf(settings.listenerName) }
+    var gmailProfile by remember(settings.gmailProfile) { mutableStateOf(settings.gmailProfile) }
+    var youtubeApiKey by remember(settings.youtubeApiKey) { mutableStateOf(settings.youtubeApiKey) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(MusifySurface)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            OutlinedTextField(
+                value = listenerName,
+                onValueChange = { listenerName = it },
+                label = { Text("Display Name") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = gmailProfile,
+                onValueChange = { gmailProfile = it },
+                label = { Text("Gmail Tag (Optional)") },
+                placeholder = { Text("you@gmail.com") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = youtubeApiKey,
+                onValueChange = { youtubeApiKey = it },
+                label = { Text("YouTube Data API v3 Key (Optional)") },
+                placeholder = { Text("Works automatically without key") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Button(
+                onClick = {
+                    vm.updateSettings(
+                        listenerName = listenerName,
+                        gmailProfile = gmailProfile,
+                        youtubeApiKey = youtubeApiKey
+                    )
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = MusifyAccent),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Save Profile", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutSettingsPage(vm: MusifyViewModel) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(MusifySurface)
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("Musify", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Black)
+            Text("By Ajay Rajesh", color = MusifyMagenta, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text("Version ${BuildConfig.VERSION_NAME}", color = MusifyTextMuted, fontSize = 13.sp)
+            Spacer(Modifier.height(6.dp))
+            Button(
+                onClick = { vm.checkForAppUpdates(silent = false) },
+                colors = ButtonDefaults.buttonColors(containerColor = MusifyAccent),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Check for App Updates", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, color = MusifyTextMuted, fontSize = 12.sp)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = MusifyEmerald)
+        )
     }
 }
