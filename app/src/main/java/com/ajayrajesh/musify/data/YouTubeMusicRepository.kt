@@ -121,7 +121,7 @@ class YouTubeMusicRepository {
 
     suspend fun extractAudioStream(
         song: Song,
-        quality: AudioQuality = AudioQuality.HIGH
+        quality: AudioQuality = AudioQuality.LOSSLESS_DAC
     ): ResolvedAudio? = withContext(Dispatchers.IO) {
         val cacheKey = "${song.id}_${quality.name}"
         val cached = streamCache[cacheKey]
@@ -200,12 +200,13 @@ class YouTubeMusicRepository {
         if (valid.isEmpty()) return null
 
         return when (quality) {
-            AudioQuality.HIGH -> valid.maxWithOrNull(
+            AudioQuality.LOSSLESS_DAC, AudioQuality.VERY_HIGH -> valid.maxWithOrNull(
                 compareBy<AudioStream> { it.averageBitrate }
-                    .thenBy { if (it.format?.name?.contains("M4A", true) == true) 1 else 0 }
+                    .thenBy { if (it.format?.name?.contains("OPUS", true) == true) 1 else 0 }
             )
-            AudioQuality.BALANCED -> valid.minByOrNull { kotlin.math.abs(it.averageBitrate - 128) }
-            AudioQuality.SAVER -> valid.minByOrNull { kotlin.math.abs(it.averageBitrate - 64) }
+            AudioQuality.HIGH, AudioQuality.AUTO -> valid.minByOrNull { kotlin.math.abs(it.averageBitrate - 160) }
+            AudioQuality.NORMAL -> valid.minByOrNull { kotlin.math.abs(it.averageBitrate - 96) }
+            AudioQuality.LOW -> valid.minByOrNull { it.averageBitrate }
         }
     }
 
@@ -327,7 +328,7 @@ class YouTubeMusicRepository {
         val combined = "$title $artist $query".lowercase()
         val knownGenres = listOf(
             "malayalam", "hindi", "tamil", "anirudh", "lofi", "lo-fi", "phonk", "hip hop", "rap",
-            "pop", "rock", "edm", "chill", "melody", "acoustic", "indie", "bollywood",
+            "pop", "rock", "edm", "chill", "melody", "acoustic", "indie", "bollywood", "kuthu",
             "workout", "sad", "romantic", "party", "retro", "classical", "synthwave", "r&b", "swag", "mass"
         )
         return knownGenres.filter { combined.contains(it) }
