@@ -1,11 +1,14 @@
 package com.ajayrajesh.musify.data
 
 import android.content.Context
+import com.ajayrajesh.musify.model.AudioQuality
 import com.ajayrajesh.musify.model.ListeningRecord
 import com.ajayrajesh.musify.model.Playlist
 import com.ajayrajesh.musify.model.Song
+import com.ajayrajesh.musify.model.SpatialAudioMode
 import com.ajayrajesh.musify.model.UserSettings
 import com.google.gson.Gson
+import com.google.gson.JsonParser
 import com.google.gson.reflect.TypeToken
 
 class LocalStorage(context: Context) {
@@ -46,8 +49,7 @@ class LocalStorage(context: Context) {
     }
 
     fun saveHistory(records: List<ListeningRecord>) {
-        // Keep last 400 listening events for responsive on-device AI analysis
-        val trimmed = records.take(400)
+        val trimmed = records.take(600)
         prefs.edit().putString(KEY_HISTORY, gson.toJson(trimmed)).apply()
     }
 
@@ -66,7 +68,33 @@ class LocalStorage(context: Context) {
     fun getSettings(): UserSettings {
         val json = prefs.getString(KEY_SETTINGS, null) ?: return UserSettings()
         return runCatching {
-            gson.fromJson(json, UserSettings::class.java) ?: UserSettings()
+            val obj = JsonParser.parseString(json).asJsonObject
+            fun str(key: String, def: String) = obj.get(key)?.takeIf { !it.isJsonNull }?.asString ?: def
+            fun bool(key: String, def: Boolean) = obj.get(key)?.takeIf { !it.isJsonNull }?.asBoolean ?: def
+
+            val wifiQ = runCatching { AudioQuality.valueOf(str("wifiQuality", "")) }
+                .getOrDefault(AudioQuality.LOSSLESS_DAC)
+            val cellQ = runCatching { AudioQuality.valueOf(str("cellularQuality", "")) }
+                .getOrDefault(AudioQuality.HIGH)
+            val dspMode = runCatching { SpatialAudioMode.valueOf(str("spatialAudioMode", "")) }
+                .getOrDefault(SpatialAudioMode.FLAC_DAC_24BIT)
+
+            UserSettings(
+                listenerName = str("listenerName", "Listener"),
+                gmailProfile = str("gmailProfile", ""),
+                youtubeApiKey = str("youtubeApiKey", ""),
+                wifiQuality = wifiQ,
+                cellularQuality = cellQ,
+                autoAdjustQuality = bool("autoAdjustQuality", true),
+                dataSaverMode = bool("dataSaverMode", false),
+                privateSession = bool("privateSession", false),
+                normalizeVolume = bool("normalizeVolume", true),
+                gaplessPlayback = bool("gaplessPlayback", true),
+                autoQueueRecommendations = bool("autoQueueRecommendations", true),
+                personalAiEnabled = bool("personalAiEnabled", true),
+                spatialAudioMode = dspMode,
+                dacHighRes24BitEnabled = bool("dacHighRes24BitEnabled", true)
+            )
         }.getOrDefault(UserSettings())
     }
 
