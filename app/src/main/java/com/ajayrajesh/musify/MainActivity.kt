@@ -15,15 +15,24 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -31,6 +40,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -56,6 +66,7 @@ import com.ajayrajesh.musify.ui.screens.SearchScreen
 import com.ajayrajesh.musify.ui.screens.SettingsScreen
 import com.ajayrajesh.musify.ui.theme.MusifyAccent
 import com.ajayrajesh.musify.ui.theme.MusifyBackground
+import com.ajayrajesh.musify.ui.theme.MusifyMagenta
 import com.ajayrajesh.musify.ui.theme.MusifySurface
 import com.ajayrajesh.musify.ui.theme.MusifyTextMuted
 import com.ajayrajesh.musify.ui.theme.MusifyTheme
@@ -66,7 +77,7 @@ class MainActivity : ComponentActivity() {
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { /* Permission result handled gracefully */ }
+    ) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -103,10 +114,14 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
 
     val playerState by vm.playerState.collectAsState()
     val snackbarMessage by vm.snackbarMessage.collectAsState()
+    val availableUpdate by vm.availableUpdate.collectAsState()
+    val isDownloadingUpdate by vm.isDownloadingUpdate.collectAsState()
+    val updateProgress by vm.updateDownloadProgress.collectAsState()
+
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(Unit) {
-        delay(2100L)
+        delay(2000L)
         showSplash = false
     }
 
@@ -225,6 +240,85 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
             NowPlayingSheet(
                 vm = vm,
                 onDismiss = { showNowPlaying = false }
+            )
+        }
+
+        if (!showSplash && availableUpdate != null) {
+            val info = availableUpdate!!
+            val sizeMb = if (info.sizeBytes > 0) {
+                String.format(" • %.1f MB", info.sizeBytes / (1024f * 1024f))
+            } else ""
+
+            AlertDialog(
+                onDismissRequest = { vm.dismissUpdateDialog() },
+                containerColor = MusifySurface,
+                shape = RoundedCornerShape(22.dp),
+                icon = {
+                    Icon(
+                        imageVector = Icons.Rounded.SystemUpdate,
+                        contentDescription = "Update Available",
+                        tint = MusifyMagenta
+                    )
+                },
+                title = {
+                    Text(
+                        text = "Update Available • v${info.versionName}",
+                        color = Color.White,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 19.sp
+                    )
+                },
+                text = {
+                    Column {
+                        Text(
+                            text = "A new version of Musify is ready$sizeMb.",
+                            color = MusifyMagenta,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = info.changelog,
+                            color = Color.White.copy(alpha = 0.88f),
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp
+                        )
+                        if (isDownloadingUpdate) {
+                            Spacer(modifier = Modifier.height(14.dp))
+                            LinearProgressIndicator(
+                                progress = { updateProgress },
+                                color = MusifyAccent,
+                                trackColor = Color.White.copy(alpha = 0.14f),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Downloading update... ${(updateProgress * 100).toInt()}%",
+                                color = MusifyTextMuted,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = { vm.startUpdateDownload() },
+                        enabled = !isDownloadingUpdate,
+                        colors = ButtonDefaults.buttonColors(containerColor = MusifyAccent)
+                    ) {
+                        Text(
+                            text = if (isDownloadingUpdate) "Downloading..." else "Update Now",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                },
+                dismissButton = {
+                    if (!isDownloadingUpdate) {
+                        TextButton(onClick = { vm.dismissUpdateDialog() }) {
+                            Text("Later", color = MusifyTextMuted)
+                        }
+                    }
+                }
             )
         }
 
