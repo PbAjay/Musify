@@ -1,17 +1,19 @@
 package com.ajayrajesh.musify.player
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
@@ -25,18 +27,19 @@ import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 
+@OptIn(UnstableApi::class)
 class MusifyPlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
-    private val mainHandler = Handler(Looper.getMainLooper())
 
-    @OptIn(UnstableApi::class)
+    private val likeCommand = SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY)
+    private val shuffleCommand = SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY)
+
     override fun onCreate() {
         super.onCreate()
 
-        // Custom Musify small badge icon for notification & status bar
         val notificationProvider = DefaultMediaNotificationProvider.Builder(this).build().apply {
-            setSmallIcon(R.drawable.ic_stat_musify)
+            setSmallIcon(R.drawable.ic_musify_notification)
         }
         setMediaNotificationProvider(notificationProvider)
 
@@ -45,39 +48,51 @@ class MusifyPlaybackService : MediaSessionService() {
             .setUsage(C.USAGE_MEDIA)
             .build()
 
-        val exoPlayer = ExoPlayer.Builder(this)
+        val hiResRenderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(true)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .build()
+            }
+        }
+
+        val rawPlayer = ExoPlayer.Builder(this, hiResRenderersFactory)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
 
-        if (exoPlayer.audioSessionId != 0) {
-            MusifyAudioEnhancer.attachToSession(this, exoPlayer.audioSessionId)
+        if (rawPlayer.audioSessionId != 0) {
+            MusifyAudioEnhancer.attachToSession(this, rawPlayer.audioSessionId)
         }
 
-        exoPlayer.addListener(object : Player.Listener {
+        rawPlayer.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 MusifyAudioEnhancer.attachToSession(this@MusifyPlaybackService, audioSessionId)
             }
         })
 
-        // ForwardingPlayer ensures Previous & Next buttons ALWAYS appear in Android Media Notification
-        val forwardingPlayer = object : ForwardingPlayer(exoPlayer) {
+        val sessionPlayer = object : ForwardingPlayer(rawPlayer) {
             override fun getAvailableCommands(): Player.Commands {
                 return super.getAvailableCommands().buildUpon()
-                    .add(Player.COMMAND_SEEK_TO_NEXT)
-                    .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
-                    .add(Player.COMMAND_SEEK_TO_PREVIOUS)
-                    .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                    .add(COMMAND_SEEK_TO_NEXT)
+                    .add(COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                    .add(COMMAND_SEEK_TO_PREVIOUS)
+                    .add(COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
                     .build()
             }
 
             override fun isCommandAvailable(command: Int): Boolean {
                 return when (command) {
-                    Player.COMMAND_SEEK_TO_NEXT,
-                    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
-                    Player.COMMAND_SEEK_TO_PREVIOUS,
-                    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> true
+                    COMMAND_SEEK_TO_NEXT,
+                    COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                    COMMAND_SEEK_TO_PREVIOUS,
+                    COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> true
                     else -> super.isCommandAvailable(command)
                 }
             }
@@ -86,19 +101,19 @@ class MusifyPlaybackService : MediaSessionService() {
             override fun hasPreviousMediaItem(): Boolean = true
 
             override fun seekToNext() {
-                mainHandler.post { MediaActionBridge.onSkipNext?.invoke() }
+                MusifyPlaybackBridge.onSkipNext?.invoke()
             }
 
             override fun seekToNextMediaItem() {
-                mainHandler.post { MediaActionBridge.onSkipNext?.invoke() }
+                MusifyPlaybackBridge.onSkipNext?.invoke()
             }
 
             override fun seekToPrevious() {
-                mainHandler.post { MediaActionBridge.onSkipPrevious?.invoke() }
+                MusifyPlaybackBridge.onSkipPrevious?.invoke()
             }
 
             override fun seekToPreviousMediaItem() {
-                mainHandler.post { MediaActionBridge.onSkipPrevious?.invoke() }
+                MusifyPlaybackBridge.onSkipPrevious?.invoke()
             }
         }
 
@@ -119,12 +134,11 @@ class MusifyPlaybackService : MediaSessionService() {
             ): MediaSession.ConnectionResult {
                 val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
                     .buildUpon()
-                    .add(SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY))
-                    .add(SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY))
+                    .add(likeCommand)
+                    .add(shuffleCommand)
                     .build()
                 return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                     .setAvailableSessionCommands(sessionCommands)
-                    .setCustomLayout(buildCustomNotificationButtons())
                     .build()
             }
 
@@ -135,52 +149,48 @@ class MusifyPlaybackService : MediaSessionService() {
                 args: Bundle
             ): ListenableFuture<SessionResult> {
                 when (customCommand.customAction) {
-                    ACTION_TOGGLE_LIKE -> mainHandler.post { MediaActionBridge.onToggleLike?.invoke() }
-                    ACTION_TOGGLE_SHUFFLE -> mainHandler.post { MediaActionBridge.onToggleShuffle?.invoke() }
+                    ACTION_TOGGLE_LIKE -> MusifyPlaybackBridge.onToggleLikeCurrent?.invoke()
+                    ACTION_TOGGLE_SHUFFLE -> MusifyPlaybackBridge.onToggleShuffle?.invoke()
                 }
+                refreshCustomButtons()
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
         }
 
-        mediaSession = MediaSession.Builder(this, forwardingPlayer)
+        mediaSession = MediaSession.Builder(this, sessionPlayer)
             .setSessionActivity(sessionActivityPendingIntent)
             .setCallback(callback)
-            .setCustomLayout(buildCustomNotificationButtons())
+            .setCustomLayout(buildCustomButtons())
             .build()
 
-        MediaActionBridge.onRefreshNotificationLayout = {
-            mainHandler.post {
-                mediaSession?.setCustomLayout(buildCustomNotificationButtons())
-            }
+        MusifyPlaybackBridge.onNotificationButtonsUpdated = {
+            refreshCustomButtons()
         }
     }
 
-    @Suppress("DEPRECATION")
-    private fun buildCustomNotificationButtons(): ImmutableList<CommandButton> {
-        val likeIcon = if (MediaActionBridge.isCurrentSongLiked) {
+    private fun buildCustomButtons(): ImmutableList<CommandButton> {
+        val likeIcon = if (MusifyPlaybackBridge.isCurrentSongLiked) {
             R.drawable.ic_notif_liked
         } else {
             R.drawable.ic_notif_like
         }
-        val shuffleIcon = if (MediaActionBridge.isShuffleEnabled) {
-            R.drawable.ic_notif_shuffle_on
-        } else {
-            R.drawable.ic_notif_shuffle
-        }
-
         val likeBtn = CommandButton.Builder()
-            .setDisplayName(if (MediaActionBridge.isCurrentSongLiked) "Liked" else "Save")
+            .setDisplayName(if (MusifyPlaybackBridge.isCurrentSongLiked) "Saved" else "Save")
             .setIconResId(likeIcon)
-            .setSessionCommand(SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY))
+            .setSessionCommand(likeCommand)
             .build()
 
         val shuffleBtn = CommandButton.Builder()
-            .setDisplayName(if (MediaActionBridge.isShuffleEnabled) "Shuffle On" else "Shuffle")
-            .setIconResId(shuffleIcon)
-            .setSessionCommand(SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY))
+            .setDisplayName(if (MusifyPlaybackBridge.isShuffleEnabled) "Shuffle On" else "Shuffle")
+            .setIconResId(R.drawable.ic_notif_shuffle)
+            .setSessionCommand(shuffleCommand)
             .build()
 
         return ImmutableList.of(likeBtn, shuffleBtn)
+    }
+
+    private fun refreshCustomButtons() {
+        mediaSession?.setCustomLayout(buildCustomButtons())
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
@@ -195,7 +205,7 @@ class MusifyPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
-        MediaActionBridge.onRefreshNotificationLayout = null
+        MusifyPlaybackBridge.onNotificationButtonsUpdated = null
         MusifyAudioEnhancer.releaseEffects()
         mediaSession?.run {
             player.release()
@@ -206,7 +216,7 @@ class MusifyPlaybackService : MediaSessionService() {
     }
 
     companion object {
-        private const val ACTION_TOGGLE_LIKE = "com.ajayrajesh.musify.ACTION_TOGGLE_LIKE"
-        private const val ACTION_TOGGLE_SHUFFLE = "com.ajayrajesh.musify.ACTION_TOGGLE_SHUFFLE"
+        const val ACTION_TOGGLE_LIKE = "com.ajayrajesh.musify.ACTION_TOGGLE_LIKE"
+        const val ACTION_TOGGLE_SHUFFLE = "com.ajayrajesh.musify.ACTION_TOGGLE_SHUFFLE"
     }
 }
