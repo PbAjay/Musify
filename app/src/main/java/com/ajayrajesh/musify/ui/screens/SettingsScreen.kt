@@ -37,9 +37,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ajayrajesh.musify.BuildConfig
 import com.ajayrajesh.musify.model.AudioQuality
+import com.ajayrajesh.musify.model.SpatialAudioMode
 import com.ajayrajesh.musify.ui.theme.MusifyAccent
 import com.ajayrajesh.musify.ui.theme.MusifyBackground
+import com.ajayrajesh.musify.ui.theme.MusifyEmerald
 import com.ajayrajesh.musify.ui.theme.MusifyMagenta
 import com.ajayrajesh.musify.ui.theme.MusifySurface
 import com.ajayrajesh.musify.ui.theme.MusifyTextMuted
@@ -54,6 +57,7 @@ fun SettingsScreen(vm: MusifyViewModel) {
     var youtubeApiKey by remember(settings.youtubeApiKey) { mutableStateOf(settings.youtubeApiKey) }
     var selectedQuality by remember(settings.audioQuality) { mutableStateOf(settings.audioQuality) }
     var autoQueue by remember(settings.autoQueueRecommendations) { mutableStateOf(settings.autoQueueRecommendations) }
+    var personalAi by remember(settings.personalAiEnabled) { mutableStateOf(settings.personalAiEnabled) }
 
     Column(
         modifier = Modifier
@@ -71,61 +75,6 @@ fun SettingsScreen(vm: MusifyViewModel) {
             fontWeight = FontWeight.ExtraBold
         )
 
-        // Personal Profile & Optional YouTube API Connection
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(MusifySurface)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text("Personal Profile & YouTube Connection", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-
-            OutlinedTextField(
-                value = listenerName,
-                onValueChange = { listenerName = it },
-                label = { Text("Your Name") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            OutlinedTextField(
-                value = gmailProfile,
-                onValueChange = { gmailProfile = it },
-                label = { Text("Personal Gmail (Optional Profile Tag)") },
-                placeholder = { Text("you@gmail.com") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            OutlinedTextField(
-                value = youtubeApiKey,
-                onValueChange = { youtubeApiKey = it },
-                label = { Text("YouTube Data API v3 Key (Optional)") },
-                placeholder = { Text("Leave blank — works instantly without key") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Button(
-                onClick = {
-                    vm.updateSettings(
-                        listenerName = listenerName,
-                        gmailProfile = gmailProfile,
-                        youtubeApiKey = youtubeApiKey,
-                        audioQuality = selectedQuality,
-                        autoQueue = autoQueue
-                    )
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = MusifyAccent),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Save Settings", fontWeight = FontWeight.Bold)
-            }
-        }
-
-        // Audio Stream Quality
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -134,12 +83,106 @@ fun SettingsScreen(vm: MusifyViewModel) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text("Audio Stream Quality", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text("Spatial Audio & Beat Enhancer", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
             Text(
-                "Musify extracts direct audio-only streams for instant background & screen-off playback.",
+                "Real-time 10-band multi-band DSP for 3D headphone separation, crisp vocals, and deep punch.",
                 color = MusifyTextMuted,
                 fontSize = 12.sp
             )
+            SpatialAudioMode.entries.forEach { mode ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { vm.setSpatialAudioMode(mode) }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(
+                        selected = settings.spatialAudioMode == mode,
+                        onClick = { vm.setSpatialAudioMode(mode) },
+                        colors = RadioButtonDefaults.colors(selectedColor = MusifyEmerald)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(mode.label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(mode.description, color = MusifyTextMuted, fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(MusifySurface)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Personal AI Recommendations", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text(
+                        if (personalAi)
+                            "ON — Learns your favorite artists & auto-queues matching tracks"
+                        else
+                            "OFF — Shows pure curated mixes without tracking history",
+                        color = if (personalAi) MusifyEmerald else MusifyTextMuted,
+                        fontSize = 12.sp
+                    )
+                }
+                Switch(
+                    checked = personalAi,
+                    onCheckedChange = {
+                        personalAi = it
+                        vm.updateSettings(personalAiEnabled = it)
+                    },
+                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = MusifyAccent)
+                )
+            }
+
+            if (personalAi) {
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("AI Auto-Queue Similar Songs", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("Queue matching songs automatically after playback", color = MusifyTextMuted, fontSize = 12.sp)
+                    }
+                    Switch(
+                        checked = autoQueue,
+                        onCheckedChange = {
+                            autoQueue = it
+                            vm.updateSettings(autoQueue = it)
+                        },
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = MusifyAccent)
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = { vm.resetPersonalAiData() },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Reset AI Listening History", color = MusifyMagenta)
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(MusifySurface)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text("Stream Bitrate Quality", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
             AudioQuality.entries.forEach { quality ->
                 Row(
                     modifier = Modifier
@@ -162,65 +205,84 @@ fun SettingsScreen(vm: MusifyViewModel) {
                     Text(quality.label, color = Color.White, fontSize = 14.sp)
                 }
             }
-
-            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("AI Auto-Queue Similar Songs", color = Color.White, fontWeight = FontWeight.SemiBold)
-                    Text("Automatically queue matching tracks after your song", color = MusifyTextMuted, fontSize = 12.sp)
-                }
-                Switch(
-                    checked = autoQueue,
-                    onCheckedChange = {
-                        autoQueue = it
-                        vm.updateSettings(autoQueue = it)
-                    },
-                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = MusifyAccent)
-                )
-            }
         }
 
-        // Personal AI Reset
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
                 .background(MusifySurface)
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("Personal AI Taste Engine", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text("Account & API (Optional)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+
+            OutlinedTextField(
+                value = listenerName,
+                onValueChange = { listenerName = it },
+                label = { Text("Display Name") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = gmailProfile,
+                onValueChange = { gmailProfile = it },
+                label = { Text("Gmail Tag (Optional)") },
+                placeholder = { Text("you@gmail.com") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = youtubeApiKey,
+                onValueChange = { youtubeApiKey = it },
+                label = { Text("YouTube Data API v3 Key (Optional)") },
+                placeholder = { Text("Leave blank — works automatically without key") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Button(
+                onClick = {
+                    vm.updateSettings(
+                        listenerName = listenerName,
+                        gmailProfile = gmailProfile,
+                        youtubeApiKey = youtubeApiKey,
+                        audioQuality = selectedQuality,
+                        autoQueue = autoQueue,
+                        personalAiEnabled = personalAi
+                    )
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = MusifyAccent),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Save Settings", fontWeight = FontWeight.Bold)
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(MusifySurface)
+                .padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("Musify", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+            Text("By Ajay Rajesh", color = MusifyMagenta, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Text(
-                "All listening history and recommendations stay 100% private on your phone.",
+                "Version ${BuildConfig.VERSION_NAME} • Ad-Free Spatial Audio Studio",
                 color = MusifyTextMuted,
                 fontSize = 12.sp
             )
             OutlinedButton(
-                onClick = { vm.resetPersonalAiData() },
+                onClick = { vm.checkForAppUpdates(silent = false) },
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Reset Listening History & AI Profile", color = MusifyMagenta)
+                Text("Check for App Updates", color = Color.White, fontWeight = FontWeight.SemiBold)
             }
-        }
-
-        // About Section
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(MusifySurface)
-                .padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text("Musify", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-            Text("By Ajay Rajesh", color = MusifyMagenta, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(modifier = Modifier.height(4.dp))
-            Text("v1.0.0 • Ad-Free Personal Music Player", color = MusifyTextMuted, fontSize = 12.sp)
         }
 
         Spacer(modifier = Modifier.height(24.dp))
