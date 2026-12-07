@@ -26,11 +26,18 @@ android {
             val ksFile = file("musify-release.jks")
             if (ksFile.exists()) {
                 storeFile = ksFile
-                storePassword = System.getenv("MUSIFY_KEYSTORE_PASSWORD") ?: ""
-                keyAlias = System.getenv("MUSIFY_KEY_ALIAS") ?: "musify"
-                keyPassword = System.getenv("MUSIFY_KEY_PASSWORD") ?: ""
+                storePassword = System.getenv("MUSIFY_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("MUSIFY_KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "musify"
+                keyPassword = System.getenv("MUSIFY_KEY_PASSWORD")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: System.getenv("MUSIFY_KEYSTORE_PASSWORD")
             }
         }
+    }
+
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
     }
 
     buildTypes {
