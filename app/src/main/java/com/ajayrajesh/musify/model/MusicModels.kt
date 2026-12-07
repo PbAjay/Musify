@@ -69,13 +69,21 @@ data class LyricsData(
     val source: String = "LRCLIB"
 )
 
-enum class AudioQuality(val label: String, val targetBitrate: Int) {
-    HIGH("Ultra High (Best Available)", 320),
-    BALANCED("Balanced (128 kbps)", 128),
-    SAVER("Data Saver (64 kbps)", 64)
+enum class AudioQuality(val label: String, val subtitle: String, val targetBitrate: Int) {
+    AUTO("Automatic", "Adjusts based on network speed", 160),
+    LOW("Low", "24–48 kbps • Uses very little data", 48),
+    NORMAL("Normal", "96 kbps • Balanced mobile audio", 96),
+    HIGH("High", "128–160 kbps • Crisp everyday sound", 160),
+    VERY_HIGH("Very High", "256–320 kbps • Highest YouTube bitrate", 320),
+    LOSSLESS_DAC("Hi-Res 24-bit DAC", "Max bitrate + 24-bit Float PCM DAC pipeline", 320)
 }
 
 enum class SpatialAudioMode(val label: String, val shortBadge: String, val description: String) {
+    FLAC_DAC_24BIT(
+        "Hi-Res FLAC DAC (24-bit Float)",
+        "24-bit DAC",
+        "24-bit Float PCM pipeline, harmonic clarity & wide stereo imaging"
+    ),
     ADAPTIVE_ATMOS(
         "Spatial AI (Adaptive)",
         "Spatial AI",
@@ -111,14 +119,22 @@ data class UserSettings(
     val listenerName: String = "Listener",
     val gmailProfile: String = "",
     val youtubeApiKey: String = "",
-    val audioQuality: AudioQuality = AudioQuality.HIGH,
+    val wifiQuality: AudioQuality = AudioQuality.LOSSLESS_DAC,
+    val cellularQuality: AudioQuality = AudioQuality.HIGH,
+    val autoAdjustQuality: Boolean = true,
+    val dataSaverMode: Boolean = false,
+    val privateSession: Boolean = false,
+    val normalizeVolume: Boolean = true,
+    val gaplessPlayback: Boolean = true,
     val autoQueueRecommendations: Boolean = true,
     val personalAiEnabled: Boolean = true,
-    val spatialAudioMode: SpatialAudioMode = SpatialAudioMode.ADAPTIVE_ATMOS
+    val spatialAudioMode: SpatialAudioMode = SpatialAudioMode.FLAC_DAC_24BIT,
+    val dacHighRes24BitEnabled: Boolean = true
 )
 
 data class PlayerUiState(
     val currentSong: Song? = null,
+    val playingFromContext: String = "Musify",
     val queue: List<Song> = emptyList(),
     val currentIndex: Int = -1,
     val isPlaying: Boolean = false,
@@ -138,11 +154,51 @@ data class HomeSection(
     val songs: List<Song>
 )
 
-data class CuratedMix(
+data class MixPreset(
+    val id: String,
     val title: String,
     val subtitle: String,
     val query: String,
-    val accentHex: Long
+    val category: String,
+    val accentHex: Long,
+    val secondaryHex: Long
+)
+
+enum class WrappedPeriod(val label: String, val days: Int) {
+    WEEKLY("Weekly Wrapped", 7),
+    MONTHLY("Monthly Wrapped", 30),
+    YEARLY("2026 Wrapped", 365)
+}
+
+data class WrappedSummary(
+    val period: WrappedPeriod,
+    val dateRangeLabel: String,
+    val totalMinutes: Long,
+    val totalStreams: Int,
+    val uniqueArtists: Int,
+    val topSong: Song?,
+    val topSongPlays: Int,
+    val topArtist: String?,
+    val topArtistArtUrl: String,
+    val topSongs: List<Pair<Song, Int>>,
+    val topArtists: List<Pair<String, Int>>,
+    val topVibe: String
+)
+
+data class PastWeekSummary(
+    val rangeLabel: String,
+    val minutes: Long,
+    val topSongTitle: String?
+)
+
+data class DataUsageSnapshot(
+    val todayBytes: Long = 0L,
+    val monthBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val wifiBytes: Long = 0L,
+    val cellularBytes: Long = 0L,
+    val sessionBytes: Long = 0L,
+    val lastResetEpochMs: Long = System.currentTimeMillis()
 )
 
 data class UpdateInfo(
