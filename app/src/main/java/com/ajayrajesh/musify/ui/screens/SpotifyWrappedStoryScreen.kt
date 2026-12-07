@@ -521,7 +521,7 @@ private fun WrappedTopArtistSlide(snapshot: WrappedArchiveSnapshot) {
         ) {
             Text("TOP ARTISTS LINEUP", color = Color.White.copy(alpha = 0.7f), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
             val artistLineup = if (snapshot.topArtists.isNotEmpty()) {
-                snapshot.topArtists.take(4).joinToString("  •  ") { it.first }
+                snapshot.topArtists.take(4).joinToString("  •  ") { it.name }
             } else {
                 "Play songs to build your artist lineup"
             }
