@@ -21,13 +21,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.Forward10
-import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
@@ -37,6 +39,7 @@ import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -63,12 +66,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.ajayrajesh.musify.audio.MusifyAudioEnhancer
 import com.ajayrajesh.musify.model.RepeatModeState
+import com.ajayrajesh.musify.model.SpatialAudioMode
 import com.ajayrajesh.musify.ui.theme.MusifyAccent
 import com.ajayrajesh.musify.ui.theme.MusifyBackground
 import com.ajayrajesh.musify.ui.theme.MusifyEmerald
@@ -77,7 +83,7 @@ import com.ajayrajesh.musify.ui.theme.MusifySurface
 import com.ajayrajesh.musify.ui.theme.MusifyTextMuted
 import com.ajayrajesh.musify.viewmodel.MusifyViewModel
 
-private enum class PlayerOverlay { NONE, LYRICS, QUEUE, CREDITS, SLEEP_TIMER, ADD_PLAYLIST }
+private enum class PlayerOverlay { NONE, LYRICS, QUEUE, CREDITS, SLEEP_TIMER, ADD_PLAYLIST, SPATIAL_AUDIO }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -85,14 +91,19 @@ fun NowPlayingSheet(
     vm: MusifyViewModel,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     val state by vm.playerState.collectAsState()
     val lyrics by vm.lyrics.collectAsState()
     val isLoadingLyrics by vm.isLoadingLyrics.collectAsState()
     val likedSongs by vm.likedSongs.collectAsState()
     val playlists by vm.playlists.collectAsState()
+    val settings by vm.settings.collectAsState()
 
     val song = state.currentSong ?: return
     val isLiked = likedSongs.any { it.id == song.id }
+    val onHeadphones = remember(song.id, settings.spatialAudioMode) {
+        MusifyAudioEnhancer.isHeadphonesActive(context)
+    }
 
     var activeOverlay by remember { mutableStateOf(PlayerOverlay.NONE) }
     var isDraggingSlider by remember { mutableStateOf(false) }
@@ -107,8 +118,8 @@ fun NowPlayingSheet(
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFF281242),
-                        Color(0xFF140F24),
+                        Color(0xFF23113A),
+                        Color(0xFF120E20),
                         MusifyBackground
                     )
                 )
@@ -122,7 +133,6 @@ fun NowPlayingSheet(
                 .padding(horizontal = 22.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -137,19 +147,31 @@ fun NowPlayingSheet(
                     )
                 }
 
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = "NOW PLAYING",
-                        color = MusifyTextMuted,
-                        fontSize = 10.sp,
-                        letterSpacing = 1.8.sp,
-                        fontWeight = FontWeight.Bold
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .clickable { activeOverlay = PlayerOverlay.SPATIAL_AUDIO }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.GraphicEq,
+                        contentDescription = null,
+                        tint = if (settings.spatialAudioMode != SpatialAudioMode.OFF) MusifyEmerald else MusifyTextMuted,
+                        modifier = Modifier.size(15.dp)
                     )
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Musify Audio • Ad-Free",
-                        color = Color.White.copy(alpha = 0.85f),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
+                        text = buildString {
+                            append(settings.spatialAudioMode.shortBadge)
+                            if (onHeadphones && settings.spatialAudioMode != SpatialAudioMode.OFF) {
+                                append(" • 3D Headphones")
+                            }
+                        },
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
 
@@ -164,7 +186,6 @@ fun NowPlayingSheet(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Main center area: Album Art OR Lyrics / Queue inline toggle
             when (activeOverlay) {
                 PlayerOverlay.LYRICS -> {
                     LyricsPanel(
@@ -208,7 +229,6 @@ fun NowPlayingSheet(
 
             Spacer(modifier = Modifier.height(18.dp))
 
-            // Song title + artist + like button
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -244,7 +264,6 @@ fun NowPlayingSheet(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Seek bar
             Slider(
                 value = displayPosMs.toFloat().coerceIn(0f, durationMs.toFloat()),
                 onValueChange = {
@@ -289,7 +308,6 @@ fun NowPlayingSheet(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Transport controls: Shuffle, Prev, Play/Pause, Next, Repeat
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -361,7 +379,6 @@ fun NowPlayingSheet(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Bottom quick action bar: Lyrics, Sleep Timer, Credits/Composer, Queue
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -414,7 +431,51 @@ fun NowPlayingSheet(
         }
     }
 
-    // Track Credits & Composer Dialog
+    if (activeOverlay == PlayerOverlay.SPATIAL_AUDIO) {
+        AlertDialog(
+            onDismissRequest = { activeOverlay = PlayerOverlay.NONE },
+            containerColor = MusifySurface,
+            title = {
+                Text("Spatial Audio & Beat Enhancer", color = Color.White, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SpatialAudioMode.entries.forEach { mode ->
+                        val selected = settings.spatialAudioMode == mode
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (selected) MusifyAccent.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.04f))
+                                .clickable {
+                                    vm.setSpatialAudioMode(mode)
+                                    activeOverlay = PlayerOverlay.NONE
+                                }
+                                .padding(12.dp)
+                        ) {
+                            Text(
+                                text = mode.label,
+                                color = if (selected) MusifyEmerald else Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
+                            Text(
+                                text = mode.description,
+                                color = MusifyTextMuted,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { activeOverlay = PlayerOverlay.NONE }) {
+                    Text("Done", color = MusifyAccent)
+                }
+            }
+        )
+    }
+
     if (activeOverlay == PlayerOverlay.CREDITS) {
         val credits = state.currentCredits
         AlertDialog(
@@ -424,18 +485,21 @@ fun NowPlayingSheet(
                 Text("Song Credits & Audio Details", color = Color.White, fontWeight = FontWeight.Bold)
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     CreditRow("Track", credits?.title ?: song.title)
                     CreditRow("Artist", credits?.artist ?: song.artist)
                     CreditRow("Composer", credits?.composer ?: "Not listed")
                     CreditRow("Lyricist", credits?.lyricist ?: "Not listed")
-                    CreditRow("Producer", credits?.producer ?: "Not listed")
+                    CreditRow("Producer / Mix", credits?.producer ?: "Not listed")
                     CreditRow("Label", credits?.label ?: "YouTube Music")
                     CreditRow("Released", credits?.releaseDate ?: "Unknown")
                     HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
                     CreditRow(
-                        "Audio Stream",
-                        "${credits?.audioCodec ?: "M4A/Opus"} • ${credits?.bitrateKbps ?: 128} kbps (Audio-Only)"
+                        "Audio Engine",
+                        "${credits?.audioCodec ?: "M4A/Opus"} • ${credits?.bitrateKbps ?: 128} kbps + ${settings.spatialAudioMode.shortBadge}"
                     )
                 }
             },
@@ -447,7 +511,6 @@ fun NowPlayingSheet(
         )
     }
 
-    // Sleep Timer Dialog
     if (activeOverlay == PlayerOverlay.SLEEP_TIMER) {
         AlertDialog(
             onDismissRequest = { activeOverlay = PlayerOverlay.NONE },
@@ -508,7 +571,6 @@ fun NowPlayingSheet(
         )
     }
 
-    // Add to Playlist Dialog
     if (activeOverlay == PlayerOverlay.ADD_PLAYLIST) {
         AlertDialog(
             onDismissRequest = { activeOverlay = PlayerOverlay.NONE },
@@ -562,18 +624,18 @@ private fun QuickActionButton(
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
             .clickable { onClick() }
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
             tint = if (active) MusifyMagenta else Color.White.copy(alpha = 0.85f),
-            modifier = Modifier.size(22.dp)
+            modifier = Modifier.size(21.dp)
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = label,
-            fontSize = 11.sp,
+            fontSize = 10.sp,
             color = if (active) MusifyMagenta else MusifyTextMuted
         )
     }
