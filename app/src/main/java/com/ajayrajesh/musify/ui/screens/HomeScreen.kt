@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Refresh
@@ -59,7 +60,6 @@ import coil.compose.AsyncImage
 import com.ajayrajesh.musify.R
 import com.ajayrajesh.musify.model.MixPreset
 import com.ajayrajesh.musify.model.Song
-import com.ajayrajesh.musify.model.WrappedPeriod
 import com.ajayrajesh.musify.ui.theme.MusifyAccent
 import com.ajayrajesh.musify.ui.theme.MusifyBackground
 import com.ajayrajesh.musify.ui.theme.MusifyEmerald
@@ -72,13 +72,15 @@ import com.ajayrajesh.musify.viewmodel.MusifyViewModel
 fun HomeScreen(
     vm: MusifyViewModel,
     onOpenPlayer: () -> Unit,
-    onOpenWrapped: (WrappedPeriod) -> Unit
+    onOpenStats: () -> Unit,
+    onOpenWrappedStory: () -> Unit
 ) {
     val homeSections by vm.homeSections.collectAsState()
     val isLoading by vm.isLoadingHome.collectAsState()
     val mixCoverMap by vm.mixCoverMap.collectAsState()
     val settings by vm.settings.collectAsState()
     val history by vm.history.collectAsState()
+    val wrappedSnapshot by vm.wrappedSnapshot.collectAsState()
 
     val filterPills = listOf("All", "Wrapped", "Tamil", "Malayalam", "Vibe", "Global", "Classics", "Hindi")
     var selectedFilter by remember { mutableStateOf("All") }
@@ -122,7 +124,7 @@ fun HomeScreen(
                             .size(38.dp)
                             .clip(RoundedCornerShape(10.dp))
                     )
-                    Spacer(modifier = Modifier.width(10.dp))
+                    Spacer(Modifier.width(10.dp))
                     Column {
                         Text(
                             text = "Musify",
@@ -138,7 +140,7 @@ fun HomeScreen(
                                 tint = MusifyEmerald,
                                 modifier = Modifier.size(12.dp)
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
+                            Spacer(Modifier.width(4.dp))
                             Text(
                                 text = settings.spatialAudioMode.shortBadge,
                                 color = MusifyTextMuted,
@@ -154,7 +156,7 @@ fun HomeScreen(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
                             .background(MusifySurfaceElevated)
-                            .clickable { onOpenWrapped(WrappedPeriod.WEEKLY) }
+                            .clickable { onOpenStats() }
                             .padding(horizontal = 11.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -164,7 +166,7 @@ fun HomeScreen(
                             tint = MusifyEmerald,
                             modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(Modifier.width(4.dp))
                         Text(
                             text = "Stats",
                             color = Color.White,
@@ -172,7 +174,7 @@ fun HomeScreen(
                             fontWeight = FontWeight.Bold
                         )
                     }
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(Modifier.width(4.dp))
                     IconButton(onClick = {
                         vm.loadPersonalizedHome(if (selectedFilter == "All" || selectedFilter == "Wrapped") null else selectedFilter)
                     }) {
@@ -194,7 +196,7 @@ fun HomeScreen(
                         selected = isSelected,
                         onClick = {
                             if (isWrappedPill) {
-                                onOpenWrapped(WrappedPeriod.YEARLY)
+                                onOpenWrappedStory()
                             } else {
                                 selectedFilter = pill
                                 vm.loadPersonalizedHome(if (pill == "All") null else pill)
@@ -225,7 +227,7 @@ fun HomeScreen(
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(Modifier.height(14.dp))
         }
 
         if (recentSongs.isNotEmpty() && selectedFilter == "All") {
@@ -248,65 +250,72 @@ fun HomeScreen(
                                     }
                                 )
                             }
-                            if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(Modifier.height(16.dp))
             }
         }
 
-        if (selectedFilter == "All") {
+        if (selectedFilter == "All" && wrappedSnapshot.isTemporarySeason) {
             item {
-                Column(modifier = Modifier.padding(bottom = 22.dp)) {
-                    Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                        Text(
-                            text = "Explore more",
-                            color = MusifyTextMuted,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 2.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(Color(0xFF4C1D95), Color(0xFF831843), Color(0xFF065F46))
+                            )
                         )
-                        Text(
-                            text = "Your 2026 Wrapped",
-                            color = Color.White,
-                            fontSize = 21.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
+                        .clickable { onOpenWrappedStory() }
+                        .padding(16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        item {
-                            WrappedHomeCard(
-                                title = "Weekly\nWrapped",
-                                caption = "Your last 7 days in music.",
-                                gradientColors = listOf(Color(0xFF4C1D95), Color(0xFF0F172A), Color(0xFF7C3AED)),
-                                badgeText = "7 DAYS",
-                                onClick = { onOpenWrapped(WrappedPeriod.WEEKLY) }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MusifyEmerald, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "${wrappedSnapshot.year} WRAPPED • SEASONAL HIGHLIGHT",
+                                    color = MusifyEmerald,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Black,
+                                    letterSpacing = 1.sp
+                                )
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Your ${wrappedSnapshot.year} Wrapped Story",
+                                color = Color.White,
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Black
+                            )
+                            Text(
+                                text = "${wrappedSnapshot.totalMinutes} min • Top vibe: ${wrappedSnapshot.dominantVibe}",
+                                color = Color.White.copy(alpha = 0.82f),
+                                fontSize = 12.sp
                             )
                         }
-                        item {
-                            WrappedHomeCard(
-                                title = "Monthly\nWrapped",
-                                caption = "Top songs & artists this month.",
-                                gradientColors = listOf(Color(0xFF9D174D), Color(0xFF1E1B4B), Color(0xFFEC4899)),
-                                badgeText = "30 DAYS",
-                                onClick = { onOpenWrapped(WrappedPeriod.MONTHLY) }
-                            )
-                        }
-                        item {
-                            WrappedHomeCard(
-                                title = "Your Top\nSongs 2026",
-                                caption = "Most played tracks of the year.",
-                                gradientColors = listOf(Color(0xFF065F46), Color(0xFF111827), Color(0xFF1DB954)),
-                                badgeText = "2026",
-                                onClick = { onOpenWrapped(WrappedPeriod.YEARLY) }
-                            )
+
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.White)
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Text("OPEN", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Black)
                         }
                     }
                 }
+                Spacer(Modifier.height(18.dp))
             }
         }
 
@@ -325,7 +334,7 @@ fun HomeScreen(
                         fontSize = 12.sp
                     )
                 }
-                Spacer(modifier = Modifier.height(11.dp))
+                Spacer(Modifier.height(11.dp))
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -342,26 +351,15 @@ fun HomeScreen(
         }
 
         if (isLoading) {
-            item {
-                HomeShimmerLoadingSection()
-            }
+            item { HomeShimmerLoadingSection() }
         } else {
             items(homeSections) { section ->
                 Column(modifier = Modifier.padding(bottom = 22.dp)) {
                     Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                        Text(
-                            text = section.title,
-                            color = Color.White,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                        Text(
-                            text = section.subtitle,
-                            color = MusifyTextMuted,
-                            fontSize = 12.sp
-                        )
+                        Text(section.title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+                        Text(section.subtitle, color = MusifyTextMuted, fontSize = 12.sp)
                     }
-                    Spacer(modifier = Modifier.height(11.dp))
+                    Spacer(Modifier.height(11.dp))
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(13.dp)
@@ -383,11 +381,7 @@ fun HomeScreen(
 }
 
 @Composable
-private fun RecentTrackTile(
-    song: Song,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
+private fun RecentTrackTile(song: Song, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Row(
         modifier = modifier
             .height(54.dp)
@@ -400,9 +394,7 @@ private fun RecentTrackTile(
             model = song.thumbnailUrl,
             contentDescription = song.title,
             contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(54.dp)
-                .background(MusifySurface)
+            modifier = Modifier.size(54.dp).background(MusifySurface)
         )
         Text(
             text = song.title,
@@ -412,79 +404,16 @@ private fun RecentTrackTile(
             lineHeight = 15.sp,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 8.dp)
+            modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
         )
     }
 }
 
 @Composable
-private fun WrappedHomeCard(
-    title: String,
-    caption: String,
-    gradientColors: List<Color>,
-    badgeText: String,
-    onClick: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .width(148.dp)
-            .clickable { onClick() }
-    ) {
-        Box(
-            modifier = Modifier
-                .size(148.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(Brush.linearGradient(gradientColors))
-                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
-                .padding(12.dp)
-        ) {
-            Text(
-                text = badgeText,
-                color = Color.White.copy(alpha = 0.85f),
-                fontSize = 10.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 1.2.sp,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color.Black.copy(alpha = 0.35f))
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
-            )
-            Text(
-                text = title,
-                color = Color.White,
-                fontSize = 20.sp,
-                lineHeight = 23.sp,
-                fontWeight = FontWeight.Black,
-                modifier = Modifier.align(Alignment.BottomStart)
-            )
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = caption,
-            color = MusifyTextMuted,
-            fontSize = 12.sp,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
-private fun StationRadioCard(
-    preset: MixPreset,
-    coverUrl: String?,
-    onClick: () -> Unit
-) {
+private fun StationRadioCard(preset: MixPreset, coverUrl: String?, onClick: () -> Unit) {
     val c1 = Color(preset.accentHex)
     val c2 = Color(preset.secondaryHex)
-    Column(
-        modifier = Modifier
-            .width(154.dp)
-            .clickable { onClick() }
-    ) {
+    Column(modifier = Modifier.width(154.dp).clickable { onClick() }) {
         Box(
             modifier = Modifier
                 .size(154.dp)
@@ -497,13 +426,7 @@ private fun StationRadioCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = preset.category.uppercase(),
-                    color = Color.White.copy(alpha = 0.9f),
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp
-                )
+                Text(preset.category.uppercase(), color = Color.White.copy(alpha = 0.9f), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 Text(
                     text = "RADIO",
                     color = Color.Black.copy(alpha = 0.78f),
@@ -537,12 +460,7 @@ private fun StationRadioCard(
                         .background(Color.Black.copy(alpha = 0.28f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = preset.title.take(2).uppercase(),
-                        color = Color.White,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Black
-                    )
+                    Text(preset.title.take(2).uppercase(), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
                 }
             }
 
@@ -556,52 +474,23 @@ private fun StationRadioCard(
                 modifier = Modifier.align(Alignment.BottomStart)
             )
         }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = preset.subtitle,
-            color = MusifyTextMuted,
-            fontSize = 12.sp,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
+        Spacer(Modifier.height(6.dp))
+        Text(preset.subtitle, color = MusifyTextMuted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
-private fun AlbumTrackCard(
-    song: Song,
-    onClick: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .width(146.dp)
-            .clickable { onClick() }
-    ) {
+private fun AlbumTrackCard(song: Song, onClick: () -> Unit) {
+    Column(modifier = Modifier.width(146.dp).clickable { onClick() }) {
         AsyncImage(
             model = song.thumbnailUrl,
             contentDescription = song.title,
             contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(146.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(MusifySurface)
+            modifier = Modifier.size(146.dp).clip(RoundedCornerShape(12.dp)).background(MusifySurface)
         )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = song.title,
-            color = Color.White,
-            fontWeight = FontWeight.Bold,
-            fontSize = 14.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = song.artist,
-            color = MusifyTextMuted,
-            fontSize = 12.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Spacer(Modifier.height(8.dp))
+        Text(song.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(song.artist, color = MusifyTextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -611,53 +500,27 @@ fun HomeShimmerLoadingSection() {
     val shimmerX by infiniteTransition.animateFloat(
         initialValue = -300f,
         targetValue = 900f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
+        animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart),
         label = "shimmerX"
     )
     val shimmerBrush = Brush.linearGradient(
-        colors = listOf(
-            Color(0xFF191926),
-            Color(0xFF2B2342),
-            Color(0xFF191926)
-        ),
+        colors = listOf(Color(0xFF191926), Color(0xFF2B2342), Color(0xFF191926)),
         start = Offset(shimmerX, 0f),
         end = Offset(shimmerX + 260f, 180f)
     )
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         repeat(2) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(
-                    modifier = Modifier
-                        .width(170.dp)
-                        .height(18.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(shimmerBrush)
-                )
+                Box(modifier = Modifier.width(170.dp).height(18.dp).clip(RoundedCornerShape(6.dp)).background(shimmerBrush))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     repeat(3) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(134.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(shimmerBrush)
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .width(105.dp)
-                                    .height(12.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(shimmerBrush)
-                            )
+                            Box(modifier = Modifier.size(134.dp).clip(RoundedCornerShape(12.dp)).background(shimmerBrush))
+                            Box(modifier = Modifier.width(105.dp).height(12.dp).clip(RoundedCornerShape(4.dp)).background(shimmerBrush))
                         }
                     }
                 }
