@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.ajayrajesh.musify.model.Song
 import com.ajayrajesh.musify.model.WrappedArchiveSnapshot
 import com.ajayrajesh.musify.ui.theme.MusifyAccent
 import com.ajayrajesh.musify.ui.theme.MusifyEmerald
@@ -389,7 +390,7 @@ private fun WrappedIntroSlide(snapshot: WrappedArchiveSnapshot) {
 @Composable
 private fun WrappedTopSongsSlide(
     snapshot: WrappedArchiveSnapshot,
-    onPlaySong: (com.ajayrajesh.musify.model.Song, List<com.ajayrajesh.musify.model.Song>) -> Unit
+    onPlaySong: (Song, List<Song>) -> Unit
 ) {
     val songsOnly = remember(snapshot) { snapshot.topSongs.map { it.song } }
     Column(
