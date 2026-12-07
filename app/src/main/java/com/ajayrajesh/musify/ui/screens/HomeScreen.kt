@@ -19,10 +19,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
@@ -50,15 +50,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.ajayrajesh.musify.R
+import com.ajayrajesh.musify.model.CuratedMix
 import com.ajayrajesh.musify.model.Song
 import com.ajayrajesh.musify.ui.theme.MusifyAccent
 import com.ajayrajesh.musify.ui.theme.MusifyBackground
-import com.ajayrajesh.musify.ui.theme.MusifyMagenta
+import com.ajayrajesh.musify.ui.theme.MusifyEmerald
 import com.ajayrajesh.musify.ui.theme.MusifySurface
 import com.ajayrajesh.musify.ui.theme.MusifySurfaceElevated
 import com.ajayrajesh.musify.ui.theme.MusifyTextMuted
 import com.ajayrajesh.musify.viewmodel.MusifyViewModel
-import java.util.Calendar
 
 @Composable
 fun HomeScreen(
@@ -68,38 +68,30 @@ fun HomeScreen(
 ) {
     val homeSections by vm.homeSections.collectAsState()
     val isLoading by vm.isLoadingHome.collectAsState()
-    val history by vm.history.collectAsState()
-    val tasteProfile by vm.tasteProfile.collectAsState()
     val settings by vm.settings.collectAsState()
 
-    val moods = listOf("For You", "Malayalam", "Chill Lo-Fi", "Hip-Hop", "Melodies", "Workout", "Phonk")
-    var selectedMood by remember { mutableStateOf("For You") }
-
-    val greeting = remember {
-        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        when {
-            hour < 12 -> "Good Morning"
-            hour < 17 -> "Good Afternoon"
-            else -> "Good Evening"
-        }
-    }
-
-    val recentUniqueSongs = remember(history) {
-        history.map { it.song }.distinctBy { it.id }.take(6)
-    }
+    val moods = listOf(
+        "All",
+        "Anirudh",
+        "Swag Bangers",
+        "Malayalam 2026",
+        "Tamil 2026",
+        "Top 2026",
+        "Chill Lo-Fi"
+    )
+    var selectedMood by remember { mutableStateOf("All") }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(Color(0xFF1D1135), MusifyBackground, MusifyBackground)
+                    colors = listOf(Color(0xFF19102E), MusifyBackground, MusifyBackground)
                 )
             )
             .statusBarsPadding(),
-        contentPadding = PaddingValues(bottom = 24.dp)
+        contentPadding = PaddingValues(bottom = 26.dp)
     ) {
-        // Header
         item {
             Row(
                 modifier = Modifier
@@ -113,23 +105,33 @@ fun HomeScreen(
                         painter = painterResource(id = R.drawable.ic_musify_logo),
                         contentDescription = "Musify",
                         modifier = Modifier
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(11.dp))
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Column {
                         Text(
-                            text = "$greeting, ${settings.listenerName.substringBefore(" ")}",
+                            text = "Musify",
                             color = Color.White,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.ExtraBold
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.5).sp
                         )
-                        Text(
-                            text = "Musify • Personal AI Audio",
-                            color = MusifyMagenta,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.GraphicEq,
+                                contentDescription = null,
+                                tint = MusifyEmerald,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "${settings.spatialAudioMode.shortBadge} • Lossless DSP",
+                                color = MusifyTextMuted,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
 
@@ -138,7 +140,7 @@ fun HomeScreen(
                         Icon(Icons.Rounded.Search, contentDescription = "Search", tint = Color.White)
                     }
                     IconButton(onClick = {
-                        vm.loadPersonalizedHome(if (selectedMood == "For You") null else selectedMood)
+                        vm.loadPersonalizedHome(if (selectedMood == "All") null else selectedMood)
                     }) {
                         Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = Color.White)
                     }
@@ -146,7 +148,6 @@ fun HomeScreen(
             }
         }
 
-        // Mood / Vibe Filter Pills
         item {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 18.dp),
@@ -158,7 +159,7 @@ fun HomeScreen(
                         selected = selected,
                         onClick = {
                             selectedMood = mood
-                            vm.loadPersonalizedHome(if (mood == "For You") null else mood)
+                            vm.loadPersonalizedHome(if (mood == "All") null else mood)
                         },
                         label = {
                             Text(
@@ -170,7 +171,7 @@ fun HomeScreen(
                             selectedContainerColor = MusifyAccent,
                             selectedLabelColor = Color.White,
                             containerColor = MusifySurfaceElevated,
-                            labelColor = Color.White.copy(alpha = 0.85f)
+                            labelColor = Color.White.copy(alpha = 0.88f)
                         ),
                         border = null
                     )
@@ -179,90 +180,30 @@ fun HomeScreen(
             Spacer(modifier = Modifier.height(14.dp))
         }
 
-        // Spotify-Style 2-Column Quick Jump-Back-In Grid
-        if (recentUniqueSongs.isNotEmpty() && selectedMood == "For You") {
+        if (selectedMood == "All") {
             item {
                 Column(modifier = Modifier.padding(horizontal = 18.dp)) {
-                    recentUniqueSongs.chunked(2).forEach { pair ->
+                    vm.curatedMixes.chunked(2).forEach { pair ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(bottom = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                .padding(bottom = 9.dp),
+                            horizontalArrangement = Arrangement.spacedBy(9.dp)
                         ) {
-                            pair.forEach { song ->
-                                QuickPickCard(
-                                    song = song,
+                            pair.forEach { mix ->
+                                CuratedMixTile(
+                                    mix = mix,
                                     modifier = Modifier.weight(1f),
-                                    onClick = {
-                                        vm.playSong(song, recentUniqueSongs)
-                                        onOpenPlayer()
-                                    }
+                                    onClick = { vm.playCuratedMix(mix, onOpenPlayer) }
                                 )
                             }
-                            if (pair.size == 1) {
-                                Spacer(modifier = Modifier.weight(1f))
-                            }
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(14.dp))
             }
         }
 
-        // Personal AI Taste Insights Banner
-        item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 6.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(Color(0xFF3B1D7A), Color(0xFF6B1D5C))
-                        )
-                    )
-                    .padding(16.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = "AI Engine",
-                            tint = Color.White
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Personal Music AI Active",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp
-                        )
-                        val summary = if (tasteProfile.topArtists.isNotEmpty()) {
-                            "Tuned to ${tasteProfile.topArtists.take(2).joinToString(" & ") { it.first }} (${tasteProfile.totalPlays} plays)"
-                        } else {
-                            "Play & like songs — Musify learns your taste automatically."
-                        }
-                        Text(
-                            text = summary,
-                            color = Color.White.copy(alpha = 0.8f),
-                            fontSize = 12.sp
-                        )
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(12.dp))
-        }
-
-        // Loading indicator or Personalized Carousels
         if (isLoading) {
             item {
                 Box(
@@ -274,7 +215,7 @@ fun HomeScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator(color = MusifyAccent)
                         Spacer(modifier = Modifier.height(12.dp))
-                        Text("Curating your personal music feed...", color = MusifyTextMuted)
+                        Text("Loading 2026 hits & curated mixes...", color = MusifyTextMuted)
                     }
                 }
             }
@@ -285,7 +226,7 @@ fun HomeScreen(
                         Text(
                             text = section.title,
                             color = Color.White,
-                            fontSize = 20.sp,
+                            fontSize = 19.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
@@ -294,7 +235,7 @@ fun HomeScreen(
                             fontSize = 12.sp
                         )
                     }
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(11.dp))
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 18.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -316,35 +257,48 @@ fun HomeScreen(
 }
 
 @Composable
-private fun QuickPickCard(
-    song: Song,
+private fun CuratedMixTile(
+    mix: CuratedMix,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val accent = Color(mix.accentHex)
     Row(
         modifier = modifier
-            .height(56.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .height(58.dp)
+            .clip(RoundedCornerShape(12.dp))
             .background(MusifySurfaceElevated)
             .clickable { onClick() },
         verticalAlignment = Alignment.CenterVertically
     ) {
-        AsyncImage(
-            model = song.thumbnailUrl,
-            contentDescription = song.title,
-            contentScale = ContentScale.Crop,
+        Box(
             modifier = Modifier
-                .size(56.dp)
-                .background(MusifySurface)
-        )
+                .size(58.dp)
+                .background(
+                    Brush.linearGradient(
+                        listOf(accent, accent.copy(alpha = 0.45f))
+                    )
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.PlayArrow,
+                contentDescription = mix.title,
+                tint = Color.White,
+                modifier = Modifier.size(26.dp)
+            )
+        }
         Text(
-            text = song.title,
+            text = mix.title,
             color = Color.White,
             fontWeight = FontWeight.Bold,
             fontSize = 12.sp,
+            lineHeight = 15.sp,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 8.dp)
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 9.dp)
         )
     }
 }
