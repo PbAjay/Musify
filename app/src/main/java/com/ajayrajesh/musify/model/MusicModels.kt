@@ -164,25 +164,46 @@ data class MixPreset(
     val secondaryHex: Long
 )
 
-enum class WrappedPeriod(val label: String, val days: Int) {
-    WEEKLY("Weekly Wrapped", 7),
-    MONTHLY("Monthly Wrapped", 30),
-    YEARLY("2026 Wrapped", 365)
-}
+data class WrappedTrackItem(
+    val song: Song,
+    val playCount: Int,
+    val minutes: Long
+)
 
-data class WrappedSummary(
-    val period: WrappedPeriod,
-    val dateRangeLabel: String,
-    val totalMinutes: Long,
-    val totalStreams: Int,
-    val uniqueArtists: Int,
+data class WrappedArtistItem(
+    val name: String,
+    val playCount: Int,
+    val artworkUrl: String
+)
+
+data class WrappedArchiveSnapshot(
+    val year: Int = 2026,
+    val generatedAtMs: Long = System.currentTimeMillis(),
+    val expiresAtMs: Long = System.currentTimeMillis() + 90L * 24 * 60 * 60 * 1000,
+    val totalMinutes: Long = 0L,
+    val totalStreams: Int = 0,
+    val uniqueTracks: Int = 0,
+    val uniqueArtists: Int = 0,
+    val topSong: Song? = null,
+    val topSongPlays: Int = 0,
+    val topArtist: String? = null,
+    val topArtistArtUrl: String = "",
+    val topArtistPlays: Int = 0,
+    val topSongs: List<WrappedTrackItem> = emptyList(),
+    val topArtists: List<WrappedArtistItem> = emptyList(),
+    val dominantVibe: String = "Fresh Start",
+    val isTemporarySeason: Boolean = true
+)
+
+data class ListeningStatsSummary(
+    val weekRangeLabel: String,
+    val minutesThisWeek: Long,
+    val streamsThisWeek: Int,
     val topSong: Song?,
     val topSongPlays: Int,
     val topArtist: String?,
     val topArtistArtUrl: String,
-    val topSongs: List<Pair<Song, Int>>,
-    val topArtists: List<Pair<String, Int>>,
-    val topVibe: String
+    val topSongs: List<Pair<Song, Int>>
 )
 
 data class PastWeekSummary(
