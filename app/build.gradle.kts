@@ -15,6 +15,7 @@ android {
         versionCode = 3
         versionName = "1.2.0"
 
+
         vectorDrawables {
             useSupportLibrary = true
         }
