@@ -10,8 +10,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -121,7 +123,7 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(Unit) {
-        delay(2000L)
+        delay(1900L)
         showSplash = false
     }
 
@@ -324,8 +326,8 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
 
         AnimatedVisibility(
             visible = showSplash,
-            enter = fadeIn(),
-            exit = fadeOut()
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(500)) + scaleOut(targetScale = 1.08f, animationSpec = tween(500))
         ) {
             SplashScreen()
         }
