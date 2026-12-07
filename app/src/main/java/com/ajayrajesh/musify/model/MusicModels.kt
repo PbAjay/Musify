@@ -75,16 +75,46 @@ enum class AudioQuality(val label: String, val targetBitrate: Int) {
     SAVER("Data Saver (64 kbps)", 64)
 }
 
+enum class SpatialAudioMode(val label: String, val shortBadge: String, val description: String) {
+    ADAPTIVE_ATMOS(
+        "Spatial AI (Adaptive)",
+        "Spatial AI",
+        "Automatically separates beats, vocals & instruments per song"
+    ),
+    CONCERT_3D(
+        "3D Atmos Dome",
+        "3D Atmos",
+        "Wide surround stage with airy treble & deep room presence"
+    ),
+    DEEP_BASS(
+        "Sub-Bass & Punch",
+        "Bass Punch",
+        "Tactile low-end kick & clean percussion separation"
+    ),
+    CRYSTAL_VOCAL(
+        "Crystal Vocals & Acoustic",
+        "Crystal Hi-Fi",
+        "Forward vocal clarity & sparkling acoustic instrument detail"
+    ),
+    OFF(
+        "Studio Flat (Off)",
+        "DSP Off",
+        "Unprocessed source audio stream"
+    )
+}
+
 enum class RepeatModeState {
     OFF, ALL, ONE
 }
 
 data class UserSettings(
-    val listenerName: String = "Ajay Rajesh",
+    val listenerName: String = "Listener",
     val gmailProfile: String = "",
     val youtubeApiKey: String = "",
     val audioQuality: AudioQuality = AudioQuality.HIGH,
-    val autoQueueRecommendations: Boolean = true
+    val autoQueueRecommendations: Boolean = true,
+    val personalAiEnabled: Boolean = true,
+    val spatialAudioMode: SpatialAudioMode = SpatialAudioMode.ADAPTIVE_ATMOS
 )
 
 data class PlayerUiState(
@@ -106,4 +136,20 @@ data class HomeSection(
     val title: String,
     val subtitle: String,
     val songs: List<Song>
+)
+
+data class CuratedMix(
+    val title: String,
+    val subtitle: String,
+    val query: String,
+    val accentHex: Long
+)
+
+data class UpdateInfo(
+    val versionName: String,
+    val versionCode: Int,
+    val title: String,
+    val changelog: String,
+    val apkUrl: String,
+    val sizeBytes: Long
 )
