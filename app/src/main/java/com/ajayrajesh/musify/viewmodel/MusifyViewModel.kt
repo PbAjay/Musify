@@ -13,6 +13,7 @@ import com.ajayrajesh.musify.model.AudioQuality
 import com.ajayrajesh.musify.model.DataUsageSnapshot
 import com.ajayrajesh.musify.model.HomeSection
 import com.ajayrajesh.musify.model.ListeningRecord
+import com.ajayrajesh.musify.model.ListeningStatsSummary
 import com.ajayrajesh.musify.model.LyricsData
 import com.ajayrajesh.musify.model.MixPreset
 import com.ajayrajesh.musify.model.PastWeekSummary
@@ -24,11 +25,11 @@ import com.ajayrajesh.musify.model.SpatialAudioMode
 import com.ajayrajesh.musify.model.TasteProfile
 import com.ajayrajesh.musify.model.UpdateInfo
 import com.ajayrajesh.musify.model.UserSettings
-import com.ajayrajesh.musify.model.WrappedPeriod
-import com.ajayrajesh.musify.model.WrappedSummary
+import com.ajayrajesh.musify.model.WrappedArchiveSnapshot
 import com.ajayrajesh.musify.player.MusifyPlaybackBridge
 import com.ajayrajesh.musify.player.PlayerController
 import com.ajayrajesh.musify.update.AppUpdater
+import com.ajayrajesh.musify.wrapped.WrappedStore
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,6 +50,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private val tasteEngine = TasteEngine()
     private val appUpdater = AppUpdater(application)
     private val dataTracker = DataUsageTracker(application)
+    private val wrappedStore = WrappedStore(application)
 
     private val _playerState = MutableStateFlow(PlayerUiState())
     val playerState: StateFlow<PlayerUiState> = _playerState.asStateFlow()
@@ -59,8 +61,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private val _isLoadingHome = MutableStateFlow(true)
     val isLoadingHome: StateFlow<Boolean> = _isLoadingHome.asStateFlow()
 
-    private val _mixCoverMap = MutableStateFlow<Map<String, String>>(emptyMap())
-    val mixCoverMap: StateFlow<Map<String, String>> = _mixCoverMap.asStateFlow()
+    private val _mixCoverMap = MutableStateFlow>(emptyMap())
+    val mixCoverMap: StateFlow> = _mixCoverMap.asStateFlow()
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -85,6 +87,9 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _tasteProfile = MutableStateFlow(TasteProfile())
     val tasteProfile: StateFlow<TasteProfile> = _tasteProfile.asStateFlow()
+
+    private val _wrappedSnapshot = MutableStateFlow(WrappedArchiveSnapshot())
+    val wrappedSnapshot: StateFlow<WrappedArchiveSnapshot> = _wrappedSnapshot.asStateFlow()
 
     private val _lyrics = MutableStateFlow<LyricsData?>(null)
     val lyrics: StateFlow<LyricsData?> = _lyrics.asStateFlow()
@@ -153,7 +158,9 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         wirePlaybackBridge()
         MusifyAudioEnhancer.setMode(application, _settings.value.spatialAudioMode)
         MusifyAudioEnhancer.setNormalizeVolume(_settings.value.normalizeVolume)
+        wrappedStore.purgeExpiredWrapped()
         recomputeTasteProfile()
+        refreshWrappedSnapshot()
         loadPersonalizedHome()
         startBackgroundTickers()
         checkForAppUpdates(silent = true)
@@ -192,6 +199,20 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
         }
+    }
+
+    fun refreshWrappedSnapshot() {
+        val snap = wrappedStore.buildAndSaveSnapshot(
+            history = _history.value,
+            likedSongs = _likedSongs.value
+        )
+        _wrappedSnapshot.value = snap
+    }
+
+    fun purgeWrappedArchiveNow() {
+        wrappedStore.clearAllWrappedArchives()
+        _wrappedSnapshot.value = WrappedArchiveSnapshot(isTemporarySeason = false)
+        _snackbarMessage.value = "Temporary Wrapped archive removed"
     }
 
     fun refreshDataUsage() {
@@ -344,69 +365,43 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun computeWrapped(period: WrappedPeriod): WrappedSummary {
+    fun computeListeningStats(): ListeningStatsSummary {
         val now = System.currentTimeMillis()
-        val windowStart = now - period.days.toLong() * 24L * 60L * 60L * 1000L
-        val records = _history.value.filter { it.playedAt >= windowStart }
-
-        val dateFmt = SimpleDateFormat("d MMM", Locale.US)
-        val rangeLabel = when (period) {
-            WrappedPeriod.WEEKLY -> "${dateFmt.format(Date(windowStart))} – ${dateFmt.format(Date(now))}"
-            WrappedPeriod.MONTHLY -> "Last 30 Days"
-            WrappedPeriod.YEARLY -> "2026 Year in Music"
-        }
+        val weekStart = now - 7L * 24L * 60L * 60L * 1000L
+        val records = _history.value.filter { it.playedAt >= weekStart }
+        val fmt = SimpleDateFormat("d MMM", Locale.US)
 
         val totalMin = records.sumOf { it.listenedMs.coerceAtLeast(30_000L) } / 60_000L
         val songCounts = mutableMapOf<String, Int>()
-        val songObjMap = mutableMapOf<String, Song>()
+        val songMap = mutableMapOf<String, Song>()
         val artistCounts = mutableMapOf<String, Int>()
-        val artistArtMap = mutableMapOf<String, String>()
-        val vibeCounts = mutableMapOf<String, Int>()
+        val artistArt = mutableMapOf<String, String>()
 
         for (rec in records) {
-            songObjMap[rec.song.id] = rec.song
+            songMap[rec.song.id] = rec.song
             songCounts[rec.song.id] = (songCounts[rec.song.id] ?: 0) + 1
-
-            val primaryArtist = rec.song.artist.substringBefore(",").substringBefore("&").trim()
-            if (primaryArtist.isNotBlank()) {
-                artistCounts[primaryArtist] = (artistCounts[primaryArtist] ?: 0) + 1
-                if (artistArtMap[primaryArtist].isNullOrBlank() && rec.song.thumbnailUrl.isNotBlank()) {
-                    artistArtMap[primaryArtist] = rec.song.thumbnailUrl
+            val artist = rec.song.artist.substringBefore(",").substringBefore("&").trim()
+            if (artist.isNotBlank()) {
+                artistCounts[artist] = (artistCounts[artist] ?: 0) + 1
+                if (artistArt[artist].isNullOrBlank() && rec.song.thumbnailUrl.isNotBlank()) {
+                    artistArt[artist] = rec.song.thumbnailUrl
                 }
-            }
-            for (tag in rec.song.tags) {
-                vibeCounts[tag] = (vibeCounts[tag] ?: 0) + 1
             }
         }
 
-        val topSongs = songCounts.entries
-            .sortedByDescending { it.value }
-            .take(10)
-            .mapNotNull { (id, count) -> songObjMap[id]?.let { it to count } }
+        val topSongs = songCounts.entries.sortedByDescending { it.value }.take(8)
+            .mapNotNull { (id, c) -> songMap[id]?.let { it to c } }
+        val topArtist = artistCounts.maxByOrNull { it.value }?.key
 
-        val topArtists = artistCounts.entries
-            .sortedByDescending { it.value }
-            .take(8)
-            .map { it.key to it.value }
-
-        val topArtistName = topArtists.firstOrNull()?.first
-        val topVibe = vibeCounts.maxByOrNull { it.value }?.key
-            ?.replaceFirstChar { it.uppercase() }
-            ?: "Eclectic Explorer"
-
-        return WrappedSummary(
-            period = period,
-            dateRangeLabel = rangeLabel,
-            totalMinutes = totalMin,
-            totalStreams = records.size,
-            uniqueArtists = artistCounts.size,
+        return ListeningStatsSummary(
+            weekRangeLabel = "${fmt.format(Date(weekStart))} – ${fmt.format(Date(now))}",
+            minutesThisWeek = totalMin,
+            streamsThisWeek = records.size,
             topSong = topSongs.firstOrNull()?.first,
             topSongPlays = topSongs.firstOrNull()?.second ?: 0,
-            topArtist = topArtistName,
-            topArtistArtUrl = topArtistName?.let { artistArtMap[it] } ?: "",
-            topSongs = topSongs,
-            topArtists = topArtists,
-            topVibe = topVibe
+            topArtist = topArtist,
+            topArtistArtUrl = topArtist?.let { artistArt[it] }.orEmpty(),
+            topSongs = topSongs
         )
     }
 
@@ -643,6 +638,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         if (_settings.value.personalAiEnabled) {
             recomputeTasteProfile()
         }
+        refreshWrappedSnapshot()
     }
 
     private fun recomputeTasteProfile() {
@@ -666,6 +662,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
         recomputeTasteProfile()
+        refreshWrappedSnapshot()
         _snackbarMessage.value = if (exists) "Removed from Liked Songs" else "Added to Liked Songs"
     }
 
@@ -773,6 +770,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         _history.value = emptyList()
         _recentSearches.value = emptyList()
         recomputeTasteProfile()
+        refreshWrappedSnapshot()
         loadPersonalizedHome()
         _snackbarMessage.value = "Listening stats & AI history reset"
     }
