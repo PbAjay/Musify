@@ -1,23 +1,11 @@
 package com.ajayrajesh.musify.ui.components
 
+import android.content.Intent
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -26,45 +14,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.Forward10
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Lyrics
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PlaylistAdd
-import androidx.compose.material.icons.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.RepeatOne
-import androidx.compose.material.icons.rounded.Replay10
-import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -73,240 +31,127 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.ajayrajesh.musify.audio.MusifyAudioEnhancer
+import com.ajayrajesh.musify.model.LyricsData
 import com.ajayrajesh.musify.model.RepeatModeState
 import com.ajayrajesh.musify.model.SpatialAudioMode
-import com.ajayrajesh.musify.ui.theme.MusifyAccent
-import com.ajayrajesh.musify.ui.theme.MusifyBackground
-import com.ajayrajesh.musify.ui.theme.MusifyEmerald
-import com.ajayrajesh.musify.ui.theme.MusifyMagenta
-import com.ajayrajesh.musify.ui.theme.MusifySurface
-import com.ajayrajesh.musify.ui.theme.MusifyTextMuted
+import com.ajayrajesh.musify.ui.theme.*
 import com.ajayrajesh.musify.viewmodel.MusifyViewModel
 
-private enum class PlayerOverlay { NONE, LYRICS, QUEUE, CREDITS, SLEEP_TIMER, ADD_PLAYLIST, SPATIAL_AUDIO }
+private enum class NowPlayingModal {
+    NONE, MENU, LYRICS, QUEUE, CREDITS, TIMER, PLAYLIST_PICKER, DAC_DSP
+}
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
-fun NowPlayingSheet(
-    vm: MusifyViewModel,
-    onDismiss: () -> Unit
-) {
-    val context = LocalContext.current
+fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
     val state by vm.playerState.collectAsState()
-    val lyrics by vm.lyrics.collectAsState()
-    val isLoadingLyrics by vm.isLoadingLyrics.collectAsState()
-    val likedSongs by vm.likedSongs.collectAsState()
+    val lyricsData by vm.lyrics.collectAsState()
+    val lyricsLoading by vm.isLoadingLyrics.collectAsState()
+    val savedSongs by vm.likedSongs.collectAsState()
     val playlists by vm.playlists.collectAsState()
-    val settings by vm.settings.collectAsState()
+    val prefs by vm.settings.collectAsState()
 
-    val song = state.currentSong ?: return
-    val isLiked = likedSongs.any { it.id == song.id }
-    val onHeadphones = remember(song.id, settings.spatialAudioMode) {
-        MusifyAudioEnhancer.isHeadphonesActive(context)
+    val track = state.currentSong ?: return
+    val isSaved = savedSongs.any { it.id == track.id }
+    val audioRoute = remember(track.id, prefs.spatialAudioMode) {
+        MusifyAudioEnhancer.getOutputDeviceLabel(ctx)
     }
 
-    var activeOverlay by remember { mutableStateOf(PlayerOverlay.NONE) }
-    var isDraggingSlider by remember { mutableStateOf(false) }
-    var sliderPos by remember { mutableStateOf(0f) }
+    var modal by remember { mutableStateOf(NowPlayingModal.NONE) }
+    var scrubbing by remember { mutableStateOf(false) }
+    var scrubMs by remember { mutableStateOf(0f) }
 
-    val durationMs = state.durationMs.coerceAtLeast(1L)
-    val displayPosMs = if (isDraggingSlider) sliderPos.toLong() else state.positionMs
+    val totalMs = state.durationMs.coerceAtLeast(1L)
+    val shownMs = if (scrubbing) scrubMs.toLong() else state.positionMs
+
+    val previewLine = remember(lyricsData, state.positionMs) {
+        val data = lyricsData ?: return@remember null
+        when {
+            data.isInstrumental -> "Instrumental track"
+            data.syncedLines.isNotEmpty() -> {
+                val active = data.syncedLines.indexOfLast { it.timeMs <= state.positionMs + 300L }
+                data.syncedLines[active.coerceAtLeast(0)].text
+            }
+            else -> data.plainLyrics.lines().firstOrNull { it.isNotBlank() }
+        }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF23113A),
-                        Color(0xFF120E20),
-                        MusifyBackground
-                    )
-                )
-            )
+            .background(Brush.verticalGradient(listOf(Color(0xFF2B1246), Color(0xFF130B20), Color(0xFF09070F))))
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 22.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onDismiss) {
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "Minimize",
-                        tint = Color.White,
-                        modifier = Modifier.size(30.dp)
-                    )
+                    Icon(Icons.Rounded.KeyboardArrowDown, "Collapse", tint = Color.White, modifier = Modifier.size(30.dp))
                 }
-
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .clickable { activeOverlay = PlayerOverlay.SPATIAL_AUDIO }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.GraphicEq,
-                        contentDescription = null,
-                        tint = if (settings.spatialAudioMode != SpatialAudioMode.OFF) MusifyEmerald else MusifyTextMuted,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = buildString {
-                            append(settings.spatialAudioMode.shortBadge)
-                            if (onHeadphones && settings.spatialAudioMode != SpatialAudioMode.OFF) {
-                                append(" • 3D Headphones")
-                            }
-                        },
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("PLAYING FROM", color = Color.White.copy(0.6f), fontSize = 10.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold)
+                    Text(state.playingFromContext, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-
-                IconButton(onClick = { activeOverlay = PlayerOverlay.ADD_PLAYLIST }) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlaylistAdd,
-                        contentDescription = "Add to Playlist",
-                        tint = Color.White
-                    )
+                IconButton(onClick = { modal = NowPlayingModal.MENU }) {
+                    Icon(Icons.Rounded.MoreVert, "More options", tint = Color.White, modifier = Modifier.size(26.dp))
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
 
-            when (activeOverlay) {
-                PlayerOverlay.LYRICS -> {
-                    LyricsPanel(
-                        lyrics = lyrics,
-                        isLoading = isLoadingLyrics,
-                        positionMs = state.positionMs,
-                        onSeek = { vm.seekTo(it) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                    )
-                }
-                PlayerOverlay.QUEUE -> {
-                    QueuePanel(
-                        vm = vm,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                    )
-                }
-                else -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        AsyncImage(
-                            model = song.thumbnailUrl,
-                            contentDescription = song.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxWidth(0.92f)
-                                .aspectRatio(1f)
-                                .clip(RoundedCornerShape(24.dp))
-                                .background(MusifySurface)
-                        )
-                    }
-                }
+            Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                AsyncImage(
+                    model = track.thumbnailUrl,
+                    contentDescription = track.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxWidth(0.94f).aspectRatio(1f).clip(RoundedCornerShape(14.dp)).background(MusifySurface)
+                )
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(Modifier.height(16.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = song.title,
-                        color = Color.White,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                        modifier = Modifier.basicMarquee()
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = song.artist,
-                        color = MusifyTextMuted,
-                        fontSize = 15.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Text(track.title, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, modifier = Modifier.basicMarquee())
+                    Spacer(Modifier.height(2.dp))
+                    Text(track.artist, color = Color.White.copy(0.72f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-
-                IconButton(onClick = { vm.toggleLike(song) }) {
+                IconButton(onClick = { vm.toggleLike(track) }) {
                     Icon(
-                        imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        contentDescription = "Favorite",
-                        tint = if (isLiked) MusifyMagenta else Color.White,
+                        imageVector = if (isSaved) Icons.Rounded.CheckCircle else Icons.Rounded.AddCircleOutline,
+                        contentDescription = "Save song",
+                        tint = if (isSaved) MusifyEmerald else Color.White,
                         modifier = Modifier.size(28.dp)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(Modifier.height(4.dp))
 
             Slider(
-                value = displayPosMs.toFloat().coerceIn(0f, durationMs.toFloat()),
-                onValueChange = {
-                    isDraggingSlider = true
-                    sliderPos = it
-                },
-                onValueChangeFinished = {
-                    isDraggingSlider = false
-                    vm.seekTo(sliderPos.toLong())
-                },
-                valueRange = 0f..durationMs.toFloat(),
-                colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = MusifyAccent,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.2f)
-                ),
+                value = shownMs.toFloat().coerceIn(0f, totalMs.toFloat()),
+                onValueChange = { scrubbing = true; scrubMs = it },
+                onValueChangeFinished = { scrubbing = false; vm.seekTo(scrubMs.toLong()) },
+                valueRange = 0f..totalMs.toFloat(),
+                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(0.24f)),
                 modifier = Modifier.fillMaxWidth()
             )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(formatTime(displayPosMs), color = MusifyTextMuted, fontSize = 12.sp)
-                if (state.sleepTimerRemainingSec != null) {
-                    Text(
-                        text = "Sleep: ${formatTime(state.sleepTimerRemainingSec!! * 1000L)}",
-                        color = MusifyEmerald,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                } else if (state.sleepAfterCurrentTrack) {
-                    Text(
-                        text = "Sleep: End of Track",
-                        color = MusifyEmerald,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(formatTime(shownMs), color = Color.White.copy(0.68f), fontSize = 11.sp)
+                val timerText = when {
+                    state.sleepTimerRemainingSec != null -> "Sleep ${formatTime(state.sleepTimerRemainingSec!! * 1000L)}"
+                    state.sleepAfterCurrentTrack -> "Sleep at track end"
+                    else -> null
                 }
-                Text(formatTime(durationMs), color = MusifyTextMuted, fontSize = 12.sp)
+                if (timerText != null) Text(timerText, color = MusifyEmerald, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text(formatTime(totalMs), color = Color.White.copy(0.68f), fontSize = 11.sp)
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(Modifier.height(6.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -314,285 +159,269 @@ fun NowPlayingSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = { vm.toggleShuffle() }) {
-                    Icon(
-                        imageVector = Icons.Rounded.Shuffle,
-                        contentDescription = "Shuffle",
-                        tint = if (state.shuffleEnabled) MusifyEmerald else MusifyTextMuted,
-                        modifier = Modifier.size(24.dp)
-                    )
+                    Icon(Icons.Rounded.Shuffle, "Shuffle", tint = if (state.shuffleEnabled) MusifyEmerald else Color.White.copy(0.78f), modifier = Modifier.size(24.dp))
                 }
-
                 IconButton(onClick = { vm.skipPrevious() }) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipPrevious,
-                        contentDescription = "Previous",
-                        tint = Color.White,
-                        modifier = Modifier.size(38.dp)
-                    )
+                    Icon(Icons.Rounded.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(38.dp))
                 }
-
                 Box(
-                    modifier = Modifier
-                        .size(68.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(listOf(MusifyAccent, MusifyMagenta))
-                        )
-                        .clickable { vm.togglePlayPause() },
+                    modifier = Modifier.size(66.dp).clip(CircleShape).background(Color.White).clickable { vm.togglePlayPause() },
                     contentAlignment = Alignment.Center
                 ) {
                     if (state.isLoadingStream) {
-                        CircularProgressIndicator(
-                            color = Color.White,
-                            strokeWidth = 3.dp,
-                            modifier = Modifier.size(28.dp)
-                        )
+                        CircularProgressIndicator(color = Color.Black, strokeWidth = 3.dp, modifier = Modifier.size(26.dp))
                     } else {
                         Icon(
                             imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = "Play Pause",
-                            tint = Color.White,
+                            contentDescription = "Play or pause",
+                            tint = Color.Black,
                             modifier = Modifier.size(38.dp)
                         )
                     }
                 }
-
                 IconButton(onClick = { vm.skipNext() }) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = "Next",
-                        tint = Color.White,
-                        modifier = Modifier.size(38.dp)
-                    )
+                    Icon(Icons.Rounded.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(38.dp))
                 }
-
-                IconButton(onClick = { vm.cycleRepeatMode() }) {
-                    Icon(
-                        imageVector = if (state.repeatMode == RepeatModeState.ONE)
-                            Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                        contentDescription = "Repeat",
-                        tint = if (state.repeatMode != RepeatModeState.OFF) MusifyEmerald else MusifyTextMuted,
-                        modifier = Modifier.size(24.dp)
-                    )
+                IconButton(onClick = { modal = NowPlayingModal.TIMER }) {
+                    val timerOn = state.sleepTimerRemainingSec != null || state.sleepAfterCurrentTrack
+                    Icon(Icons.Rounded.Timer, "Sleep timer", tint = if (timerOn) MusifyEmerald else Color.White.copy(0.78f), modifier = Modifier.size(24.dp))
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
 
             Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val dspOn = prefs.spatialAudioMode != SpatialAudioMode.OFF
+                Row(
+                    modifier = Modifier.clip(RoundedCornerShape(50)).clickable { modal = NowPlayingModal.DAC_DSP }.padding(vertical = 6.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.SpeakerGroup, "DAC & Output", tint = if (dspOn) MusifyEmerald else Color.White.copy(0.8f), modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "$audioRoute • ${prefs.spatialAudioMode.shortBadge}",
+                        color = if (dspOn) MusifyEmerald else Color.White.copy(0.8f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = {
+                        val link = track.youtubeUrl.ifBlank { "https://youtu.be/${track.id}" }
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, "${track.title} – ${track.artist}\n$link")
+                        }
+                        ctx.startActivity(Intent.createChooser(intent, "Share Track"))
+                    }) {
+                        Icon(Icons.Rounded.Share, "Share", tint = Color.White.copy(0.85f), modifier = Modifier.size(21.dp))
+                    }
+                    IconButton(onClick = { modal = NowPlayingModal.QUEUE }) {
+                        Icon(Icons.Rounded.QueueMusic, "Queue", tint = Color.White.copy(0.85f), modifier = Modifier.size(23.dp))
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color.White.copy(alpha = 0.06f))
-                    .padding(vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF4C1D95).copy(alpha = 0.52f))
+                    .clickable { modal = NowPlayingModal.LYRICS }
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
-                QuickActionButton(
-                    icon = Icons.Rounded.Replay10,
-                    label = "-10s",
-                    active = false,
-                    onClick = { vm.rewind10s() }
-                )
-                QuickActionButton(
-                    icon = Icons.Rounded.Forward10,
-                    label = "+10s",
-                    active = false,
-                    onClick = { vm.skipForward10s() }
-                )
-                QuickActionButton(
-                    icon = Icons.Rounded.Lyrics,
-                    label = "Lyrics",
-                    active = activeOverlay == PlayerOverlay.LYRICS,
-                    onClick = {
-                        activeOverlay = if (activeOverlay == PlayerOverlay.LYRICS) PlayerOverlay.NONE else PlayerOverlay.LYRICS
-                    }
-                )
-                QuickActionButton(
-                    icon = Icons.Rounded.Timer,
-                    label = "Timer",
-                    active = state.sleepTimerRemainingSec != null || state.sleepAfterCurrentTrack,
-                    onClick = { activeOverlay = PlayerOverlay.SLEEP_TIMER }
-                )
-                QuickActionButton(
-                    icon = Icons.Rounded.Info,
-                    label = "Credits",
-                    active = activeOverlay == PlayerOverlay.CREDITS,
-                    onClick = { activeOverlay = PlayerOverlay.CREDITS }
-                )
-                QuickActionButton(
-                    icon = Icons.Rounded.QueueMusic,
-                    label = "Queue",
-                    active = activeOverlay == PlayerOverlay.QUEUE,
-                    onClick = {
-                        activeOverlay = if (activeOverlay == PlayerOverlay.QUEUE) PlayerOverlay.NONE else PlayerOverlay.QUEUE
-                    }
-                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Lyrics preview", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("EXPAND", color = Color.White.copy(0.72f), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                }
+                if (previewLine != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(previewLine, color = Color.White.copy(0.92f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }
 
-    if (activeOverlay == PlayerOverlay.SPATIAL_AUDIO) {
+    if (modal == NowPlayingModal.MENU) {
+        ModalBottomSheet(
+            onDismissRequest = { modal = NowPlayingModal.NONE },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MusifySurface
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 18.dp, vertical = 6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 12.dp)) {
+                    AsyncImage(model = track.thumbnailUrl, contentDescription = track.title, contentScale = ContentScale.Crop, modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)))
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(track.title, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(track.artist, color = MusifyTextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                HorizontalDivider(color = Color.White.copy(0.1f))
+                Spacer(Modifier.height(6.dp))
+                SheetActionRow(Icons.Rounded.PlaylistAdd, "Add to playlist", "Save into a personal playlist") { modal = NowPlayingModal.PLAYLIST_PICKER }
+                SheetActionRow(Icons.Rounded.GraphicEq, "Hi-Res 24-bit DAC & DSP", "Active: ${prefs.spatialAudioMode.label}") { modal = NowPlayingModal.DAC_DSP }
+                SheetActionRow(
+                    if (state.repeatMode == RepeatModeState.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                    "Repeat: ${state.repeatMode.name}",
+                    "Switch OFF / ALL / ONE"
+                ) { vm.cycleRepeatMode(); modal = NowPlayingModal.NONE }
+                SheetActionRow(Icons.Rounded.Replay10, "Rewind 10 seconds", "Jump back") { vm.rewind10s(); modal = NowPlayingModal.NONE }
+                SheetActionRow(Icons.Rounded.Forward10, "Forward 10 seconds", "Skip ahead") { vm.skipForward10s(); modal = NowPlayingModal.NONE }
+                SheetActionRow(Icons.Rounded.Timer, "Sleep timer", "Auto-pause playback") { modal = NowPlayingModal.TIMER }
+                SheetActionRow(Icons.Rounded.Info, "Song credits & audio info", "Composer, lyricist, codec & bitrate") { modal = NowPlayingModal.CREDITS }
+                Spacer(Modifier.height(14.dp))
+            }
+        }
+    }
+
+    if (modal == NowPlayingModal.LYRICS) {
+        ModalBottomSheet(
+            onDismissRequest = { modal = NowPlayingModal.NONE },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = Color(0xFF1B0D34)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().height(520.dp).navigationBarsPadding().padding(horizontal = 20.dp)) {
+                Text(track.title, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(track.artist, color = Color.White.copy(0.7f), fontSize = 13.sp)
+                Spacer(Modifier.height(14.dp))
+                SyncedLyricsView(lyricsData, lyricsLoading, state.positionMs, onSeek = { vm.seekTo(it) }, modifier = Modifier.fillMaxSize())
+            }
+        }
+    }
+
+    if (modal == NowPlayingModal.QUEUE) {
+        ModalBottomSheet(
+            onDismissRequest = { modal = NowPlayingModal.NONE },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MusifySurface
+        ) {
+            Box(modifier = Modifier.fillMaxWidth().height(480.dp).navigationBarsPadding().padding(horizontal = 16.dp)) {
+                UpNextQueueView(vm = vm, onSelect = { modal = NowPlayingModal.NONE }, modifier = Modifier.fillMaxSize())
+            }
+        }
+    }
+
+    if (modal == NowPlayingModal.DAC_DSP) {
         AlertDialog(
-            onDismissRequest = { activeOverlay = PlayerOverlay.NONE },
+            onDismissRequest = { modal = NowPlayingModal.NONE },
             containerColor = MusifySurface,
             title = {
-                Text("Spatial Audio & Beat Enhancer", color = Color.White, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Headphones, null, tint = MusifyEmerald)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Hi-Res 24-bit DAC & DSP", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                }
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Active Output: $audioRoute", color = MusifyEmerald, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     SpatialAudioMode.entries.forEach { mode ->
-                        val selected = settings.spatialAudioMode == mode
+                        val active = prefs.spatialAudioMode == mode
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(if (selected) MusifyAccent.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.04f))
-                                .clickable {
-                                    vm.setSpatialAudioMode(mode)
-                                    activeOverlay = PlayerOverlay.NONE
-                                }
+                                .background(if (active) MusifyAccent.copy(0.25f) else Color.White.copy(0.04f))
+                                .clickable { vm.setSpatialAudioMode(mode); modal = NowPlayingModal.NONE }
                                 .padding(12.dp)
                         ) {
-                            Text(
-                                text = mode.label,
-                                color = if (selected) MusifyEmerald else Color.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
-                            )
-                            Text(
-                                text = mode.description,
-                                color = MusifyTextMuted,
-                                fontSize = 12.sp
-                            )
+                            Text(mode.label, color = if (active) MusifyEmerald else Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text(mode.description, color = MusifyTextMuted, fontSize = 12.sp)
                         }
                     }
                 }
             },
-            confirmButton = {
-                TextButton(onClick = { activeOverlay = PlayerOverlay.NONE }) {
-                    Text("Done", color = MusifyAccent)
-                }
-            }
+            confirmButton = { TextButton(onClick = { modal = NowPlayingModal.NONE }) { Text("Done", color = MusifyAccent) } }
         )
     }
 
-    if (activeOverlay == PlayerOverlay.CREDITS) {
-        val credits = state.currentCredits
+    if (modal == NowPlayingModal.CREDITS) {
+        val c = state.currentCredits
         AlertDialog(
-            onDismissRequest = { activeOverlay = PlayerOverlay.NONE },
+            onDismissRequest = { modal = NowPlayingModal.NONE },
             containerColor = MusifySurface,
-            title = {
-                Text("Song Credits & Audio Details", color = Color.White, fontWeight = FontWeight.Bold)
-            },
+            title = { Text("Song Credits & Audio Details", color = Color.White, fontWeight = FontWeight.Bold) },
             text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    CreditRow("Track", credits?.title ?: song.title)
-                    CreditRow("Artist", credits?.artist ?: song.artist)
-                    CreditRow("Composer", credits?.composer ?: "Not listed")
-                    CreditRow("Lyricist", credits?.lyricist ?: "Not listed")
-                    CreditRow("Producer / Mix", credits?.producer ?: "Not listed")
-                    CreditRow("Label", credits?.label ?: "YouTube Music")
-                    CreditRow("Released", credits?.releaseDate ?: "Unknown")
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
-                    CreditRow(
-                        "Audio Engine",
-                        "${credits?.audioCodec ?: "M4A/Opus"} • ${credits?.bitrateKbps ?: 128} kbps + ${settings.spatialAudioMode.shortBadge}"
-                    )
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MetadataLine("Track", c?.title ?: track.title)
+                    MetadataLine("Artist", c?.artist ?: track.artist)
+                    MetadataLine("Composer", c?.composer ?: "Not listed")
+                    MetadataLine("Lyricist", c?.lyricist ?: "Not listed")
+                    MetadataLine("Producer / Mix", c?.producer ?: "Not listed")
+                    MetadataLine("Label", c?.label ?: "YouTube Music")
+                    MetadataLine("Released", c?.releaseDate ?: "Unknown")
+                    HorizontalDivider(color = Color.White.copy(0.1f))
+                    MetadataLine("Audio Pipeline", "${c?.audioCodec ?: "Opus/M4A"} • ${c?.bitrateKbps ?: 160} kbps → 24-bit Float PCM (${prefs.spatialAudioMode.shortBadge})")
                 }
             },
-            confirmButton = {
-                TextButton(onClick = { activeOverlay = PlayerOverlay.NONE }) {
-                    Text("Close", color = MusifyAccent)
-                }
-            }
+            confirmButton = { TextButton(onClick = { modal = NowPlayingModal.NONE }) { Text("Close", color = MusifyAccent) } }
         )
     }
 
-    if (activeOverlay == PlayerOverlay.SLEEP_TIMER) {
+    if (modal == NowPlayingModal.TIMER) {
         AlertDialog(
-            onDismissRequest = { activeOverlay = PlayerOverlay.NONE },
+            onDismissRequest = { modal = NowPlayingModal.NONE },
             containerColor = MusifySurface,
             title = { Text("Sleep Timer", color = Color.White, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(5, 10, 15, 30, 45, 60).forEach { min ->
+                    listOf(5, 10, 15, 30, 45, 60).forEach { mins ->
                         Text(
-                            text = "$min minutes",
+                            "$mins minutes",
                             color = Color.White,
                             fontSize = 15.sp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    vm.setSleepTimerMinutes(min)
-                                    activeOverlay = PlayerOverlay.NONE
-                                }
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                .clickable { vm.setSleepTimerMinutes(mins); modal = NowPlayingModal.NONE }
                                 .padding(vertical = 10.dp, horizontal = 12.dp)
                         )
                     }
                     Text(
-                        text = "End of current track",
+                        "End of current track",
                         color = MusifyEmerald,
                         fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                vm.setSleepEndOfTrack()
-                                activeOverlay = PlayerOverlay.NONE
-                            }
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                            .clickable { vm.setSleepEndOfTrack(); modal = NowPlayingModal.NONE }
                             .padding(vertical = 10.dp, horizontal = 12.dp)
                     )
                     if (state.sleepTimerRemainingSec != null || state.sleepAfterCurrentTrack) {
                         Text(
-                            text = "Turn off timer",
+                            "Turn off timer",
                             color = MusifyMagenta,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    vm.setSleepTimerMinutes(0)
-                                    activeOverlay = PlayerOverlay.NONE
-                                }
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                .clickable { vm.setSleepTimerMinutes(0); modal = NowPlayingModal.NONE }
                                 .padding(vertical = 10.dp, horizontal = 12.dp)
                         )
                     }
                 }
             },
-            confirmButton = {
-                TextButton(onClick = { activeOverlay = PlayerOverlay.NONE }) {
-                    Text("Close", color = MusifyAccent)
-                }
-            }
+            confirmButton = { TextButton(onClick = { modal = NowPlayingModal.NONE }) { Text("Close", color = MusifyAccent) } }
         )
     }
 
-    if (activeOverlay == PlayerOverlay.ADD_PLAYLIST) {
+    if (modal == NowPlayingModal.PLAYLIST_PICKER) {
         AlertDialog(
-            onDismissRequest = { activeOverlay = PlayerOverlay.NONE },
+            onDismissRequest = { modal = NowPlayingModal.NONE },
             containerColor = MusifySurface,
             title = { Text("Add to Playlist", color = Color.White, fontWeight = FontWeight.Bold) },
             text = {
                 if (playlists.isEmpty()) {
-                    Text(
-                        "No playlists yet. Create a playlist in the Library tab first!",
-                        color = MusifyTextMuted
-                    )
+                    Text("No playlists yet. Create one in Library first.", color = MusifyTextMuted)
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         playlists.forEach { pl ->
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        vm.addSongToPlaylist(pl.id, song)
-                                        activeOverlay = PlayerOverlay.NONE
-                                    }
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                    .clickable { vm.addSongToPlaylist(pl.id, track); modal = NowPlayingModal.NONE }
                                     .padding(10.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
@@ -603,46 +432,28 @@ fun NowPlayingSheet(
                     }
                 }
             },
-            confirmButton = {
-                TextButton(onClick = { activeOverlay = PlayerOverlay.NONE }) {
-                    Text("Close", color = MusifyAccent)
-                }
-            }
+            confirmButton = { TextButton(onClick = { modal = NowPlayingModal.NONE }) { Text("Close", color = MusifyAccent) } }
         )
     }
 }
 
 @Composable
-private fun QuickActionButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    active: Boolean,
-    onClick: () -> Unit
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .clickable { onClick() }
-            .padding(horizontal = 8.dp, vertical = 6.dp)
+private fun SheetActionRow(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onClick() }.padding(vertical = 11.dp, horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = if (active) MusifyMagenta else Color.White.copy(alpha = 0.85f),
-            modifier = Modifier.size(21.dp)
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = label,
-            fontSize = 10.sp,
-            color = if (active) MusifyMagenta else MusifyTextMuted
-        )
+        Icon(icon, title, tint = Color.White, modifier = Modifier.size(24.dp))
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, color = MusifyTextMuted, fontSize = 12.sp)
+        }
     }
 }
 
 @Composable
-private fun CreditRow(label: String, value: String) {
+private fun MetadataLine(label: String, value: String) {
     Column {
         Text(label.uppercase(), fontSize = 10.sp, color = MusifyTextMuted, letterSpacing = 1.sp)
         Text(value, fontSize = 14.sp, color = Color.White, fontWeight = FontWeight.Medium)
@@ -650,136 +461,69 @@ private fun CreditRow(label: String, value: String) {
 }
 
 @Composable
-private fun LyricsPanel(
-    lyrics: com.ajayrajesh.musify.model.LyricsData?,
+private fun SyncedLyricsView(
+    lyrics: LyricsData?,
     isLoading: Boolean,
     positionMs: Long,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
-
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(Color.White.copy(alpha = 0.06f))
-            .padding(16.dp),
-        contentAlignment = Alignment.Center
-    ) {
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
         when {
-            isLoading -> {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator(color = MusifyAccent)
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text("Fetching synced lyrics...", color = MusifyTextMuted)
-                }
+            isLoading -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(color = Color.White)
+                Spacer(Modifier.height(10.dp))
+                Text("Loading lyrics...", color = Color.White.copy(0.7f))
             }
-            lyrics == null -> {
-                Text(
-                    "Lyrics not available for this track yet.",
-                    color = MusifyTextMuted,
-                    fontSize = 15.sp
-                )
-            }
-            lyrics.isInstrumental -> {
-                Text("Instrumental Track", color = MusifyAccent, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            }
+            lyrics == null -> Text("Lyrics not available for this track.", color = Color.White.copy(0.7f), fontSize = 15.sp)
+            lyrics.isInstrumental -> Text("Instrumental Track", color = MusifyEmerald, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             lyrics.syncedLines.isNotEmpty() -> {
-                val activeIndex = lyrics.syncedLines.indexOfLast { it.timeMs <= positionMs + 300L }
-                LaunchedEffect(activeIndex) {
-                    if (activeIndex >= 0) {
-                        listState.animateScrollToItem((activeIndex - 2).coerceAtLeast(0))
-                    }
+                val active = lyrics.syncedLines.indexOfLast { it.timeMs <= positionMs + 300L }
+                LaunchedEffect(active) {
+                    if (active >= 0) listState.animateScrollToItem((active - 2).coerceAtLeast(0))
                 }
-                LazyColumn(
-                    state = listState,
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    itemsIndexed(lyrics.syncedLines) { idx, line ->
-                        val isCurrent = idx == activeIndex
+                LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxSize()) {
+                    itemsIndexed(lyrics.syncedLines) { i, line ->
+                        val focused = i == active
                         Text(
                             text = line.text,
-                            color = if (isCurrent) Color.White else Color.White.copy(alpha = 0.42f),
-                            fontSize = if (isCurrent) 20.sp else 16.sp,
-                            fontWeight = if (isCurrent) FontWeight.ExtraBold else FontWeight.Medium,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onSeek(line.timeMs) }
+                            color = if (focused) Color.White else Color.White.copy(0.42f),
+                            fontSize = if (focused) 22.sp else 17.sp,
+                            fontWeight = if (focused) FontWeight.Black else FontWeight.SemiBold,
+                            modifier = Modifier.fillMaxWidth().clickable { onSeek(line.timeMs) }
                         )
                     }
                 }
             }
-            else -> {
-                LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    item {
-                        Text(
-                            text = lyrics.plainLyrics,
-                            color = Color.White.copy(alpha = 0.9f),
-                            fontSize = 16.sp,
-                            lineHeight = 26.sp
-                        )
-                    }
-                }
+            else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+                item { Text(lyrics.plainLyrics, color = Color.White.copy(0.92f), fontSize = 17.sp, lineHeight = 28.sp) }
             }
         }
     }
 }
 
 @Composable
-private fun QueuePanel(vm: MusifyViewModel, modifier: Modifier = Modifier) {
+private fun UpNextQueueView(vm: MusifyViewModel, onSelect: () -> Unit, modifier: Modifier = Modifier) {
     val state by vm.playerState.collectAsState()
-    LazyColumn(
-        modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(Color.White.copy(alpha = 0.06f))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
+    LazyColumn(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
-            Text(
-                text = "Up Next (${state.queue.size} tracks)",
-                color = Color.White,
-                fontWeight = FontWeight.Bold,
-                fontSize = 15.sp,
-                modifier = Modifier.padding(bottom = 4.dp)
-            )
+            Text("Up Next (${state.queue.size})", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, modifier = Modifier.padding(bottom = 6.dp))
         }
-        itemsIndexed(state.queue) { index, song ->
-            val current = index == state.currentIndex
+        itemsIndexed(state.queue) { idx, item ->
+            val current = idx == state.currentIndex
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (current) MusifyAccent.copy(alpha = 0.25f) else Color.Transparent)
-                    .clickable { vm.playSong(song, state.queue) }
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                    .background(if (current) MusifyAccent.copy(0.24f) else Color.Transparent)
+                    .clickable { vm.playSong(item, state.queue, contextLabel = state.playingFromContext); onSelect() }
                     .padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                AsyncImage(
-                    model = song.thumbnailUrl,
-                    contentDescription = song.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                )
-                Spacer(modifier = Modifier.width(10.dp))
+                AsyncImage(model = item.thumbnailUrl, contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)))
+                Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = song.title,
-                        color = if (current) MusifyMagenta else Color.White,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = song.artist,
-                        color = MusifyTextMuted,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Text(item.title, color = if (current) MusifyEmerald else Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(item.artist, color = MusifyTextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -788,7 +532,5 @@ private fun QueuePanel(vm: MusifyViewModel, modifier: Modifier = Modifier) {
 
 fun formatTime(ms: Long): String {
     val totalSec = (ms / 1000L).coerceAtLeast(0L)
-    val min = totalSec / 60L
-    val sec = totalSec % 60L
-    return "%d:%02d".format(min, sec)
+    return "%d:%02d".format(totalSec / 60L, totalSec % 60L)
 }
