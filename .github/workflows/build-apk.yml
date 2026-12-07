@@ -27,11 +27,15 @@ jobs:
 
       - name: Decode Release Keystore (if configured)
         id: keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.MUSIFY_KEYSTORE_BASE64 }}
         run: |
-          if [ -n "${{ secrets.MUSIFY_KEYSTORE_BASE64 }}" ]; then
-            echo "${{ secrets.MUSIFY_KEYSTORE_BASE64 }}" | base64 -d > app/musify-release.jks
+          CLEAN_B64=$(printf '%s' "$KEYSTORE_B64" | tr -d ' \n\r\t')
+          if [ -n "$CLEAN_B64" ] && printf '%s' "$CLEAN_B64" | base64 -d > app/musify-release.jks 2>/dev/null; then
             echo "has_keystore=true" >> $GITHUB_OUTPUT
           else
+            rm -f app/musify-release.jks
+            echo "Keystore secret missing or invalid Base64 — falling back to Debug APK."
             echo "has_keystore=false" >> $GITHUB_OUTPUT
           fi
 
@@ -78,9 +82,11 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           name: ${{ steps.version.outputs.title }}
           body: |
-            - Real-time Spatial Audio & Adaptive Beat/Instrument Enhancer
-            - New 2026 Curated Mixes (Anirudh Hits, Swag Bangers, Malayalam & Tamil Movie Hits)
-            - Personal AI On/Off toggle in Settings & Song Credits HTML fix
+            - New Musify logo & monochrome media notification badge
+            - Hi-Res 24-bit Float PCM DAC & Spatial Audio engine
+            - 24 AI Radio Stations, Weekly/Monthly/2026 Wrapped & Listening Stats
+            - Categorized Settings with exact Internet Data Consumption tracker
+            - Minimalist Now Playing screen with 3-dot menu & Lyrics preview
           files: release-output/Musify-By-Ajay-Rajesh.apk
           draft: false
           prerelease: false
