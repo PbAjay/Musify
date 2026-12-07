@@ -1,0 +1,41 @@
+name: Build Musify APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    name: Build Musify Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Set up Gradle 8.10.2
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Rename APK for easy install
+        run: |
+          mkdir -p release-output
+          cp app/build/outputs/apk/debug/app-debug.apk release-output/Musify-By-Ajay-Rajesh.apk
+
+      - name: Upload Musify APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Musify-By-Ajay-Rajesh-APK
+          path: release-output/Musify-By-Ajay-Rajesh.apk
+          retention-days: 30
