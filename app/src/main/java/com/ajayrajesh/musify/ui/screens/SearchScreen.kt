@@ -11,11 +11,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -39,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -53,13 +57,27 @@ import com.ajayrajesh.musify.model.Song
 import com.ajayrajesh.musify.ui.components.formatTime
 import com.ajayrajesh.musify.ui.theme.MusifyAccent
 import com.ajayrajesh.musify.ui.theme.MusifyBackground
-import com.ajayrajesh.musify.ui.theme.MusifyMagenta
+import com.ajayrajesh.musify.ui.theme.MusifyEmerald
 import com.ajayrajesh.musify.ui.theme.MusifySurface
 import com.ajayrajesh.musify.ui.theme.MusifySurfaceElevated
 import com.ajayrajesh.musify.ui.theme.MusifyTextMuted
 import com.ajayrajesh.musify.viewmodel.MusifyViewModel
 
-private data class BrowseCategory(val title: String, val query: String, val start: Color, val end: Color)
+private data class DiscoverHashtag(
+    val tag: String,
+    val query: String,
+    val presetId: String,
+    val colorTop: Color,
+    val colorBottom: Color
+)
+
+private data class BrowseGenreTile(
+    val title: String,
+    val query: String,
+    val presetId: String,
+    val start: Color,
+    val end: Color
+)
 
 @Composable
 fun SearchScreen(
@@ -71,17 +89,31 @@ fun SearchScreen(
     val isSearching by vm.isSearching.collectAsState()
     val recentSearches by vm.recentSearches.collectAsState()
     val likedSongs by vm.likedSongs.collectAsState()
+    val mixCoverMap by vm.mixCoverMap.collectAsState()
     val focusManager = LocalFocusManager.current
 
+    val discoverCards = listOf(
+        DiscoverHashtag("#mollywood", "Malayalam new movie hit songs 2026", "mal2026", Color(0xFF1E3A8A), Color(0xFF0F172A)),
+        DiscoverHashtag("#malayalam indie", "Malayalam indie band hit songs", "arjn", Color(0xFF065F46), Color(0xFF064E3B)),
+        DiscoverHashtag("#anirudh vibes", "Anirudh Ravichander hit songs", "anirudh", Color(0xFF581C87), Color(0xFF1E1B4B)),
+        DiscoverHashtag("#feel good", "Feel good Malayalam Tamil melody songs", "mal_melody", Color(0xFF9D174D), Color(0xFF4C0519)),
+        DiscoverHashtag("#swag mass", "Tamil Malayalam swag mass banger songs 2026", "swag", Color(0xFF9A3412), Color(0xFF431407)),
+        DiscoverHashtag("#night drive", "Late night drive chill synthwave music", "top2026", Color(0xFF312E81), Color(0xFF09090F))
+    )
+
     val browseCategories = listOf(
-        BrowseCategory("Malayalam Hits", "Malayalam trending hit songs", Color(0xFF7C3AED), Color(0xFF3B82F6)),
-        BrowseCategory("Chill & Lo-Fi", "Chill lofi study beats", Color(0xFF0D9488), Color(0xFF1D4ED8)),
-        BrowseCategory("Hip-Hop & Rap", "Hip hop rap hits", Color(0xFFDC2626), Color(0xFFEA580C)),
-        BrowseCategory("Global Pop", "Top pop hits official audio", Color(0xFFDB2777), Color(0xFF9333EA)),
-        BrowseCategory("Night Drive", "Late night synthwave drive music", Color(0xFF312E81), Color(0xFF7E22CE)),
-        BrowseCategory("Workout Phonk", "Gym workout phonk bass music", Color(0xFFB91C1C), Color(0xFF1F2937)),
-        BrowseCategory("Hindi Melodies", "Hindi romantic melody hits", Color(0xFF059669), Color(0xFF0F766E)),
-        BrowseCategory("Acoustic Unplugged", "Acoustic guitar unplugged songs", Color(0xFFD97706), Color(0xFFB45309))
+        BrowseGenreTile("2026 in Music", "Top trending hit songs 2026 official audio", "top2026", Color(0xFF1F2937), Color(0xFF4C1D95)),
+        BrowseGenreTile("New Releases", "New Malayalam Tamil movie songs 2026", "mal2026", Color(0xFF65A30D), Color(0xFF365314)),
+        BrowseGenreTile("Malayalam", "Malayalam trending hit songs", "mal2026", Color(0xFF7C3AED), Color(0xFF2563EB)),
+        BrowseGenreTile("Tamil", "Tamil Kollywood hit songs 2026", "tam2026", Color(0xFFEA580C), Color(0xFF9A3412)),
+        BrowseGenreTile("Anirudh Hits", "Anirudh Ravichander best songs", "anirudh", Color(0xFF9333EA), Color(0xFF581C87)),
+        BrowseGenreTile("Hindi", "Hindi Bollywood hit songs 2026", "hindi2026", Color(0xFFDB2777), Color(0xFF9D174D)),
+        BrowseGenreTile("Hip-Hop & Rap", "ARJN Aksomaniac Indian hip hop rap", "arjn", Color(0xFFDC2626), Color(0xFF7F1D1D)),
+        BrowseGenreTile("Swag Bangers", "Tamil Malayalam swag mass songs", "swag", Color(0xFFD97706), Color(0xFF92400E)),
+        BrowseGenreTile("Charts", "Top Songs Global 2026 official audio", "top2026", Color(0xFF8B5CF6), Color(0xFF4338CA)),
+        BrowseGenreTile("Chill & Lo-Fi", "Chill lofi study beats music", "lofi", Color(0xFF0D9488), Color(0xFF115E59)),
+        BrowseGenreTile("Workout Phonk", "Gym workout phonk bass music", "gym_phonk", Color(0xFFB91C1C), Color(0xFF1F2937)),
+        BrowseGenreTile("Melodies", "Malayalam Tamil romantic melody hits", "mal_melody", Color(0xFF059669), Color(0xFF065F46))
     )
 
     Column(
@@ -95,37 +127,47 @@ fun SearchScreen(
         Text(
             text = "Search",
             color = Color.White,
-            fontSize = 28.sp,
-            fontWeight = FontWeight.ExtraBold
-        )
-        Text(
-            text = "Music-only YouTube search or paste any YouTube link for instant audio",
-            color = MusifyTextMuted,
-            fontSize = 12.sp
+            fontSize = 26.sp,
+            fontWeight = FontWeight.Black
         )
         Spacer(modifier = Modifier.height(12.dp))
 
         OutlinedTextField(
             value = query,
             onValueChange = { vm.updateSearchQuery(it) },
-            placeholder = { Text("Songs, artists, or paste YouTube URL...", color = MusifyTextMuted) },
-            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = Color.White) },
+            placeholder = {
+                Text(
+                    "What do you want to listen to?",
+                    color = Color(0xFF4B5563),
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = Color(0xFF111827),
+                    modifier = Modifier.size(24.dp)
+                )
+            },
             trailingIcon = {
                 if (query.isNotEmpty()) {
                     IconButton(onClick = { vm.updateSearchQuery("") }) {
-                        Icon(Icons.Rounded.Clear, contentDescription = "Clear", tint = MusifyTextMuted)
+                        Icon(Icons.Rounded.Clear, contentDescription = "Clear", tint = Color(0xFF111827))
                     }
                 }
             },
             singleLine = true,
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(10.dp),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = MusifySurfaceElevated,
-                unfocusedContainerColor = MusifySurfaceElevated,
+                focusedContainerColor = Color.White,
+                unfocusedContainerColor = Color.White,
                 focusedBorderColor = MusifyAccent,
                 unfocusedBorderColor = Color.Transparent,
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White
+                focusedTextColor = Color(0xFF09090F),
+                unfocusedTextColor = Color(0xFF09090F),
+                cursorColor = MusifyAccent
             ),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(
@@ -143,24 +185,37 @@ fun SearchScreen(
             isSearching -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(color = MusifyAccent)
+                        CircularProgressIndicator(color = MusifyEmerald)
                         Spacer(modifier = Modifier.height(10.dp))
-                        Text("Finding songs only...", color = MusifyTextMuted)
+                        Text("Searching music tracks...", color = MusifyTextMuted)
                     }
                 }
             }
-            results.isNotEmpty() -> {
+            results.isNotEmpty() && query.isNotBlank() -> {
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(bottom = 20.dp)
+                    contentPadding = PaddingValues(bottom = 24.dp)
                 ) {
                     item {
-                        Text(
-                            text = "Songs (${results.size})",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Songs (${results.size})",
+                                color = Color.White,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 17.sp
+                            )
+                            Text(
+                                text = "Browse all",
+                                color = MusifyEmerald,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clickable { vm.updateSearchQuery("") }
+                            )
+                        }
                     }
                     items(results) { song ->
                         val liked = likedSongs.any { it.id == song.id }
@@ -169,7 +224,7 @@ fun SearchScreen(
                             isLiked = liked,
                             onLikeClick = { vm.toggleLike(song) },
                             onClick = {
-                                vm.playSong(song, results)
+                                vm.playSong(song, results, contextLabel = "\"$query\" in Search")
                                 onOpenPlayer()
                             }
                         )
@@ -178,44 +233,111 @@ fun SearchScreen(
             }
             else -> {
                 LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(bottom = 20.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(bottom = 24.dp)
                 ) {
                     if (recentSearches.isNotEmpty()) {
                         item {
                             Text(
-                                "Recent Searches",
+                                "Recent searches",
                                 color = Color.White,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.ExtraBold,
                                 fontSize = 16.sp
                             )
                         }
-                        items(recentSearches.take(5)) { term ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        focusManager.clearFocus()
-                                        vm.executeSearch(term)
+                        item {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(recentSearches.take(8)) { term ->
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(MusifySurfaceElevated)
+                                            .clickable {
+                                                focusManager.clearFocus()
+                                                vm.executeSearch(term)
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.History,
+                                            contentDescription = null,
+                                            tint = MusifyTextMuted,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(term, color = Color.White, fontSize = 13.sp, maxLines = 1)
                                     }
-                                    .padding(vertical = 8.dp, horizontal = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Rounded.History, contentDescription = null, tint = MusifyTextMuted)
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Text(term, color = Color.White, fontSize = 15.sp)
+                                }
                             }
                         }
-                        item { Spacer(modifier = Modifier.height(8.dp)) }
                     }
 
                     item {
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            "Browse Vibes",
+                            "Discover something new",
                             color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 18.sp
+                        )
+                    }
+                    item {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(discoverCards) { card ->
+                                val artUrl = mixCoverMap[card.presetId]
+                                Box(
+                                    modifier = Modifier
+                                        .width(126.dp)
+                                        .height(190.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Brush.verticalGradient(listOf(card.colorTop, card.colorBottom)))
+                                        .clickable {
+                                            focusManager.clearFocus()
+                                            vm.executeSearch(card.query)
+                                        }
+                                ) {
+                                    if (!artUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = artUrl,
+                                            contentDescription = card.tag,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    listOf(
+                                                        Color.Black.copy(alpha = 0.12f),
+                                                        Color.Black.copy(alpha = 0.78f)
+                                                    )
+                                                )
+                                            )
+                                    )
+                                    Text(
+                                        text = card.tag,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 13.sp,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .padding(10.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    item {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            "Browse all",
+                            color = Color.White,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 18.sp
                         )
                     }
 
@@ -225,33 +347,61 @@ fun SearchScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             pair.forEach { cat ->
+                                val artUrl = mixCoverMap[cat.presetId]
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(86.dp)
-                                        .clip(RoundedCornerShape(14.dp))
+                                        .height(92.dp)
+                                        .clip(RoundedCornerShape(10.dp))
                                         .background(Brush.linearGradient(listOf(cat.start, cat.end)))
                                         .clickable {
                                             focusManager.clearFocus()
                                             vm.executeSearch(cat.query)
                                         }
-                                        .padding(14.dp)
                                 ) {
                                     Text(
                                         text = cat.title,
                                         color = Color.White,
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 15.sp,
-                                        modifier = Modifier.align(Alignment.TopStart)
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Rounded.GraphicEq,
-                                        contentDescription = null,
-                                        tint = Color.White.copy(alpha = 0.35f),
+                                        lineHeight = 18.sp,
                                         modifier = Modifier
-                                            .size(32.dp)
-                                            .align(Alignment.BottomEnd)
+                                            .align(Alignment.TopStart)
+                                            .padding(12.dp)
+                                            .fillMaxWidth(0.66f)
                                     )
+
+                                    if (!artUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = artUrl,
+                                            contentDescription = cat.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(60.dp)
+                                                .align(Alignment.BottomEnd)
+                                                .offset(x = 8.dp, y = 6.dp)
+                                                .rotate(22f)
+                                                .clip(RoundedCornerShape(6.dp))
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(54.dp)
+                                                .align(Alignment.BottomEnd)
+                                                .offset(x = 6.dp, y = 6.dp)
+                                                .rotate(22f)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(Color.Black.copy(alpha = 0.25f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.GraphicEq,
+                                                contentDescription = null,
+                                                tint = Color.White.copy(alpha = 0.8f),
+                                                modifier = Modifier.size(26.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -272,21 +422,33 @@ fun SongResultRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(MusifySurface)
             .clickable { onClick() }
-            .padding(10.dp),
+            .padding(9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        AsyncImage(
-            model = song.thumbnailUrl,
-            contentDescription = song.title,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(54.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(MusifySurfaceElevated)
-        )
+        if (song.thumbnailUrl.isNotBlank()) {
+            AsyncImage(
+                model = song.thumbnailUrl,
+                contentDescription = song.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(52.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MusifySurfaceElevated)
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MusifySurfaceElevated),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = MusifyAccent)
+            }
+        }
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -311,7 +473,7 @@ fun SongResultRow(
             Icon(
                 imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                 contentDescription = "Like",
-                tint = if (isLiked) MusifyMagenta else MusifyTextMuted
+                tint = if (isLiked) MusifyEmerald else MusifyTextMuted
             )
         }
     }
