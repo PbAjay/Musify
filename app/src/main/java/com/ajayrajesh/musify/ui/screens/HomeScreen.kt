@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -26,18 +27,26 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -68,6 +77,7 @@ import com.ajayrajesh.musify.ui.theme.MusifySurfaceElevated
 import com.ajayrajesh.musify.ui.theme.MusifyTextMuted
 import com.ajayrajesh.musify.viewmodel.MusifyViewModel
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     vm: MusifyViewModel,
@@ -78,22 +88,27 @@ fun HomeScreen(
     val homeSections by vm.homeSections.collectAsState()
     val isLoading by vm.isLoadingHome.collectAsState()
     val mixCoverMap by vm.mixCoverMap.collectAsState()
+    val personalMixes by vm.personalMixes.collectAsState()
+    val openedStation by vm.openedStation.collectAsState()
+    val stationSongs by vm.stationSongs.collectAsState()
+    val isLoadingStation by vm.isLoadingStation.collectAsState()
     val settings by vm.settings.collectAsState()
     val history by vm.history.collectAsState()
     val wrappedSnapshot by vm.wrappedSnapshot.collectAsState()
 
-    val filterPills = listOf("All", "Wrapped", "Tamil", "Malayalam", "Vibe", "Global", "Classics", "Hindi")
+    val filterPills = listOf("All", "Wrapped", "Today's AI", "Moods", "Tamil", "Malayalam", "Vibe", "Global", "Classics", "Hindi")
     var selectedFilter by remember { mutableStateOf("All") }
 
     val recentSongs = remember(history) {
         history.map { it.song }.distinctBy { it.id }.take(6)
     }
 
-    val filteredStations = remember(selectedFilter) {
-        if (selectedFilter == "All" || selectedFilter == "Wrapped") {
-            vm.allMixPresets
-        } else {
-            vm.allMixPresets.filter { it.category.equals(selectedFilter, ignoreCase = true) }
+    val filteredStations = remember(selectedFilter, personalMixes) {
+        when (selectedFilter) {
+            "All", "Wrapped" -> vm.allMixPresets
+            "Today's AI" -> personalMixes
+            "Moods" -> vm.moodPresets
+            else -> vm.allMixPresets.filter { it.category.equals(selectedFilter, ignoreCase = true) }
         }
     }
 
@@ -319,32 +334,109 @@ fun HomeScreen(
             }
         }
 
-        item {
-            Column(modifier = Modifier.padding(bottom = 22.dp)) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    Text(
-                        text = if (selectedFilter == "All") "Recommended AI Stations (${filteredStations.size})" else "$selectedFilter AI Mixes",
-                        color = Color.White,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                    Text(
-                        text = "Endless curated radio stations for every vibe",
-                        color = MusifyTextMuted,
-                        fontSize = 12.sp
-                    )
-                }
-                Spacer(Modifier.height(11.dp))
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(filteredStations, key = { it.id }) { preset ->
-                        StationRadioCard(
-                            preset = preset,
-                            coverUrl = mixCoverMap[preset.id],
-                            onClick = { vm.playMixPreset(preset, onOpenPlayer) }
+        // Today's AI Personalized Mix Boxes (learns from song #1 onward)
+        if (settings.personalAiEnabled && personalMixes.isNotEmpty() && (selectedFilter == "All" || selectedFilter == "Today's AI")) {
+            item {
+                Column(modifier = Modifier.padding(bottom = 22.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MusifyEmerald, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Today's AI For You",
+                                color = Color.White,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                        Text(
+                            text = if (history.isEmpty()) "Live taste mixes ready for your first play" else "Updated live from your ${history.size} plays",
+                            color = MusifyTextMuted,
+                            fontSize = 12.sp
                         )
+                    }
+                    Spacer(Modifier.height(11.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(personalMixes, key = { it.id }) { preset ->
+                            StationRadioCard(
+                                preset = preset,
+                                badgeText = "AI MIX",
+                                coverUrl = mixCoverMap[preset.id],
+                                onClick = { vm.openMixPreset(preset) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Dedicated Mood Playlists Section
+        if (selectedFilter == "All" || selectedFilter == "Moods") {
+            item {
+                Column(modifier = Modifier.padding(bottom = 22.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        Text(
+                            text = "Mood Playlists",
+                            color = Color.White,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = "Tap any mood to browse & pick tracks",
+                            color = MusifyTextMuted,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Spacer(Modifier.height(11.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(vm.moodPresets, key = { it.id }) { preset ->
+                            StationRadioCard(
+                                preset = preset,
+                                badgeText = "MOOD",
+                                coverUrl = mixCoverMap[preset.id],
+                                onClick = { vm.openMixPreset(preset) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (selectedFilter != "Today's AI" && selectedFilter != "Moods") {
+            item {
+                Column(modifier = Modifier.padding(bottom = 22.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        Text(
+                            text = if (selectedFilter == "All") "Recommended AI Stations (${filteredStations.size})" else "$selectedFilter AI Mixes",
+                            color = Color.White,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = "Tap any station to browse its playlist & select a song",
+                            color = MusifyTextMuted,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Spacer(Modifier.height(11.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(filteredStations, key = { it.id }) { preset ->
+                            StationRadioCard(
+                                preset = preset,
+                                badgeText = "RADIO",
+                                coverUrl = mixCoverMap[preset.id],
+                                onClick = { vm.openMixPreset(preset) }
+                            )
+                        }
                     }
                 }
             }
@@ -368,10 +460,147 @@ fun HomeScreen(
                             AlbumTrackCard(
                                 song = song,
                                 onClick = {
-                                    vm.playSong(song, section.songs, contextLabel = section.title)
+                                    vm.playSong(song, section.songs, contextLabel = section.title, lockToPlaylist = true)
                                     onOpenPlayer()
                                 }
                             )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Station / Playlist Song List Modal Sheet (user picks which song to play inside this playlist)
+    val activeStation = openedStation
+    if (activeStation != null) {
+        ModalBottomSheet(
+            onDismissRequest = { vm.closeOpenedStation() },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MusifySurface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(540.dp)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = activeStation.title,
+                            color = Color.White,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Black,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${activeStation.subtitle} • Playlist Queue",
+                            color = MusifyTextMuted,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (stationSongs.isNotEmpty()) {
+                        Spacer(Modifier.width(10.dp))
+                        Button(
+                            onClick = {
+                                val first = stationSongs.first()
+                                vm.playStationTrack(first, stationSongs, activeStation.title)
+                                vm.closeOpenedStation()
+                                onOpenPlayer()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = MusifyEmerald, contentColor = Color.Black),
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Play All", fontWeight = FontWeight.Black, fontSize = 12.sp)
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                if (isLoadingStation) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator(color = MusifyEmerald)
+                            Spacer(Modifier.height(10.dp))
+                            Text("Loading playlist tracks...", color = MusifyTextMuted, fontSize = 13.sp)
+                        }
+                    }
+                } else if (stationSongs.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("No tracks loaded. Check your internet connection.", color = MusifyTextMuted, fontSize = 14.sp)
+                    }
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(bottom = 18.dp)
+                    ) {
+                        itemsIndexed(stationSongs, key = { idx, s -> "${s.id}_$idx" }) { idx, song ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MusifySurfaceElevated)
+                                    .clickable {
+                                        vm.playStationTrack(song, stationSongs, activeStation.title)
+                                        vm.closeOpenedStation()
+                                        onOpenPlayer()
+                                    }
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${idx + 1}",
+                                    color = MusifyTextMuted,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.width(24.dp)
+                                )
+                                AsyncImage(
+                                    model = song.thumbnailUrl,
+                                    contentDescription = song.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(MusifySurface)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = song.title,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = song.artist,
+                                        color = MusifyTextMuted,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = "Play",
+                                    tint = MusifyEmerald,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -410,7 +639,12 @@ private fun RecentTrackTile(song: Song, modifier: Modifier = Modifier, onClick: 
 }
 
 @Composable
-private fun StationRadioCard(preset: MixPreset, coverUrl: String?, onClick: () -> Unit) {
+private fun StationRadioCard(
+    preset: MixPreset,
+    badgeText: String = "RADIO",
+    coverUrl: String?,
+    onClick: () -> Unit
+) {
     val c1 = Color(preset.accentHex)
     val c2 = Color(preset.secondaryHex)
     Column(modifier = Modifier.width(154.dp).clickable { onClick() }) {
@@ -428,7 +662,7 @@ private fun StationRadioCard(preset: MixPreset, coverUrl: String?, onClick: () -
             ) {
                 Text(preset.category.uppercase(), color = Color.White.copy(alpha = 0.9f), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 Text(
-                    text = "RADIO",
+                    text = badgeText,
                     color = Color.Black.copy(alpha = 0.78f),
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Black,
