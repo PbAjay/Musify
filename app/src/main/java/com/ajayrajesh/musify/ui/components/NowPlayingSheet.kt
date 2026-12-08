@@ -194,7 +194,7 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .height(40.dp)
             )
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -492,20 +492,23 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
     }
 }
 
+/**
+ * One wave layer. Hills have a fixed wavelength (in dp) anchored to the start of the bar, so they
+ * keep their size as the song plays and simply travel along the track, like the system player.
+ */
 private class WaveLayerSpec(
-    val centers: FloatArray,
-    val sigma: Float,
-    val height: Float,
+    val wavelengthDp: Float,
     val speed: Float,
-    val seed: Float
+    val amp: Float,
+    val phase: Float
 )
 
-// Back to front: soft shadow, vivid deep tone, pale light tone, bright glow
+// Draw order, back to front: dark shade, vivid main, accent glow, pale highlight
 private val WaveLayers = listOf(
-    WaveLayerSpec(centers = floatArrayOf(0.30f, 0.66f), sigma = 0.20f, height = 0.80f, speed = 0.55f, seed = 0.0f),
-    WaveLayerSpec(centers = floatArrayOf(0.40f, 0.74f), sigma = 0.17f, height = 1.00f, speed = 0.70f, seed = 1.9f),
-    WaveLayerSpec(centers = floatArrayOf(0.28f, 0.52f), sigma = 0.15f, height = 0.78f, speed = 0.85f, seed = 3.4f),
-    WaveLayerSpec(centers = floatArrayOf(0.62f), sigma = 0.13f, height = 0.52f, speed = 1.00f, seed = 5.0f)
+    WaveLayerSpec(wavelengthDp = 150f, speed = 1.10f, amp = 1.00f, phase = 0.0f),
+    WaveLayerSpec(wavelengthDp = 105f, speed = 1.50f, amp = 0.82f, phase = 1.6f),
+    WaveLayerSpec(wavelengthDp = 135f, speed = -1.30f, amp = 0.58f, phase = 3.1f),
+    WaveLayerSpec(wavelengthDp = 80f, speed = -1.80f, amp = 0.46f, phase = 4.4f)
 )
 
 private class WavePalette(
@@ -526,29 +529,18 @@ private fun tone(base: Color, hueShift: Float, sat: Float, value: Float): Color 
     return Color(android.graphics.Color.HSVToColor(hsv))
 }
 
+// Four clearly different tones so every layer is easy to tell apart
 private fun buildWavePalette(accent: Color): WavePalette = WavePalette(
-    shadow = tone(accent, -24f, 0.55f, 0.80f).copy(alpha = 0.60f),
-    deep = tone(accent, 0f, 0.92f, 1.00f).copy(alpha = 0.95f),
-    light = lerp(tone(accent, 0f, 0.55f, 1.00f), Color.White, 0.45f).copy(alpha = 0.85f),
-    glow = tone(accent, 28f, 0.70f, 1.00f).copy(alpha = 0.90f),
+    shadow = tone(accent, -6f, 0.90f, 0.52f).copy(alpha = 0.96f),
+    deep = tone(accent, 0f, 0.85f, 1.00f).copy(alpha = 0.96f),
+    light = lerp(tone(accent, 0f, 0.40f, 1.00f), Color.White, 0.60f).copy(alpha = 0.85f),
+    glow = tone(accent, 28f, 0.75f, 1.00f).copy(alpha = 0.85f),
     line = tone(accent, 0f, 0.85f, 1.00f)
 )
 
 private fun smoothStep(x: Float): Float {
     val c = x.coerceIn(0f, 1f)
     return c * c * (3f - 2f * c)
-}
-
-private fun waveHeightAt(t: Float, layer: WaveLayerSpec, time: Float): Float {
-    var sum = 0f
-    for (i in layer.centers.indices) {
-        val center = layer.centers[i] + 0.10f * sin(time * layer.speed * (0.8f + 0.3f * i) + layer.seed + i * 2.0f)
-        val amp = 0.82f + 0.18f * sin(time * layer.speed * 0.7f + layer.seed * 1.3f + i * 1.1f)
-        val d = t - center
-        sum += amp * exp(-(d * d) / (2f * layer.sigma * layer.sigma))
-    }
-    // Soft saturation so overlapping hills never clip harshly (sum = 1 maps to 1)
-    return (1f - exp(-1.6f * sum)) / 0.798f
 }
 
 private fun DrawScope.drawWaveLayer(
@@ -561,18 +553,30 @@ private fun DrawScope.drawWaveLayer(
     baseY: Float,
     maxHeight: Float
 ) {
+    val dp = 1.dp.toPx()
     val playedWidth = thumbX - trackStart
-    if (playedWidth < 2f || maxHeight < 0.5f) return
-    val steps = (playedWidth / 3.dp.toPx()).toInt().coerceIn(8, 240)
-    val sizeScale = smoothStep(playedWidth / 80.dp.toPx()).coerceAtLeast(0.25f)
+    if (playedWidth < 4f * dp || maxHeight < 0.5f) return
+    val widthDp = playedWidth / dp
+
+    val wavelength = layer.wavelengthDp * dp
+    // Nothing at the very start of a song; waves ease in as the played part grows
+    val growIn = smoothStep((widthDp - 8f) / 110f)
+    // Waves get a little lower as the played part gets long, like the reference
+    val lengthScale = 1f - 0.5f * smoothStep((widthDp - 120f) / 150f)
+    val leftFade = 28f * dp
+    val rightFade = 22f * dp
+    val twoPi = (2.0 * PI).toFloat()
+    val steps = (playedWidth / (2f * dp)).toInt().coerceIn(8, 320)
 
     path.rewind()
     path.moveTo(trackStart, baseY)
     for (i in 0..steps) {
-        val t = i.toFloat() / steps.toFloat()
-        val envelope = smoothStep(t / 0.14f) * smoothStep((1f - t) / 0.18f)
-        val h = waveHeightAt(t, layer, time) * envelope * layer.height * sizeScale * maxHeight
-        path.lineTo(trackStart + playedWidth * t, baseY - h)
+        val x = trackStart + playedWidth * (i.toFloat() / steps.toFloat())
+        val dist = x - trackStart
+        val envelope = smoothStep(dist / leftFade) * smoothStep((thumbX - x) / rightFade)
+        val s = 0.5f + 0.5f * sin(twoPi * dist / wavelength - time * layer.speed + layer.phase)
+        val h = s * envelope * layer.amp * growIn * lengthScale * maxHeight
+        path.lineTo(x, baseY - h)
     }
     path.lineTo(thumbX, baseY)
     path.close()
@@ -588,10 +592,10 @@ private fun DrawScope.drawWaveLayer(
 }
 
 /**
- * Layered flowing wave seek bar. Four translucent wave layers (shadow, deep, light, glow) drift
- * slowly on a continuous frame clock, so the motion never restarts or jumps. All colors are derived
- * from the dominant artwork color, brightened for contrast. The thumb glides between position updates, and the waves flatten
- * smoothly on pause.
+ * Layered flowing wave seek bar. Four low, evenly spaced wave layers (dark, vivid, accent, pale) glide
+ * along the played part on a continuous frame clock, so the motion never restarts or jumps. All colors
+ * come from the dominant artwork color. The thumb glides between position updates, and the waves
+ * flatten smoothly on pause.
  */
 @Composable
 private fun AnimatedWaveSeekBar(
@@ -682,8 +686,8 @@ private fun AnimatedWaveSeekBar(
         val trackWidth = trackEnd - trackStart
         val centerY = size.height / 2f
         val thumbX = trackStart + trackWidth * shownProgress.value.coerceIn(0f, 1f)
-        val strokePx = 5.dp.toPx()
-        val maxWaveHeight = 20.dp.toPx() * activeAmp
+        val strokePx = 4.dp.toPx()
+        val maxWaveHeight = 11.dp.toPx() * activeAmp
         val time = timeSec
 
         // Inactive track
@@ -699,8 +703,8 @@ private fun AnimatedWaveSeekBar(
             val baseY = centerY - strokePx * 0.3f
             drawWaveLayer(wavePath, WaveLayers[0], palette.shadow, time, trackStart, thumbX, baseY, maxWaveHeight)
             drawWaveLayer(wavePath, WaveLayers[1], palette.deep, time, trackStart, thumbX, baseY, maxWaveHeight)
-            drawWaveLayer(wavePath, WaveLayers[2], palette.light, time, trackStart, thumbX, baseY, maxWaveHeight)
-            drawWaveLayer(wavePath, WaveLayers[3], palette.glow, time, trackStart, thumbX, baseY, maxWaveHeight)
+            drawWaveLayer(wavePath, WaveLayers[2], palette.glow, time, trackStart, thumbX, baseY, maxWaveHeight)
+            drawWaveLayer(wavePath, WaveLayers[3], palette.light, time, trackStart, thumbX, baseY, maxWaveHeight)
 
             // Crisp active base line
             drawLine(
