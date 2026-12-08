@@ -13,8 +13,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 4
-        versionName = "1.2.1"
-
+        versionName = "1.3.0"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -26,11 +25,12 @@ android {
             val ksFile = file("musify-release.jks")
             if (ksFile.exists()) {
                 storeFile = ksFile
-                storePassword = System.getenv("MUSIFY_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("MUSIFY_KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "musify"
+                storePassword = System.getenv("MUSIFY_KEYSTORE_PASSWORD")?.trim()
+                keyAlias = System.getenv("MUSIFY_KEY_ALIAS")?.trim()?.takeIf { it.isNotBlank() } ?: "musify"
                 keyPassword = System.getenv("MUSIFY_KEY_PASSWORD")
+                    ?.trim()
                     ?.takeIf { it.isNotBlank() }
-                    ?: System.getenv("MUSIFY_KEYSTORE_PASSWORD")
+                    ?: System.getenv("MUSIFY_KEYSTORE_PASSWORD")?.trim()
             }
         }
     }
