@@ -40,14 +40,29 @@ class PlayerController(
         .readTimeout(8, TimeUnit.SECONDS)
         .build()
 
+    @Volatile private var isSwitchingTrack: Boolean = false
+    @Volatile private var currentTrackId: String? = null
+    @Volatile private var hasReportedEndedForTrack: Boolean = false
+
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             onPlaybackStateChanged(isPlaying, false)
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
-            val ended = playbackState == Player.STATE_ENDED
-            onPlaybackStateChanged(controller?.isPlaying == true, ended)
+            val mc = controller
+            val isRealTrackEnd = playbackState == Player.STATE_ENDED &&
+                !isSwitchingTrack &&
+                !hasReportedEndedForTrack &&
+                mc != null &&
+                mc.mediaItemCount > 0 &&
+                mc.currentMediaItem?.mediaId == currentTrackId &&
+                mc.duration > 0L
+
+            if (isRealTrackEnd) {
+                hasReportedEndedForTrack = true
+            }
+            onPlaybackStateChanged(mc?.isPlaying == true, isRealTrackEnd)
         }
     }
 
@@ -72,13 +87,18 @@ class PlayerController(
         val mc = controller ?: return
         artworkJob?.cancel()
 
+        isSwitchingTrack = true
+        currentTrackId = song.id
+        hasReportedEndedForTrack = false
+
         val initialItem = buildMediaItem(song, streamUrl, artworkBytes = null)
 
-        // Clear old item first so Media3 & SystemUI never keep previous song metadata cached
-        mc.clearMediaItems()
-        mc.setMediaItem(initialItem)
+        // Replace item atomically with resetPosition = true (never call clearMediaItems(),
+        // which triggers STATE_ENDED and causes a chain-skip through the whole queue).
+        mc.setMediaItem(initialItem, true)
         mc.prepare()
         mc.play()
+        isSwitchingTrack = false
         MusifyPlaybackBridge.notifyMetadataChanged()
 
         // Fetch and embed cover art bytes in background so notification artwork always updates
@@ -89,9 +109,11 @@ class PlayerController(
                 if (active.mediaItemCount > 0 && active.currentMediaItem?.mediaId == song.id) {
                     val updatedItem = buildMediaItem(song, streamUrl, artworkBytes = bytes)
                     runCatching {
+                        isSwitchingTrack = true
                         active.replaceMediaItem(0, updatedItem)
                         MusifyPlaybackBridge.notifyMetadataChanged()
                     }
+                    isSwitchingTrack = false
                 }
             }
         }
