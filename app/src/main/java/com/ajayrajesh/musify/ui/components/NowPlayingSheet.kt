@@ -3,6 +3,7 @@ package com.ajayrajesh.musify.ui.components
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -37,8 +38,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -60,6 +63,7 @@ import com.ajayrajesh.musify.viewmodel.MusifyViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
+import kotlin.math.exp
 import kotlin.math.sin
 
 private enum class NowPlayingModal {
@@ -190,7 +194,7 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(34.dp)
+                    .height(40.dp)
             )
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -488,9 +492,109 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
     }
 }
 
+private class WaveLayerSpec(
+    val bumps: Int,
+    val speed: Float,
+    val width: Float,
+    val height: Float,
+    val seed: Float
+)
+
+// Back to front: soft shadow, deep tone, light tone, bright glow
+private val WaveLayers = listOf(
+    WaveLayerSpec(bumps = 3, speed = 0.90f, width = 0.55f, height = 0.85f, seed = 0.0f),
+    WaveLayerSpec(bumps = 3, speed = 1.30f, width = 0.50f, height = 1.00f, seed = 1.7f),
+    WaveLayerSpec(bumps = 4, speed = 1.70f, width = 0.45f, height = 0.80f, seed = 3.1f),
+    WaveLayerSpec(bumps = 2, speed = 2.10f, width = 0.60f, height = 0.55f, seed = 4.6f)
+)
+
+private class WavePalette(
+    val shadow: Color,
+    val deep: Color,
+    val light: Color,
+    val glow: Color,
+    val line: Color
+)
+
+private fun shiftedColor(base: Color, hueShift: Float, satMul: Float, valueMul: Float, valueMin: Float = 0f): Color {
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(base.toArgb(), hsv)
+    hsv[0] = (hsv[0] + hueShift + 360f) % 360f
+    hsv[1] = (hsv[1] * satMul).coerceIn(0f, 1f)
+    hsv[2] = (hsv[2] * valueMul).coerceIn(valueMin, 1f)
+    return Color(android.graphics.Color.HSVToColor(hsv))
+}
+
+private fun buildWavePalette(accent: Color): WavePalette = WavePalette(
+    shadow = shiftedColor(accent, -22f, 0.45f, 0.70f, 0.30f).copy(alpha = 0.55f),
+    deep = shiftedColor(accent, 0f, 1.0f, 0.82f).copy(alpha = 0.95f),
+    light = lerp(accent, Color.White, 0.58f).copy(alpha = 0.82f),
+    glow = shiftedColor(accent, 30f, 0.80f, 1.25f, 0.92f).copy(alpha = 0.92f),
+    line = accent
+)
+
+private fun smoothStep(x: Float): Float {
+    val c = x.coerceIn(0f, 1f)
+    return c * c * (3f - 2f * c)
+}
+
+private fun waveHeightAt(t: Float, layer: WaveLayerSpec, time: Float): Float {
+    var sum = 0f
+    val n = layer.bumps
+    for (i in 0 until n) {
+        val base = (i + 0.5f) / n
+        val drift = 0.9f * 0.5f / n
+        val center = base + drift * sin(time * layer.speed * (0.70f + 0.23f * i) + layer.seed + i * 2.1f)
+        val breathe = 0.55f + 0.45f * (0.5f + 0.5f * sin(time * layer.speed * 0.8f * (1f + 0.17f * i) + layer.seed * 1.7f + i * 1.3f))
+        val sigma = (layer.width / n) * 0.7f * (0.88f + 0.12f * sin(time * layer.speed * 0.6f + i * 1.9f + layer.seed))
+        val d = t - center
+        sum += breathe * exp(-(d * d) / (2f * sigma * sigma))
+    }
+    // Soft saturation so overlapping bumps never clip harshly
+    return (1f - exp(-1.8f * sum)) / 0.835f
+}
+
+private fun DrawScope.drawWaveLayer(
+    path: Path,
+    layer: WaveLayerSpec,
+    color: Color,
+    time: Float,
+    trackStart: Float,
+    thumbX: Float,
+    baseY: Float,
+    maxHeight: Float
+) {
+    val playedWidth = thumbX - trackStart
+    if (playedWidth < 2f || maxHeight < 0.5f) return
+    val steps = (playedWidth / 3.dp.toPx()).toInt().coerceIn(8, 240)
+    val sizeScale = smoothStep(playedWidth / 80.dp.toPx()).coerceAtLeast(0.25f)
+
+    path.rewind()
+    path.moveTo(trackStart, baseY)
+    for (i in 0..steps) {
+        val t = i.toFloat() / steps.toFloat()
+        val envelope = smoothStep(t / 0.18f) * smoothStep((1f - t) / 0.22f)
+        val h = waveHeightAt(t, layer, time) * envelope * layer.height * sizeScale * maxHeight
+        path.lineTo(trackStart + playedWidth * t, baseY - h)
+    }
+    path.lineTo(thumbX, baseY)
+    path.close()
+
+    drawPath(
+        path = path,
+        brush = Brush.verticalGradient(
+            colors = listOf(color, color.copy(alpha = color.alpha * 0.62f)),
+            startY = baseY - maxHeight,
+            endY = baseY
+        )
+    )
+}
+
 /**
- * One UI–style animated flowing wave seek bar with album-art dynamic coloring,
- * glowing ribbon crest while playing, smooth flatten on pause, and tap/drag scrubbing.
+ * Layered flowing wave seek bar. Four translucent wave layers (shadow, deep, light, glow) drift
+ * on a continuous frame clock, so the motion never restarts or jumps. All colors are derived from
+ * the artwork theme color. The thumb glides between position updates, and the waves flatten
+ * smoothly on pause.
  */
 @Composable
 private fun AnimatedWaveSeekBar(
@@ -501,21 +605,36 @@ private fun AnimatedWaveSeekBar(
     onScrubFinished: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val infinite = rememberInfiniteTransition(label = "waveSeek")
-    val phase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1900, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "wavePhase"
-    )
+    // Continuous clock (seconds); only advances while playing, so pausing freezes the shape
+    var timeSec by remember { mutableStateOf(0f) }
+    LaunchedEffect(isPlaying) {
+        if (isPlaying) {
+            var last = withFrameNanos { it }
+            while (true) {
+                val now = withFrameNanos { it }
+                timeSec += ((now - last) / 1_000_000_000f).coerceAtMost(0.05f)
+                last = now
+            }
+        }
+    }
+
     val activeAmp by animateFloatAsState(
         targetValue = if (isPlaying) 1f else 0f,
-        animationSpec = tween(durationMillis = 380),
+        animationSpec = tween(durationMillis = 450),
         label = "waveAmplitude"
     )
+
+    // Thumb glides linearly between the ~500ms position updates instead of stepping
+    var dragging by remember { mutableStateOf(false) }
+    val shownProgress = remember { Animatable(progress.coerceIn(0f, 1f)) }
+    LaunchedEffect(progress, dragging) {
+        val target = progress.coerceIn(0f, 1f)
+        if (dragging) shownProgress.snapTo(target)
+        else shownProgress.animateTo(target, tween(durationMillis = 520, easing = LinearEasing))
+    }
+
+    val palette = remember(accentColor) { buildWavePalette(accentColor) }
+    val wavePath = remember { Path() }
 
     var lastDragFraction by remember { mutableStateOf(progress) }
     val latestOnScrub by rememberUpdatedState(onScrub)
@@ -537,11 +656,18 @@ private fun AnimatedWaveSeekBar(
                         val pad = 10.dp.toPx()
                         val usable = (size.width - pad * 2f).coerceAtLeast(1f)
                         val frac = ((offset.x - pad) / usable).coerceIn(0f, 1f)
+                        dragging = true
                         lastDragFraction = frac
                         latestOnScrub(frac)
                     },
-                    onDragEnd = { latestOnFinished(lastDragFraction) },
-                    onDragCancel = { latestOnFinished(lastDragFraction) },
+                    onDragEnd = {
+                        latestOnFinished(lastDragFraction)
+                        dragging = false
+                    },
+                    onDragCancel = {
+                        latestOnFinished(lastDragFraction)
+                        dragging = false
+                    },
                     onHorizontalDrag = { change, _ ->
                         change.consume()
                         val pad = 10.dp.toPx()
@@ -558,11 +684,12 @@ private fun AnimatedWaveSeekBar(
         val trackEnd = (size.width - pad).coerceAtLeast(trackStart + 1f)
         val trackWidth = trackEnd - trackStart
         val centerY = size.height / 2f
-        val thumbX = trackStart + trackWidth * progress.coerceIn(0f, 1f)
+        val thumbX = trackStart + trackWidth * shownProgress.value.coerceIn(0f, 1f)
         val strokePx = 4.dp.toPx()
-        val maxWaveHeight = 9.5.dp.toPx() * activeAmp
+        val maxWaveHeight = 14.dp.toPx() * activeAmp
+        val time = timeSec
 
-        // Inactive track behind
+        // Inactive track
         drawLine(
             color = Color.White.copy(alpha = 0.22f),
             start = Offset(trackStart, centerY),
@@ -571,58 +698,17 @@ private fun AnimatedWaveSeekBar(
             cap = StrokeCap.Round
         )
 
-        val playedWidth = (thumbX - trackStart).coerceAtLeast(0f)
-        if (playedWidth > 2f) {
-            val steps = 64
-            val glowRibbon = Path()
-            val crestLine = Path()
-
-            glowRibbon.moveTo(trackStart, centerY)
-            for (i in 0..steps) {
-                val t = i.toFloat() / steps.toFloat()
-                val x = trackStart + playedWidth * t
-                // Smooth envelope tapering to 0 at both ends so the ribbon hugs the track cleanly
-                val envelope = sin(t * PI).toFloat().coerceAtLeast(0f)
-                val wave1 = (sin(t * 2.6 * PI - phase) * 0.5 + 0.5).toFloat()
-                val wave2 = (sin(t * 5.2 * PI - phase * 1.45 + 1.1) * 0.5 + 0.5).toFloat()
-                val h = maxWaveHeight * envelope * (0.62f * wave1 + 0.38f * wave2)
-                val yTop = centerY - h - strokePx * 0.45f
-                if (i == 0) crestLine.moveTo(x, yTop) else crestLine.lineTo(x, yTop)
-                glowRibbon.lineTo(x, yTop)
-            }
-            glowRibbon.lineTo(thumbX, centerY + strokePx * 0.45f)
-            glowRibbon.lineTo(trackStart, centerY + strokePx * 0.45f)
-            glowRibbon.close()
-
-            val brightAccent = lerp(accentColor, Color.White, 0.36f)
-
-            // Soft glowing wave fill rising off the played bar
-            drawPath(
-                path = glowRibbon,
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        brightAccent.copy(alpha = 0.85f),
-                        accentColor.copy(alpha = 0.72f),
-                        accentColor.copy(alpha = 0.20f)
-                    ),
-                    startY = centerY - maxWaveHeight - strokePx,
-                    endY = centerY + strokePx
-                )
-            )
-
-            // Luminous highlight along top crest
-            if (activeAmp > 0.05f) {
-                drawPath(
-                    path = crestLine,
-                    color = lerp(accentColor, Color.White, 0.55f).copy(alpha = 0.9f * activeAmp),
-                    style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
-                )
-            }
+        if (thumbX - trackStart > 2f) {
+            val baseY = centerY - strokePx * 0.25f
+            drawWaveLayer(wavePath, WaveLayers[0], palette.shadow, time, trackStart, thumbX, baseY, maxWaveHeight)
+            drawWaveLayer(wavePath, WaveLayers[1], palette.deep, time, trackStart, thumbX, baseY, maxWaveHeight)
+            drawWaveLayer(wavePath, WaveLayers[2], palette.light, time, trackStart, thumbX, baseY, maxWaveHeight)
+            drawWaveLayer(wavePath, WaveLayers[3], palette.glow, time, trackStart, thumbX, baseY, maxWaveHeight)
 
             // Crisp active base line
             drawLine(
                 brush = Brush.horizontalGradient(
-                    colors = listOf(accentColor.copy(alpha = 0.85f), brightAccent),
+                    colors = listOf(palette.deep, palette.line),
                     startX = trackStart,
                     endX = thumbX
                 ),
@@ -633,7 +719,7 @@ private fun AnimatedWaveSeekBar(
             )
         }
 
-        // Outer soft halo + white ring + theme-colored center thumb
+        // Soft halo + white ring + theme-colored center thumb
         val thumbRadius = 7.dp.toPx()
         drawCircle(
             color = accentColor.copy(alpha = 0.35f),
