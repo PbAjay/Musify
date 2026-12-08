@@ -165,6 +165,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     private var playJob: Job? = null
+    private var lyricsJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var trackStartPositionMs: Long = 0L
 
@@ -691,13 +692,18 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun fetchLyricsForSong(song: Song) {
-        viewModelScope.launch {
+        private fun fetchLyricsForSong(song: Song) {
+        lyricsJob?.cancel()
+        lyricsJob = viewModelScope.launch {
             _isLoadingLyrics.value = true
-            _lyrics.value = lyricsRepo.fetchLyrics(song.title, song.artist, song.durationSec)
-            _isLoadingLyrics.value = false
+            val result = lyricsRepo.fetchLyrics(song.title, song.artist, song.durationSec)
+            if (_playerState.value.currentSong?.id == song.id) {
+                _lyrics.value = result
+                _isLoadingLyrics.value = false
+            }
         }
     }
+
 
     fun togglePlayPause() {
         playerController.togglePlayPause()
