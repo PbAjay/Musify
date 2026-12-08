@@ -63,8 +63,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private val _isLoadingHome = MutableStateFlow(true)
     val isLoadingHome: StateFlow<Boolean> = _isLoadingHome.asStateFlow()
 
-    private val _mixCoverMap = MutableStateFlow>(emptyMap())
-    val mixCoverMap: StateFlow> = _mixCoverMap.asStateFlow()
+        private val _mixCoverMap = MutableStateFlow(mapOf("" to "").minus(""))
+    val mixCoverMap = _mixCoverMap.asStateFlow()
 
     private val _personalMixes = MutableStateFlow<List<MixPreset>>(emptyList())
     val personalMixes: StateFlow<List<MixPreset>> = _personalMixes.asStateFlow()
