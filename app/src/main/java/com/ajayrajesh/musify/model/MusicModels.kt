@@ -1,994 +1,266 @@
-package com.ajayrajesh.musify.viewmodel
-
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
-import com.ajayrajesh.musify.ai.TasteEngine
-import com.ajayrajesh.musify.audio.MusifyAudioEnhancer
-import com.ajayrajesh.musify.data.DataUsageTracker
-import com.ajayrajesh.musify.data.LocalStorage
-import com.ajayrajesh.musify.data.LyricsRepository
-import com.ajayrajesh.musify.data.YouTubeMusicRepository
-import com.ajayrajesh.musify.model.AudioQuality
-import com.ajayrajesh.musify.model.DataUsageSnapshot
-import com.ajayrajesh.musify.model.HomeSection
-import com.ajayrajesh.musify.model.ListeningRecord
-import com.ajayrajesh.musify.model.ListeningStatsSummary
-import com.ajayrajesh.musify.model.LyricsData
-import com.ajayrajesh.musify.model.MixPreset
-import com.ajayrajesh.musify.model.PastWeekSummary
-import com.ajayrajesh.musify.model.PlayerUiState
-import com.ajayrajesh.musify.model.Playlist
-import com.ajayrajesh.musify.model.RepeatModeState
-import com.ajayrajesh.musify.model.Song
-import com.ajayrajesh.musify.model.SpatialAudioMode
-import com.ajayrajesh.musify.model.TasteProfile
-import com.ajayrajesh.musify.model.UpdateInfo
-import com.ajayrajesh.musify.model.UserSettings
-import com.ajayrajesh.musify.model.WrappedArchiveSnapshot
-import com.ajayrajesh.musify.player.MusifyPlaybackBridge
-import com.ajayrajesh.musify.player.PlayerController
-import com.ajayrajesh.musify.update.AppUpdater
-import com.ajayrajesh.musify.wrapped.WrappedStore
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
-import java.util.Locale
-
-class MusifyViewModel(application: Application) : AndroidViewModel(application) {
-
-    private val storage = LocalStorage(application)
-    private val ytRepo = YouTubeMusicRepository()
-    private val lyricsRepo = LyricsRepository()
-    private val tasteEngine = TasteEngine()
-    private val appUpdater = AppUpdater(application)
-    private val dataTracker = DataUsageTracker(application)
-    private val wrappedStore = WrappedStore(application)
-
-    private var wrappedPreviewTrackId: String? = null
-
-    private val _playerState = MutableStateFlow(PlayerUiState())
-    val playerState: StateFlow<PlayerUiState> = _playerState.asStateFlow()
-
-    private val _homeSections = MutableStateFlow<List<HomeSection>>(emptyList())
-    val homeSections: StateFlow<List<HomeSection>> = _homeSections.asStateFlow()
-
-    private val _isLoadingHome = MutableStateFlow(true)
-    val isLoadingHome: StateFlow<Boolean> = _isLoadingHome.asStateFlow()
-
-    private val _mixCoverMap = MutableStateFlow>(emptyMap())
-    val mixCoverMap: StateFlow> = _mixCoverMap.asStateFlow()
-
-    // Today's AI dynamic mixes + Mood playlists for HomeScreen
-    private val _personalMixes = MutableStateFlow<List<MixPreset>>(emptyList())
-    val personalMixes: StateFlow<List<MixPreset>> = _personalMixes.asStateFlow()
-
-    val moodPresets: List<MixPreset> = tasteEngine.buildMoodPresets()
-
-    // Radio / Mix station track-list modal state
-    private val _openedStation = MutableStateFlow<MixPreset?>(null)
-    val openedStation: StateFlow<MixPreset?> = _openedStation.asStateFlow()
-
-    private val _stationSongs = MutableStateFlow<List<Song>>(emptyList())
-    val stationSongs: StateFlow<List<Song>> = _stationSongs.asStateFlow()
-
-    private val _isLoadingStation = MutableStateFlow(false)
-    val isLoadingStation: StateFlow<Boolean> = _isLoadingStation.asStateFlow()
-
-    // Toggle between Normal upcoming queue vs AI Personalized upcoming queue
-    private val _aiUpcomingMode = MutableStateFlow(true)
-    val aiUpcomingMode: StateFlow<Boolean> = _aiUpcomingMode.asStateFlow()
-
-    // Strict queue lock when playing inside a Radio / Playlist selection
-    private var isQueueLockedToPlaylist: Boolean = false
-    private var baseUnrankedQueue: List<Song> = emptyList()
-
-    private val _searchQuery = MutableStateFlow("")
-    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
-
-    private val _searchResults = MutableStateFlow<List<Song>>(emptyList())
-    val searchResults: StateFlow<List<Song>> = _searchResults.asStateFlow()
-
-    private val _isSearching = MutableStateFlow(false)
-    val isSearching: StateFlow<Boolean> = _isSearching.asStateFlow()
-
-    private val _recentSearches = MutableStateFlow(storage.getRecentSearches())
-    val recentSearches: StateFlow<List<String>> = _recentSearches.asStateFlow()
-
-    private val _likedSongs = MutableStateFlow(storage.getLikedSongs())
-    val likedSongs: StateFlow<List<Song>> = _likedSongs.asStateFlow()
-
-    private val _playlists = MutableStateFlow(storage.getPlaylists())
-    val playlists: StateFlow<List<Playlist>> = _playlists.asStateFlow()
-
-    private val _history = MutableStateFlow(storage.getHistory())
-    val history: StateFlow<List<ListeningRecord>> = _history.asStateFlow()
-
-    private val _tasteProfile = MutableStateFlow(TasteProfile())
-    val tasteProfile: StateFlow<TasteProfile> = _tasteProfile.asStateFlow()
-
-    private val _wrappedSnapshot = MutableStateFlow(WrappedArchiveSnapshot())
-    val wrappedSnapshot: StateFlow<WrappedArchiveSnapshot> = _wrappedSnapshot.asStateFlow()
-
-    private val _lyrics = MutableStateFlow<LyricsData?>(null)
-    val lyrics: StateFlow<LyricsData?> = _lyrics.asStateFlow()
-
-    private val _isLoadingLyrics = MutableStateFlow(false)
-    val isLoadingLyrics: StateFlow<Boolean> = _isLoadingLyrics.asStateFlow()
-
-    private val _settings = MutableStateFlow(storage.getSettings())
-    val settings: StateFlow<UserSettings> = _settings.asStateFlow()
-
-    private val _dataUsage = MutableStateFlow(dataTracker.sampleAndGetSnapshot())
-    val dataUsage: StateFlow<DataUsageSnapshot> = _dataUsage.asStateFlow()
-
-    private val _snackbarMessage = MutableStateFlow<String?>(null)
-    val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
-
-    private val _availableUpdate = MutableStateFlow<UpdateInfo?>(null)
-    val availableUpdate: StateFlow<UpdateInfo?> = _availableUpdate.asStateFlow()
-
-    private val _isDownloadingUpdate = MutableStateFlow(false)
-    val isDownloadingUpdate: StateFlow<Boolean> = _isDownloadingUpdate.asStateFlow()
-
-    private val _updateDownloadProgress = MutableStateFlow(0f)
-    val updateDownloadProgress: StateFlow<Float> = _updateDownloadProgress.asStateFlow()
-
-    val allMixPresets: List<MixPreset> = listOf(
-        MixPreset("anirudh", "Anirudh Radio", "Anirudh, Sai Abhyankkar, Hiphop Tamizha", "Anirudh Ravichander top hit songs", "Tamil", 0xFF8B5CF6, 0xFF3B82F6),
-        MixPreset("arjn", "ARJN & Mal-Rap", "ARJN, Aksomaniac, Dabzee, Vedan", "ARJN Malayalam rap hip hop songs", "Malayalam", 0xFF10B981, 0xFF065F46),
-        MixPreset("sai", "Sai Abhyankkar Mix", "Sai Abhyankkar, Paal Dabba, Santhosh", "Sai Abhyankkar Tamil hit songs", "Tamil", 0xFFA855F7, 0xFFEC4899),
-        MixPreset("swag", "Swag & Mass Bangers", "High-energy mass cinema anthems", "Tamil Malayalam swag mass banger songs 2026", "Vibe", 0xFFEF4444, 0xFFF97316),
-        MixPreset("mal2026", "Malayalam Movie 2026", "Fresh Mollywood cinema soundtracks", "Malayalam new movie hit songs 2026", "Malayalam", 0xFF2563EB, 0xFF1D4ED8),
-        MixPreset("tam2026", "Tamil Movie 2026", "Latest Kollywood movie releases", "Tamil new movie hit songs 2026", "Tamil", 0xFF0D9488, 0xFF0F766E),
-        MixPreset("top2026", "Top 2026 Global", "Biggest chart hits streaming now", "Top trending hit songs 2026 official audio", "Global", 0xFFD97706, 0xFFB45309),
-        MixPreset("mal_melody", "Malayalam Soul", "Jakes Bejoy, Hesham, Vineeth Sreenivasan", "Malayalam soulful melody hit songs", "Malayalam", 0xFF059669, 0xFF047857),
-        MixPreset("rahman", "A.R. Rahman Classics", "Timeless Tamil, Hindi & Malayalam magic", "AR Rahman all time best songs", "Classics", 0xFF6366F1, 0xFF4338CA),
-        MixPreset("sushin", "Sushin & Jakes Radio", "Sushin Shyam, Jakes Bejoy, Rex Vijayan", "Sushin Shyam Jakes Bejoy hit songs", "Malayalam", 0xFF7C3AED, 0xFF5B21B6),
-        MixPreset("night_drive", "Midnight Drive", "Synthwave, dark R&B & cruising beats", "Late night drive chill songs", "Vibe", 0xFF312E81, 0xFF6D28D9),
-        MixPreset("gym_phonk", "Gym & Phonk Beast", "Heavy bass workout & Brazilian phonk", "Workout gym phonk bass music", "Vibe", 0xFFB91C1C, 0xFF7F1D1D),
-        MixPreset("lofi", "Chill Lo-Fi Study", "Focus beats & soft ambient grooves", "Chill lofi study beats music", "Vibe", 0xFF0284C7, 0xFF0369A1),
-        MixPreset("mollywood_indie", "Mollywood Indie", "Job Kurian, Thaikkudam Bridge, Avial", "Malayalam indie band hit songs", "Malayalam", 0xFF14B8A6, 0xFF0D9488),
-        MixPreset("kuthu", "Kollywood Kuthu", "Non-stop dance floor Tamil bangers", "Tamil kuthu party dance hit songs", "Tamil", 0xFFDB2777, 0xFFBE185D),
-        MixPreset("hindi2026", "Bollywood Hits 2026", "Arijit Singh, Vishal Mishra, Pritam", "Hindi new movie hit songs 2026", "Hindi", 0xFFE11D48, 0xFF9F1239),
-        MixPreset("rainy_sad", "Rainy & Acoustic", "Unplugged heartbreak & monsoon moods", "Malayalam Tamil sad acoustic songs", "Vibe", 0xFF475569, 0xFF1E293B),
-        MixPreset("mal2000s", "2000s Mollywood Gold", "Vidyasagar, Deepak Dev, Ouseppachan", "2000s Malayalam evergreen hit songs", "Classics", 0xFFCA8A04, 0xFFA16207),
-        MixPreset("tam90s", "90s Tamil Evergreen", "Ilaiyaraaja, Harris Jayaraj, Yuvan", "Yuvan Harris Jayaraj Tamil hit songs", "Classics", 0xFF9333EA, 0xFF6B21A8),
-        MixPreset("pop_rnb", "Global Pop & R&B", "The Weeknd, Billie Eilish, Bruno Mars", "Global pop RnB hit songs", "Global", 0xFFEC4899, 0xFF9333EA),
-        MixPreset("hiphop_global", "Hip-Hop & Rap Mix", "Drake, Kendrick, Travis Scott, Hanumankind", "Hip hop rap top songs", "Global", 0xFFEA580C, 0xFFC2410C),
-        MixPreset("focus_inst", "Deep Focus Flow", "Instrumental piano, strings & cinematic", "Instrumental focus study music", "Vibe", 0xFF0EA5E9, 0xFF2563EB),
-        MixPreset("viral_reels", "Viral & Trending", "Tracks blowing up across feeds", "Viral trending songs 2026 India", "Global", 0xFFF43F5E, 0xFFE11D48),
-        MixPreset("morning_calm", "Morning Acoustic", "Peaceful sunrise tunes & soft melodies", "Morning peaceful acoustic songs", "Vibe", 0xFF16A34A, 0xFF15803D)
-    )
-
-    private var playJob: Job? = null
-    private var sleepTimerJob: Job? = null
-    private var trackStartPositionMs: Long = 0L
-
-    private val playerController = PlayerController(application) { isPlaying, ended ->
-        _playerState.update { it.copy(isPlaying = isPlaying) }
-        if (ended) {
-            onTrackCompleted()
-        }
-    }
-
-    init {
-        playerController.connect()
-        wirePlaybackBridge()
-        MusifyAudioEnhancer.setMode(application, _settings.value.spatialAudioMode)
-        MusifyAudioEnhancer.setNormalizeVolume(_settings.value.normalizeVolume)
-        wrappedStore.purgeExpiredWrapped()
-        recomputeTasteProfile()
-        refreshWrappedSnapshot()
-        loadPersonalizedHome()
-        startBackgroundTickers()
-        checkForAppUpdates(silent = true)
-    }
-
-    private fun wirePlaybackBridge() {
-        MusifyPlaybackBridge.onSkipNext = { skipNext() }
-        MusifyPlaybackBridge.onSkipPrevious = { skipPrevious() }
-        MusifyPlaybackBridge.onToggleLikeCurrent = {
-            _playerState.value.currentSong?.let { toggleLike(it) }
-        }
-        MusifyPlaybackBridge.onToggleShuffle = { toggleShuffle() }
-    }
-
-    private fun startBackgroundTickers() {
-        viewModelScope.launch {
-            var tickCount = 0
-            while (true) {
-                delay(500L)
-                tickCount++
-                val state = _playerState.value
-                if (state.currentSong != null) {
-                    val pos = playerController.currentPositionMs()
-                    val dur = playerController.durationMs().takeIf { it > 0L }
-                        ?: (state.currentSong.durationSec * 1000L)
-                    _playerState.update {
-                        it.copy(
-                            positionMs = pos,
-                            durationMs = dur,
-                            isPlaying = playerController.isPlaying()
-                        )
-                    }
-                }
-                if (tickCount % 4 == 0) {
-                    _dataUsage.value = dataTracker.sampleAndGetSnapshot()
-                }
-            }
-        }
-    }
-
-    fun refreshWrappedSnapshot() {
-        val snap = wrappedStore.buildAndSaveSnapshot(
-            history = _history.value,
-            likedSongs = _likedSongs.value,
-            playlists = _playlists.value
-        )
-        _wrappedSnapshot.value = snap
-    }
-
-    fun playWrappedPreview(song: Song, queueContext: List<Song> = emptyList()) {
-        playSong(song, queueContext, contextLabel = "Wrapped", lockToPlaylist = queueContext.isNotEmpty())
-        wrappedPreviewTrackId = song.id
-    }
-
-    fun stopWrappedPreview() {
-        val current = _playerState.value.currentSong
-        if (current != null && current.id == wrappedPreviewTrackId && _playerState.value.isPlaying) {
-            playerController.pause()
-        }
-    }
-
-    fun createPlaylistWithSongs(name: String, songs: List<Song>) {
-        val clean = name.trim()
-        if (clean.isBlank() || songs.isEmpty()) return
-        val playlist = Playlist(name = clean, songs = songs.distinctBy { it.id })
-        val updated = listOf(playlist) + _playlists.value
-        _playlists.value = updated
-        storage.savePlaylists(updated)
-        _snackbarMessage.value = "Added '$clean' to Your Library"
-    }
-
-    fun purgeWrappedArchiveNow() {
-        wrappedStore.clearAllWrappedArchives()
-        _wrappedSnapshot.value = WrappedArchiveSnapshot(isTemporarySeason = false)
-        _snackbarMessage.value = "Temporary Wrapped archive removed"
-    }
-
-    fun refreshDataUsage() {
-        _dataUsage.value = dataTracker.sampleAndGetSnapshot()
-    }
-
-    fun resetDataUsage() {
-        _dataUsage.value = dataTracker.resetCounters()
-        _snackbarMessage.value = "Internet data usage counters reset"
-    }
-
-    fun getActiveStreamQuality(): AudioQuality {
-        val s = _settings.value
-        if (s.dataSaverMode) return AudioQuality.LOW
-        return if (dataTracker.isOnWifi()) s.wifiQuality else s.cellularQuality
-    }
-
-    fun checkForAppUpdates(silent: Boolean = false) {
-        viewModelScope.launch {
-            if (!silent) {
-                _snackbarMessage.value = "Checking for Musify updates..."
-            }
-            val update = appUpdater.checkForUpdate()
-            if (update != null) {
-                _availableUpdate.value = update
-            } else if (!silent) {
-                _snackbarMessage.value = "You are on the latest version of Musify!"
-            }
-        }
-    }
-
-    fun dismissUpdateDialog() {
-        if (!_isDownloadingUpdate.value) {
-            _availableUpdate.value = null
-        }
-    }
-
-    fun startUpdateDownload() {
-        val info = _availableUpdate.value ?: return
-        if (_isDownloadingUpdate.value) return
-
-        viewModelScope.launch {
-            _isDownloadingUpdate.value = true
-            _updateDownloadProgress.value = 0f
-            val res = appUpdater.downloadAndInstallApk(info.apkUrl) { progress ->
-                _updateDownloadProgress.value = progress
-            }
-            _isDownloadingUpdate.value = false
-            res.onSuccess {
-                _availableUpdate.value = null
-                _snackbarMessage.value = "Update downloaded! Tap Install to finish."
-            }.onFailure { err ->
-                _snackbarMessage.value = "Update failed: ${err.message ?: "Check connection"}"
-            }
-        }
-    }
-
-    fun setSpatialAudioMode(mode: SpatialAudioMode) {
-        MusifyAudioEnhancer.setMode(getApplication(), mode)
-        updateSettings(spatialAudioMode = mode, dacHighRes24BitEnabled = mode == SpatialAudioMode.FLAC_DAC_24BIT)
-        _snackbarMessage.value = "Audio Engine: ${mode.label}"
-    }
-
-    /**
-     * Opens a Radio / Mix / Mood card to display its recommended songs list
-     * so the user can pick any track directly instead of auto-starting blindly.
-     */
-    fun openMixPreset(preset: MixPreset) {
-        _openedStation.value = preset
-        _stationSongs.value = emptyList()
-        _isLoadingStation.value = true
-
-        viewModelScope.launch {
-            val songs = ytRepo.searchMusicOnly(preset.query, _settings.value.youtubeApiKey)
-            if (songs.isNotEmpty()) {
-                val firstThumb = songs.first().thumbnailUrl
-                if (firstThumb.isNotBlank()) {
-                    _mixCoverMap.update { it + (preset.id to firstThumb) }
-                }
-            }
-            _stationSongs.value = songs
-            _isLoadingStation.value = false
-        }
-    }
-
-    fun closeOpenedStation() {
-        _openedStation.value = null
-        _stationSongs.value = emptyList()
-        _isLoadingStation.value = false
-    }
-
-    /**
-     * Plays a user-selected song from an opened Radio / Playlist and locks
-     * the queue strictly to that playlist so outside AI songs never intrude.
-     */
-    fun playStationTrack(song: Song, stationSongs: List<Song>, stationTitle: String) {
-        playSong(
-            song = song,
-            queueContext = stationSongs,
-            contextLabel = stationTitle,
-            lockToPlaylist = true
-        )
-    }
-
-    fun playMixPreset(preset: MixPreset, onReadyToOpenPlayer: () -> Unit) {
-        viewModelScope.launch {
-            _snackbarMessage.value = "Starting ${preset.title}..."
-            val songs = ytRepo.searchMusicOnly(preset.query, _settings.value.youtubeApiKey)
-            if (songs.isNotEmpty()) {
-                val firstThumb = songs.first().thumbnailUrl
-                if (firstThumb.isNotBlank()) {
-                    _mixCoverMap.update { it + (preset.id to firstThumb) }
-                }
-                playSong(songs.first(), songs, contextLabel = preset.title, lockToPlaylist = true)
-                onReadyToOpenPlayer()
-            } else {
-                _snackbarMessage.value = "Couldn't load ${preset.title}. Check internet connection."
-            }
-        }
-    }
-
-    /**
-     * Toggles upcoming track ordering between Normal sequential/related order
-     * and AI Personalized Taste Engine order.
-     */
-    fun toggleAiUpcomingMode() {
-        val nextMode = !_aiUpcomingMode.value
-        _aiUpcomingMode.value = nextMode
-
-        if (isQueueLockedToPlaylist) {
-            _snackbarMessage.value = if (nextMode) {
-                "AI Upcoming ON (active after playlist)"
-            } else {
-                "Normal Upcoming ON"
-            }
-            return
-        }
-
-        val state = _playerState.value
-        val current = state.currentSong ?: return
-        val idx = state.currentIndex
-        if (idx !in state.queue.indices) return
-
-        val playedOrCurrent = state.queue.take(idx + 1)
-        val remaining = state.queue.drop(idx + 1)
-        if (remaining.isEmpty()) return
-
-        val reorderedUpcoming = if (nextMode) {
-            tasteEngine.rankUpcomingCandidates(
-                candidates = remaining,
-                currentSong = current,
-                history = _history.value,
-                likedSongs = _likedSongs.value
-            )
-        } else {
-            val baseUpcoming = baseUnrankedQueue.filterNot { q -> playedOrCurrent.any { it.id == q.id } }
-            if (baseUpcoming.isNotEmpty()) baseUpcoming else remaining
-        }
-
-        _playerState.update {
-            it.copy(queue = playedOrCurrent + reorderedUpcoming)
-        }
-        _snackbarMessage.value = if (nextMode) {
-            "Upcoming: AI Personalized Taste"
-        } else {
-            "Upcoming: Normal Queue"
-        }
-    }
-
-    fun loadPersonalizedHome(moodFilter: String? = null) {
-        viewModelScope.launch {
-            _isLoadingHome.value = true
-            val aiEnabled = _settings.value.personalAiEnabled
-            val profile = _tasteProfile.value
-            val sections = mutableListOf<HomeSection>()
-            val apiKey = _settings.value.youtubeApiKey
-            val coverUpdates = mutableMapOf<String, String>()
-
-            val freshPersonalMixes = if (aiEnabled) {
-                tasteEngine.buildPersonalMixes(_history.value, _likedSongs.value, _recentSearches.value)
-            } else {
-                emptyList()
-            }
-            _personalMixes.value = freshPersonalMixes
-
-            if (moodFilter != null && moodFilter != "All") {
-                val matchedPresets = (allMixPresets + moodPresets + freshPersonalMixes).filter {
-                    it.category.equals(moodFilter, true) || it.title.contains(moodFilter, true)
-                }.ifEmpty { listOf(allMixPresets.first()) }
-
-                for (preset in matchedPresets.take(4)) {
-                    val songs = ytRepo.searchMusicOnly(preset.query, apiKey)
-                    if (songs.isNotEmpty()) {
-                        coverUpdates[preset.id] = songs.first().thumbnailUrl
-                        sections.add(HomeSection(preset.title, preset.subtitle, songs))
-                    }
-                }
-                if (coverUpdates.isNotEmpty()) _mixCoverMap.update { it + coverUpdates }
-                _homeSections.value = sections
-                _isLoadingHome.value = false
-                return@launch
-            }
-
-            if (aiEnabled) {
-                // Populate cover thumbnails for Today's AI mixes right away
-                for (aiMix in freshPersonalMixes.take(2)) {
-                    val aiSongs = ytRepo.searchMusicOnly(aiMix.query, apiKey)
-                    if (aiSongs.isNotEmpty()) {
-                        coverUpdates[aiMix.id] = aiSongs.first().thumbnailUrl
-                        sections.add(HomeSection(aiMix.title, aiMix.subtitle, aiSongs))
-                    }
-                }
-
-                val heavyRotation = tasteEngine.getHeavyRotation(_history.value, _likedSongs.value)
-                if (heavyRotation.isNotEmpty()) {
-                    sections.add(
-                        HomeSection(
-                            title = "Jump Back In",
-                            subtitle = "Your most replayed tracks",
-                            songs = heavyRotation
-                        )
-                    )
-                }
-
-                val smartQuery = profile.recommendedQueries.firstOrNull()
-                if (!smartQuery.isNullOrBlank()) {
-                    val smartSectionSongs = ytRepo.searchMusicOnly(smartQuery, apiKey)
-                    if (smartSectionSongs.isNotEmpty()) {
-                        val stageLabel = tasteEngine.getLearningStage(_history.value.size).label
-                        sections.add(
-                            HomeSection(
-                                title = "Picked For Your Taste",
-                                subtitle = "$stageLabel • Based on ${_history.value.size.coerceAtLeast(1)} plays",
-                                songs = smartSectionSongs
-                            )
-                        )
-                    }
-                }
-            }
-
-            val featuredIds = listOf("anirudh", "arjn", "swag", "mal2026", "tam2026", "top2026")
-            for (presetId in featuredIds) {
-                val preset = allMixPresets.firstOrNull { it.id == presetId } ?: continue
-                val songs = ytRepo.searchMusicOnly(preset.query, apiKey)
-                if (songs.isNotEmpty()) {
-                    coverUpdates[preset.id] = songs.first().thumbnailUrl
-                    sections.add(HomeSection(preset.title, preset.subtitle, songs))
-                }
-            }
-
-            if (coverUpdates.isNotEmpty()) {
-                _mixCoverMap.update { it + coverUpdates }
-            }
-            _homeSections.value = sections
-            _isLoadingHome.value = false
-        }
-    }
-
-    fun computeListeningStats(): ListeningStatsSummary {
-        val now = System.currentTimeMillis()
-        val weekStart = now - 7L * 24L * 60L * 60L * 1000L
-        val records = _history.value.filter { it.playedAt >= weekStart }
-        val fmt = SimpleDateFormat("d MMM", Locale.US)
-
-        val totalMin = records.sumOf { it.listenedMs.coerceAtLeast(30_000L) } / 60_000L
-        val songCounts = mutableMapOf<String, Int>()
-        val songMap = mutableMapOf<String, Song>()
-        val artistCounts = mutableMapOf<String, Int>()
-        val artistArt = mutableMapOf<String, String>()
-
-        for (rec in records) {
-            songMap[rec.song.id] = rec.song
-            songCounts[rec.song.id] = (songCounts[rec.song.id] ?: 0) + 1
-            val artist = rec.song.artist.substringBefore(",").substringBefore("&").trim()
-            if (artist.isNotBlank()) {
-                artistCounts[artist] = (artistCounts[artist] ?: 0) + 1
-                if (artistArt[artist].isNullOrBlank() && rec.song.thumbnailUrl.isNotBlank()) {
-                    artistArt[artist] = rec.song.thumbnailUrl
-                }
-            }
-        }
-
-        val topSongs = songCounts.entries.sortedByDescending { it.value }.take(8)
-            .mapNotNull { (id, c) -> songMap[id]?.let { it to c } }
-        val topArtist = artistCounts.maxByOrNull { it.value }?.key
-
-        return ListeningStatsSummary(
-            weekRangeLabel = "${fmt.format(Date(weekStart))} – ${fmt.format(Date(now))}",
-            minutesThisWeek = totalMin,
-            streamsThisWeek = records.size,
-            topSong = topSongs.firstOrNull()?.first,
-            topSongPlays = topSongs.firstOrNull()?.second ?: 0,
-            topArtist = topArtist,
-            topArtistArtUrl = topArtist?.let { artistArt[it] }.orEmpty(),
-            topSongs = topSongs
-        )
-    }
-
-    fun computePastWeeks(): List<PastWeekSummary> {
-        val dateFmt = SimpleDateFormat("d MMM", Locale.US)
-        val cal = Calendar.getInstance()
-        val result = mutableListOf<PastWeekSummary>()
-        val weekMs = 7L * 24L * 60L * 60L * 1000L
-        val endOfCurrentWeek = cal.timeInMillis
-
-        for (w in 1..4) {
-            val end = endOfCurrentWeek - w * weekMs
-            val start = end - weekMs
-            val recs = _history.value.filter { it.playedAt in start..end }
-            val mins = recs.sumOf { it.listenedMs } / 60_000L
-            val topTitle = recs.groupingBy { it.song.title }.eachCount().maxByOrNull { it.value }?.key
-            result.add(
-                PastWeekSummary(
-                    rangeLabel = "${dateFmt.format(Date(start))} – ${dateFmt.format(Date(end))}",
-                    minutes = mins,
-                    topSongTitle = topTitle
-                )
-            )
-        }
-        return result
-    }
-
-    fun updateSearchQuery(query: String) {
-        _searchQuery.value = query
-    }
-
-    fun executeSearch(queryOverride: String? = null) {
-        val q = (queryOverride ?: _searchQuery.value).trim()
-        if (q.isBlank()) return
-        _searchQuery.value = q
-
-        if (_settings.value.personalAiEnabled && !_settings.value.privateSession) {
-            val updatedSearches = (listOf(q) + _recentSearches.value.filterNot { it.equals(q, true) }).take(12)
-            _recentSearches.value = updatedSearches
-            storage.saveRecentSearches(updatedSearches)
-            recomputeTasteProfile()
-        }
-
-        viewModelScope.launch {
-            _isSearching.value = true
-            val results = ytRepo.searchMusicOnly(q, _settings.value.youtubeApiKey)
-            _searchResults.value = results
-            _isSearching.value = false
-            if (results.isEmpty()) {
-                _snackbarMessage.value = "No music tracks found. Try another song or artist."
-            }
-        }
-    }
-
-    fun playSong(
-        song: Song,
-        queueContext: List<Song> = emptyList(),
-        contextLabel: String = "Musify",
-        lockToPlaylist: Boolean = false
-    ) {
-        recordCurrentTrackEngagement(completed = false)
-        wrappedPreviewTrackId = null
-
-        val isPlaylistContext = lockToPlaylist ||
-            (queueContext.size > 1 && contextLabel != "Musify" && !contextLabel.contains("Search"))
-        isQueueLockedToPlaylist = isPlaylistContext
-
-        val newQueue = if (queueContext.isNotEmpty()) {
-            if (queueContext.any { it.id == song.id }) queueContext else listOf(song) + queueContext
-        } else {
-            val existing = _playerState.value.queue
-            if (existing.any { it.id == song.id }) existing else listOf(song)
-        }
-        baseUnrankedQueue = newQueue
-        val idx = newQueue.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
-
-        _playerState.update {
-            it.copy(
-                currentSong = song,
-                playingFromContext = contextLabel,
-                queue = newQueue,
-                currentIndex = idx,
-                isLoadingStream = true,
-                positionMs = 0L,
-                durationMs = song.durationSec * 1000L,
-                currentCredits = null
-            )
-        }
-        MusifyPlaybackBridge.syncNotificationState(
-            liked = _likedSongs.value.any { it.id == song.id },
-            shuffle = _playerState.value.shuffleEnabled
-        )
-        _lyrics.value = null
-        trackStartPositionMs = 0L
-
-        playJob?.cancel()
-        playJob = viewModelScope.launch {
-            val quality = getActiveStreamQuality()
-            val resolved = ytRepo.extractAudioStream(song, quality)
-            if (resolved == null) {
-                _playerState.update { it.copy(isLoadingStream = false, isPlaying = false) }
-                _snackbarMessage.value = "Couldn't extract audio for '${song.title}'."
-                return@launch
-            }
-
-            MusifyAudioEnhancer.adaptToTrack(getApplication(), resolved.song)
-
-            // Strict playlist lock: never inject outside AI recommendations into a selected Radio/Playlist
-            val shouldAutoQueue = !isQueueLockedToPlaylist &&
-                _settings.value.personalAiEnabled &&
-                _settings.value.autoQueueRecommendations
-
-            val mergedRaw = if (shouldAutoQueue && newQueue.size <= 3 && resolved.relatedSongs.isNotEmpty()) {
-                (newQueue + resolved.relatedSongs).distinctBy { it.id }
-            } else {
-                newQueue
-            }
-            baseUnrankedQueue = mergedRaw
-
-            val finalQueue = if (!isQueueLockedToPlaylist && _aiUpcomingMode.value && _settings.value.personalAiEnabled) {
-                val currentIdx = mergedRaw.indexOfFirst { it.id == resolved.song.id }.coerceAtLeast(0)
-                val head = mergedRaw.take(currentIdx + 1)
-                val tail = mergedRaw.drop(currentIdx + 1)
-                val rankedTail = tasteEngine.rankUpcomingCandidates(
-                    candidates = tail,
-                    currentSong = resolved.song,
-                    history = _history.value,
-                    likedSongs = _likedSongs.value
-                )
-                head + rankedTail
-            } else {
-                mergedRaw
-            }
-
-            _playerState.update { state ->
-                val updatedQueue = finalQueue.map { if (it.id == resolved.song.id) resolved.song else it }
-                val updatedIdx = updatedQueue.indexOfFirst { it.id == resolved.song.id }.coerceAtLeast(0)
-                state.copy(
-                    currentSong = resolved.song,
-                    queue = updatedQueue,
-                    currentIndex = updatedIdx,
-                    currentCredits = resolved.credits,
-                    isLoadingStream = false,
-                    durationMs = resolved.song.durationSec * 1000L
-                )
-            }
-
-            playerController.playAudioStream(resolved.song, resolved.streamUrl)
-            fetchLyricsForSong(resolved.song)
-        }
-    }
-
-    private fun fetchLyricsForSong(song: Song) {
-        viewModelScope.launch {
-            _isLoadingLyrics.value = true
-            _lyrics.value = lyricsRepo.fetchLyrics(song.title, song.artist, song.durationSec)
-            _isLoadingLyrics.value = false
-        }
-    }
-
-    fun togglePlayPause() {
-        playerController.togglePlayPause()
-    }
-
-    fun seekTo(positionMs: Long) {
-        playerController.seekTo(positionMs)
-        _playerState.update { it.copy(positionMs = positionMs) }
-    }
-
-    fun skipForward10s() {
-        val target = (_playerState.value.positionMs + 10_000L).coerceAtMost(_playerState.value.durationMs)
-        seekTo(target)
-    }
-
-    fun rewind10s() {
-        val target = (_playerState.value.positionMs - 10_000L).coerceAtLeast(0L)
-        seekTo(target)
-    }
-
-    fun skipNext() {
-        val state = _playerState.value
-        val queue = state.queue
-        if (queue.isEmpty()) return
-
-        val nextIndex = when {
-            state.shuffleEnabled && queue.size > 1 -> {
-                val candidates = queue.indices.filter { it != state.currentIndex }
-                candidates.random()
-            }
-            state.currentIndex + 1 < queue.size -> state.currentIndex + 1
-            state.repeatMode == RepeatModeState.ALL -> 0
-            else -> return
-        }
-        playSong(
-            song = queue[nextIndex],
-            queueContext = queue,
-            contextLabel = state.playingFromContext,
-            lockToPlaylist = isQueueLockedToPlaylist
-        )
-    }
-
-    fun skipPrevious() {
-        val state = _playerState.value
-        if (state.positionMs > 4000L) {
-            seekTo(0L)
-            return
-        }
-        val queue = state.queue
-        if (queue.isEmpty()) return
-        val prevIndex = if (state.currentIndex > 0) state.currentIndex - 1 else queue.lastIndex
-        playSong(
-            song = queue[prevIndex],
-            queueContext = queue,
-            contextLabel = state.playingFromContext,
-            lockToPlaylist = isQueueLockedToPlaylist
-        )
-    }
-
-    fun toggleShuffle() {
-        val newVal = !_playerState.value.shuffleEnabled
-        _playerState.update { it.copy(shuffleEnabled = newVal) }
-        MusifyPlaybackBridge.syncNotificationState(
-            liked = _playerState.value.currentSong?.let { s -> _likedSongs.value.any { it.id == s.id } } ?: false,
-            shuffle = newVal
-        )
-    }
-
-    fun cycleRepeatMode() {
-        _playerState.update { state ->
-            val next = when (state.repeatMode) {
-                RepeatModeState.OFF -> RepeatModeState.ALL
-                RepeatModeState.ALL -> RepeatModeState.ONE
-                RepeatModeState.ONE -> RepeatModeState.OFF
-            }
-            state.copy(repeatMode = next)
-        }
-    }
-
-    private fun onTrackCompleted() {
-        recordCurrentTrackEngagement(completed = true)
-        val state = _playerState.value
-        if (state.sleepAfterCurrentTrack) {
-            _playerState.update { it.copy(sleepAfterCurrentTrack = false) }
-            playerController.pause()
-            _snackbarMessage.value = "Sleep timer paused playback at end of track."
-            return
-        }
-
-        if (state.repeatMode == RepeatModeState.ONE && state.currentSong != null) {
-            seekTo(0L)
-            playerController.play()
-        } else {
-            skipNext()
-        }
-    }
-
-    private fun recordCurrentTrackEngagement(completed: Boolean) {
-        if (_settings.value.privateSession) return
-        val current = _playerState.value.currentSong ?: return
-        if (current.id == wrappedPreviewTrackId) return
-        val listenedMs = (playerController.currentPositionMs() - trackStartPositionMs).coerceAtLeast(0L)
-        val totalMs = (_playerState.value.durationMs).coerceAtLeast(1L)
-        val skippedEarly = !completed && listenedMs in 1_000L..25_000L && (listenedMs.toFloat() / totalMs) < 0.20f
-
-        if (!completed && listenedMs < 5_000L) return
-
-        val record = ListeningRecord(
-            song = current,
-            playedAt = System.currentTimeMillis(),
-            listenedMs = if (completed) totalMs else listenedMs,
-            completed = completed || (listenedMs.toFloat() / totalMs) >= 0.75f,
-            skippedEarly = skippedEarly
-        )
-
-        val updated = listOf(record) + _history.value
-        _history.value = updated
-        storage.saveHistory(updated)
-        if (_settings.value.personalAiEnabled) {
-            recomputeTasteProfile()
-        }
-        refreshWrappedSnapshot()
-    }
-
-    private fun recomputeTasteProfile() {
-        _tasteProfile.value = tasteEngine.analyze(
-            history = _history.value,
-            likedSongs = _likedSongs.value,
-            recentSearches = _recentSearches.value
-        )
-        _personalMixes.value = if (_settings.value.personalAiEnabled) {
-            tasteEngine.buildPersonalMixes(_history.value, _likedSongs.value, _recentSearches.value)
-        } else {
-            emptyList()
-        }
-    }
-
-    fun toggleLike(song: Song) {
-        val current = _likedSongs.value
-        val exists = current.any { it.id == song.id }
-        val updated = if (exists) current.filterNot { it.id == song.id } else listOf(song) + current
-        _likedSongs.value = updated
-        storage.saveLikedSongs(updated)
-        if (_playerState.value.currentSong?.id == song.id) {
-            MusifyPlaybackBridge.syncNotificationState(
-                liked = !exists,
-                shuffle = _playerState.value.shuffleEnabled
-            )
-        }
-        recomputeTasteProfile()
-        refreshWrappedSnapshot()
-        _snackbarMessage.value = if (exists) "Removed from Liked Songs" else "Added to Liked Songs"
-    }
-
-    fun createPlaylist(name: String) {
-        val clean = name.trim()
-        if (clean.isBlank()) return
-        val updated = listOf(Playlist(name = clean)) + _playlists.value
-        _playlists.value = updated
-        storage.savePlaylists(updated)
-        _snackbarMessage.value = "Playlist '$clean' created"
-    }
-
-    fun deletePlaylist(playlistId: String) {
-        val updated = _playlists.value.filterNot { it.id == playlistId }
-        _playlists.value = updated
-        storage.savePlaylists(updated)
-    }
-
-    fun addSongToPlaylist(playlistId: String, song: Song) {
-        val updated = _playlists.value.map { pl ->
-            if (pl.id == playlistId && pl.songs.none { it.id == song.id }) {
-                pl.copy(songs = pl.songs + song)
-            } else pl
-        }
-        _playlists.value = updated
-        storage.savePlaylists(updated)
-        _snackbarMessage.value = "Added '${song.title}' to playlist"
-    }
-
-    fun setSleepTimerMinutes(minutes: Int) {
-        sleepTimerJob?.cancel()
-        if (minutes <= 0) {
-            _playerState.update { it.copy(sleepTimerRemainingSec = null, sleepAfterCurrentTrack = false) }
-            _snackbarMessage.value = "Sleep timer cancelled"
-            return
-        }
-        _playerState.update { it.copy(sleepAfterCurrentTrack = false) }
-        val totalSec = minutes * 60L
-        _snackbarMessage.value = "Sleep timer set for $minutes min"
-        sleepTimerJob = viewModelScope.launch {
-            var remaining = totalSec
-            while (remaining > 0) {
-                _playerState.update { it.copy(sleepTimerRemainingSec = remaining) }
-                delay(1000L)
-                remaining--
-            }
-            _playerState.update { it.copy(sleepTimerRemainingSec = null) }
-            playerController.pause()
-            _snackbarMessage.value = "Sleep timer finished. Goodnight!"
-        }
-    }
-
-    fun setSleepEndOfTrack() {
-        sleepTimerJob?.cancel()
-        _playerState.update { it.copy(sleepTimerRemainingSec = null, sleepAfterCurrentTrack = true) }
-        _snackbarMessage.value = "Playback will pause after this track"
-    }
-
-    fun updateSettings(
-        listenerName: String = _settings.value.listenerName,
-        gmailProfile: String = _settings.value.gmailProfile,
-        youtubeApiKey: String = _settings.value.youtubeApiKey,
-        wifiQuality: AudioQuality = _settings.value.wifiQuality,
-        cellularQuality: AudioQuality = _settings.value.cellularQuality,
-        autoAdjustQuality: Boolean = _settings.value.autoAdjustQuality,
-        dataSaverMode: Boolean = _settings.value.dataSaverMode,
-        privateSession: Boolean = _settings.value.privateSession,
-        normalizeVolume: Boolean = _settings.value.normalizeVolume,
-        gaplessPlayback: Boolean = _settings.value.gaplessPlayback,
-        autoQueue: Boolean = _settings.value.autoQueueRecommendations,
-        personalAiEnabled: Boolean = _settings.value.personalAiEnabled,
-        spatialAudioMode: SpatialAudioMode = _settings.value.spatialAudioMode,
-        dacHighRes24BitEnabled: Boolean = _settings.value.dacHighRes24BitEnabled
-    ) {
-        val aiChanged = personalAiEnabled != _settings.value.personalAiEnabled
-        val normChanged = normalizeVolume != _settings.value.normalizeVolume
-        val updated = UserSettings(
-            listenerName = listenerName.ifBlank { "Listener" },
-            gmailProfile = gmailProfile.trim(),
-            youtubeApiKey = youtubeApiKey.trim(),
-            wifiQuality = wifiQuality,
-            cellularQuality = cellularQuality,
-            autoAdjustQuality = autoAdjustQuality,
-            dataSaverMode = dataSaverMode,
-            privateSession = privateSession,
-            normalizeVolume = normalizeVolume,
-            gaplessPlayback = gaplessPlayback,
-            autoQueueRecommendations = autoQueue,
-            personalAiEnabled = personalAiEnabled,
-            spatialAudioMode = spatialAudioMode,
-            dacHighRes24BitEnabled = dacHighRes24BitEnabled
-        )
-        _settings.value = updated
-        storage.saveSettings(updated)
-        if (normChanged) {
-            MusifyAudioEnhancer.setNormalizeVolume(normalizeVolume)
-        }
-        if (aiChanged) {
-            loadPersonalizedHome()
-        }
-    }
-
-    fun resetPersonalAiData() {
-        storage.clearHistoryAndAiData()
-        _history.value = emptyList()
-        _recentSearches.value = emptyList()
-        recomputeTasteProfile()
-        refreshWrappedSnapshot()
-        loadPersonalizedHome()
-        _snackbarMessage.value = "Listening stats & AI history reset"
-    }
-
-    fun clearSnackbar() {
-        _snackbarMessage.value = null
-    }
-
-    override fun onCleared() {
-        super.onCleared()
-        MusifyPlaybackBridge.onSkipNext = null
-        MusifyPlaybackBridge.onSkipPrevious = null
-        MusifyPlaybackBridge.onToggleLikeCurrent = null
-        MusifyPlaybackBridge.onToggleShuffle = null
-        playerController.release()
-    }
+package com.ajayrajesh.musify.model
+
+import java.util.UUID
+
+data class Song(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val album: String = "Musify Audio",
+    val durationSec: Long = 0L,
+    val thumbnailUrl: String = "",
+    val youtubeUrl: String = "",
+    val tags: List<String> = emptyList()
+)
+
+data class TrackCredits(
+    val title: String = "",
+    val artist: String = "",
+    val composer: String = "Not listed",
+    val lyricist: String = "Not listed",
+    val producer: String = "Not listed",
+    val label: String = "YouTube Music",
+    val releaseDate: String = "Unknown",
+    val audioCodec: String = "M4A / Opus",
+    val bitrateKbps: Int = 128,
+    val viewCount: Long = 0L,
+    val rawDescription: String = ""
+)
+
+data class ResolvedAudio(
+    val song: Song,
+    val streamUrl: String,
+    val credits: TrackCredits,
+    val relatedSongs: List<Song> = emptyList()
+)
+
+data class Playlist(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val songs: List<Song> = emptyList(),
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+data class ListeningRecord(
+    val song: Song,
+    val playedAt: Long = System.currentTimeMillis(),
+    val listenedMs: Long = 0L,
+    val completed: Boolean = false,
+    val skippedEarly: Boolean = false
+)
+
+data class TasteProfile(
+    val topArtists: List<Pair<String, Int>> = emptyList(),
+    val topGenres: List<Pair<String, Int>> = emptyList(),
+    val totalPlays: Int = 0,
+    val totalMinutesListened: Long = 0L,
+    val recommendedQueries: List<String> = emptyList()
+)
+
+data class LyricLine(
+    val timeMs: Long,
+    val text: String
+)
+
+data class LyricsData(
+    val syncedLines: List<LyricLine> = emptyList(),
+    val plainLyrics: String = "",
+    val isInstrumental: Boolean = false,
+    val source: String = "LRCLIB"
+)
+
+enum class AudioQuality(val label: String, val subtitle: String, val targetBitrate: Int) {
+    AUTO("Automatic", "Adjusts based on network speed", 160),
+    LOW("Low", "24–48 kbps • Uses very little data", 48),
+    NORMAL("Normal", "96 kbps • Balanced mobile audio", 96),
+    HIGH("High", "128–160 kbps • Crisp everyday sound", 160),
+    VERY_HIGH("Very High", "256–320 kbps • Highest YouTube bitrate", 320),
+    LOSSLESS_DAC("Hi-Res 24-bit DAC", "Max bitrate + 24-bit Float PCM DAC pipeline", 320)
 }
+
+enum class SpatialAudioMode(val label: String, val shortBadge: String, val description: String) {
+    FLAC_DAC_24BIT(
+        "Hi-Res FLAC DAC (24-bit Float)",
+        "24-bit DAC",
+        "24-bit Float PCM pipeline, harmonic clarity & wide stereo imaging"
+    ),
+    ADAPTIVE_ATMOS(
+        "Spatial AI (Adaptive)",
+        "Spatial AI",
+        "Automatically separates beats, vocals & instruments per song"
+    ),
+    CONCERT_3D(
+        "3D Atmos Dome",
+        "3D Atmos",
+        "Wide surround stage with airy treble & deep room presence"
+    ),
+    DEEP_BASS(
+        "Sub-Bass & Punch",
+        "Bass Punch",
+        "Tactile low-end kick & clean percussion separation"
+    ),
+    CRYSTAL_VOCAL(
+        "Crystal Vocals & Acoustic",
+        "Crystal Hi-Fi",
+        "Forward vocal clarity & sparkling acoustic instrument detail"
+    ),
+    OFF(
+        "Studio Flat (Off)",
+        "DSP Off",
+        "Unprocessed source audio stream"
+    )
+}
+
+enum class RepeatModeState {
+    OFF, ALL, ONE
+}
+
+data class UserSettings(
+    val listenerName: String = "Listener",
+    val gmailProfile: String = "",
+    val youtubeApiKey: String = "",
+    val wifiQuality: AudioQuality = AudioQuality.LOSSLESS_DAC,
+    val cellularQuality: AudioQuality = AudioQuality.HIGH,
+    val autoAdjustQuality: Boolean = true,
+    val dataSaverMode: Boolean = false,
+    val privateSession: Boolean = false,
+    val normalizeVolume: Boolean = true,
+    val gaplessPlayback: Boolean = true,
+    val autoQueueRecommendations: Boolean = true,
+    val personalAiEnabled: Boolean = true,
+    val spatialAudioMode: SpatialAudioMode = SpatialAudioMode.FLAC_DAC_24BIT,
+    val dacHighRes24BitEnabled: Boolean = true
+)
+
+data class PlayerUiState(
+    val currentSong: Song? = null,
+    val playingFromContext: String = "Musify",
+    val queue: List<Song> = emptyList(),
+    val currentIndex: Int = -1,
+    val isPlaying: Boolean = false,
+    val isLoadingStream: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val shuffleEnabled: Boolean = false,
+    val repeatMode: RepeatModeState = RepeatModeState.OFF,
+    val currentCredits: TrackCredits? = null,
+    val sleepTimerRemainingSec: Long? = null,
+    val sleepAfterCurrentTrack: Boolean = false
+)
+
+data class HomeSection(
+    val title: String,
+    val subtitle: String,
+    val songs: List<Song>
+)
+
+data class MixPreset(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val query: String,
+    val category: String,
+    val accentHex: Long,
+    val secondaryHex: Long
+)
+
+data class WrappedTrackItem(
+    val song: Song,
+    val playCount: Int,
+    val minutes: Long
+)
+
+data class WrappedArtistItem(
+    val name: String,
+    val playCount: Int,
+    val artworkUrl: String,
+    val trackCount: Int = 0,
+    val daysListened: Int = 0,
+    val firstStreamMs: Long = 0L,
+    val sharePercent: Float = 0f,
+    val listeningPower: Int = 0,
+    val topSongTitle: String = "",
+    val topSongArtUrl: String = "",
+    val topSong: Song? = null
+)
+
+data class WrappedGenreItem(
+    val name: String,
+    val playCount: Int,
+    val sampleSong: Song? = null
+)
+
+data class WrappedPlaylistItem(
+    val id: String,
+    val name: String,
+    val playCount: Int,
+    val coverUrls: List<String> = emptyList()
+)
+
+data class WrappedArchiveSnapshot(
+    val year: Int = 2026,
+    val generatedAtMs: Long = System.currentTimeMillis(),
+    val expiresAtMs: Long = System.currentTimeMillis() + 90L * 24 * 60 * 60 * 1000,
+    val totalMinutes: Long = 0L,
+    val totalStreams: Int = 0,
+    val uniqueTracks: Int = 0,
+    val uniqueArtists: Int = 0,
+    val topSong: Song? = null,
+    val topSongPlays: Int = 0,
+    val topArtist: String? = null,
+    val topArtistArtUrl: String = "",
+    val topArtistPlays: Int = 0,
+    val topSongs: List<WrappedTrackItem> = emptyList(),
+    val topArtists: List<WrappedArtistItem> = emptyList(),
+    val dominantVibe: String = "Fresh Start",
+    val isTemporarySeason: Boolean = true,
+    val firstPlayMs: Long = 0L,
+    val firstSong: Song? = null,
+    val genreCount: Int = 0,
+    val topGenres: List<WrappedGenreItem> = emptyList(),
+    val listeningAge: Int = 0,
+    val playlistCount: Int = 0,
+    val topPlaylists: List<WrappedPlaylistItem> = emptyList(),
+    val firstYear: Int = 2026,
+    val firstYearSong: Song? = null,
+    val firstYearArtist: String = "",
+    val firstYearMinutes: Long = 0L,
+    val firstYearSongStillInRotation: Boolean = false,
+    val topSongsForPlaylist: List<Song> = emptyList()
+)
+
+data class ListeningStatsSummary(
+    val weekRangeLabel: String,
+    val minutesThisWeek: Long,
+    val streamsThisWeek: Int,
+    val topSong: Song?,
+    val topSongPlays: Int,
+    val topArtist: String?,
+    val topArtistArtUrl: String,
+    val topSongs: List<Pair<Song, Int>>
+)
+
+data class PastWeekSummary(
+    val rangeLabel: String,
+    val minutes: Long,
+    val topSongTitle: String?
+)
+
+data class DataUsageSnapshot(
+    val todayBytes: Long = 0L,
+    val monthBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val wifiBytes: Long = 0L,
+    val cellularBytes: Long = 0L,
+    val sessionBytes: Long = 0L,
+    val lastResetEpochMs: Long = System.currentTimeMillis()
+)
+
+data class UpdateInfo(
+    val versionName: String,
+    val versionCode: Int,
+    val title: String,
+    val changelog: String,
+    val apkUrl: String,
+    val sizeBytes: Long
+)
