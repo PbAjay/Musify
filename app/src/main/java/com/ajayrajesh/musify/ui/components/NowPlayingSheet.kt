@@ -16,7 +16,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +51,7 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
     val savedSongs by vm.likedSongs.collectAsState()
     val playlists by vm.playlists.collectAsState()
     val prefs by vm.settings.collectAsState()
+    val aiUpcomingMode by vm.aiUpcomingMode.collectAsState()
 
     val track = state.currentSong ?: return
     val isSaved = savedSongs.any { it.id == track.id }
@@ -222,6 +222,15 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
                         ctx.startActivity(Intent.createChooser(intent, "Share Track"))
                     }) {
                         Icon(Icons.Rounded.Share, "Share", tint = Color.White.copy(0.85f), modifier = Modifier.size(21.dp))
+                    }
+                    // 2-state Upcoming Queue Mode toggle (Normal vs AI Personalized Taste)
+                    IconButton(onClick = { vm.toggleAiUpcomingMode() }) {
+                        Icon(
+                            imageVector = if (aiUpcomingMode) Icons.Rounded.AutoAwesome else Icons.Rounded.LowPriority,
+                            contentDescription = if (aiUpcomingMode) "AI Personalized Upcoming" else "Normal Upcoming",
+                            tint = if (aiUpcomingMode) MusifyEmerald else Color.White.copy(0.72f),
+                            modifier = Modifier.size(22.dp)
+                        )
                     }
                     IconButton(onClick = { modal = NowPlayingModal.QUEUE }) {
                         Icon(Icons.Rounded.QueueMusic, "Queue", tint = Color.White.copy(0.85f), modifier = Modifier.size(23.dp))
@@ -441,13 +450,17 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
 @Composable
 private fun SheetActionRow(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onClick() }.padding(vertical = 11.dp, horizontal = 8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable { onClick() }
+            .padding(vertical = 10.dp, horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, title, tint = Color.White, modifier = Modifier.size(24.dp))
+        Icon(icon, contentDescription = title, tint = Color.White, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Column {
+            Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Text(subtitle, color = MusifyTextMuted, fontSize = 12.sp)
         }
     }
@@ -507,9 +520,39 @@ private fun SyncedLyricsView(
 @Composable
 private fun UpNextQueueView(vm: MusifyViewModel, onSelect: () -> Unit, modifier: Modifier = Modifier) {
     val state by vm.playerState.collectAsState()
+    val aiUpcomingMode by vm.aiUpcomingMode.collectAsState()
+
     LazyColumn(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
-            Text("Up Next (${state.queue.size})", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, modifier = Modifier.padding(bottom = 6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Up Next (${state.queue.size})", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (aiUpcomingMode) MusifyEmerald.copy(alpha = 0.22f) else MusifySurfaceElevated)
+                        .clickable { vm.toggleAiUpcomingMode() }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (aiUpcomingMode) Icons.Rounded.AutoAwesome else Icons.Rounded.LowPriority,
+                        contentDescription = null,
+                        tint = if (aiUpcomingMode) MusifyEmerald else Color.White.copy(0.75f),
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = if (aiUpcomingMode) "AI Taste Queue" else "Normal Queue",
+                        color = if (aiUpcomingMode) MusifyEmerald else Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
         }
         itemsIndexed(state.queue) { idx, item ->
             val current = idx == state.currentIndex
