@@ -173,7 +173,28 @@ data class WrappedTrackItem(
 data class WrappedArtistItem(
     val name: String,
     val playCount: Int,
-    val artworkUrl: String
+    val artworkUrl: String,
+    val trackCount: Int = 0,
+    val daysListened: Int = 0,
+    val firstStreamMs: Long = 0L,
+    val sharePercent: Float = 0f,
+    val listeningPower: Int = 0,
+    val topSongTitle: String = "",
+    val topSongArtUrl: String = "",
+    val topSong: Song? = null
+)
+
+data class WrappedGenreItem(
+    val name: String,
+    val playCount: Int,
+    val sampleSong: Song? = null
+)
+
+data class WrappedPlaylistItem(
+    val id: String,
+    val name: String,
+    val playCount: Int,
+    val coverUrls: List<String> = emptyList()
 )
 
 data class WrappedArchiveSnapshot(
@@ -192,7 +213,21 @@ data class WrappedArchiveSnapshot(
     val topSongs: List<WrappedTrackItem> = emptyList(),
     val topArtists: List<WrappedArtistItem> = emptyList(),
     val dominantVibe: String = "Fresh Start",
-    val isTemporarySeason: Boolean = true
+    val isTemporarySeason: Boolean = true,
+    // Spotify-style story extras
+    val firstPlayMs: Long = 0L,
+    val firstSong: Song? = null,
+    val genreCount: Int = 0,
+    val topGenres: List<WrappedGenreItem> = emptyList(),
+    val listeningAge: Int = 0,
+    val playlistCount: Int = 0,
+    val topPlaylists: List<WrappedPlaylistItem> = emptyList(),
+    val firstYear: Int = 2026,
+    val firstYearSong: Song? = null,
+    val firstYearArtist: String = "",
+    val firstYearMinutes: Long = 0L,
+    val firstYearSongStillInRotation: Boolean = false,
+    val topSongsForPlaylist: List<Song> = emptyList()
 )
 
 data class ListeningStatsSummary(
