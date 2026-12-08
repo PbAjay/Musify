@@ -4,10 +4,14 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -31,6 +35,7 @@ import com.google.common.util.concurrent.ListenableFuture
 class MusifyPlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val likeCommand = SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY)
     private val shuffleCommand = SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY)
@@ -74,6 +79,14 @@ class MusifyPlaybackService : MediaSessionService() {
         rawPlayer.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 MusifyAudioEnhancer.attachToSession(this@MusifyPlaybackService, audioSessionId)
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                forceRefreshNotification()
+            }
+
+            override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+                forceRefreshNotification()
             }
         })
 
@@ -164,7 +177,16 @@ class MusifyPlaybackService : MediaSessionService() {
             .build()
 
         MusifyPlaybackBridge.onNotificationButtonsUpdated = {
-            refreshCustomButtons()
+            mainHandler.post { refreshCustomButtons() }
+        }
+        MusifyPlaybackBridge.onMetadataRefreshRequested = {
+            mainHandler.post { forceRefreshNotification() }
+        }
+    }
+
+    private fun forceRefreshNotification() {
+        mediaSession?.let { session ->
+            runCatching { onUpdateNotification(session, true) }
         }
     }
 
@@ -191,6 +213,7 @@ class MusifyPlaybackService : MediaSessionService() {
 
     private fun refreshCustomButtons() {
         mediaSession?.setCustomLayout(buildCustomButtons())
+        forceRefreshNotification()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
@@ -206,6 +229,7 @@ class MusifyPlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         MusifyPlaybackBridge.onNotificationButtonsUpdated = null
+        MusifyPlaybackBridge.onMetadataRefreshRequested = null
         MusifyAudioEnhancer.releaseEffects()
         mediaSession?.run {
             player.release()
