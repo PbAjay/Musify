@@ -194,7 +194,7 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(40.dp)
+                    .height(48.dp)
             )
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -493,19 +493,19 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
 }
 
 private class WaveLayerSpec(
-    val bumps: Int,
-    val speed: Float,
-    val width: Float,
+    val centers: FloatArray,
+    val sigma: Float,
     val height: Float,
+    val speed: Float,
     val seed: Float
 )
 
-// Back to front: soft shadow, deep tone, light tone, bright glow
+// Back to front: soft shadow, vivid deep tone, pale light tone, bright glow
 private val WaveLayers = listOf(
-    WaveLayerSpec(bumps = 3, speed = 0.90f, width = 0.55f, height = 0.85f, seed = 0.0f),
-    WaveLayerSpec(bumps = 3, speed = 1.30f, width = 0.50f, height = 1.00f, seed = 1.7f),
-    WaveLayerSpec(bumps = 4, speed = 1.70f, width = 0.45f, height = 0.80f, seed = 3.1f),
-    WaveLayerSpec(bumps = 2, speed = 2.10f, width = 0.60f, height = 0.55f, seed = 4.6f)
+    WaveLayerSpec(centers = floatArrayOf(0.30f, 0.66f), sigma = 0.20f, height = 0.80f, speed = 0.55f, seed = 0.0f),
+    WaveLayerSpec(centers = floatArrayOf(0.40f, 0.74f), sigma = 0.17f, height = 1.00f, speed = 0.70f, seed = 1.9f),
+    WaveLayerSpec(centers = floatArrayOf(0.28f, 0.52f), sigma = 0.15f, height = 0.78f, speed = 0.85f, seed = 3.4f),
+    WaveLayerSpec(centers = floatArrayOf(0.62f), sigma = 0.13f, height = 0.52f, speed = 1.00f, seed = 5.0f)
 )
 
 private class WavePalette(
@@ -516,21 +516,22 @@ private class WavePalette(
     val line: Color
 )
 
-private fun shiftedColor(base: Color, hueShift: Float, satMul: Float, valueMul: Float, valueMin: Float = 0f): Color {
+/** Same hue family as [base] (optionally rotated), with absolute saturation and brightness. */
+private fun tone(base: Color, hueShift: Float, sat: Float, value: Float): Color {
     val hsv = FloatArray(3)
     android.graphics.Color.colorToHSV(base.toArgb(), hsv)
     hsv[0] = (hsv[0] + hueShift + 360f) % 360f
-    hsv[1] = (hsv[1] * satMul).coerceIn(0f, 1f)
-    hsv[2] = (hsv[2] * valueMul).coerceIn(valueMin, 1f)
+    hsv[1] = sat.coerceIn(0f, 1f)
+    hsv[2] = value.coerceIn(0f, 1f)
     return Color(android.graphics.Color.HSVToColor(hsv))
 }
 
 private fun buildWavePalette(accent: Color): WavePalette = WavePalette(
-    shadow = shiftedColor(accent, -22f, 0.45f, 0.70f, 0.30f).copy(alpha = 0.55f),
-    deep = shiftedColor(accent, 0f, 1.0f, 0.82f).copy(alpha = 0.95f),
-    light = lerp(accent, Color.White, 0.58f).copy(alpha = 0.82f),
-    glow = shiftedColor(accent, 30f, 0.80f, 1.25f, 0.92f).copy(alpha = 0.92f),
-    line = accent
+    shadow = tone(accent, -24f, 0.55f, 0.80f).copy(alpha = 0.60f),
+    deep = tone(accent, 0f, 0.92f, 1.00f).copy(alpha = 0.95f),
+    light = lerp(tone(accent, 0f, 0.55f, 1.00f), Color.White, 0.45f).copy(alpha = 0.85f),
+    glow = tone(accent, 28f, 0.70f, 1.00f).copy(alpha = 0.90f),
+    line = tone(accent, 0f, 0.85f, 1.00f)
 )
 
 private fun smoothStep(x: Float): Float {
@@ -540,18 +541,14 @@ private fun smoothStep(x: Float): Float {
 
 private fun waveHeightAt(t: Float, layer: WaveLayerSpec, time: Float): Float {
     var sum = 0f
-    val n = layer.bumps
-    for (i in 0 until n) {
-        val base = (i + 0.5f) / n
-        val drift = 0.9f * 0.5f / n
-        val center = base + drift * sin(time * layer.speed * (0.70f + 0.23f * i) + layer.seed + i * 2.1f)
-        val breathe = 0.55f + 0.45f * (0.5f + 0.5f * sin(time * layer.speed * 0.8f * (1f + 0.17f * i) + layer.seed * 1.7f + i * 1.3f))
-        val sigma = (layer.width / n) * 0.7f * (0.88f + 0.12f * sin(time * layer.speed * 0.6f + i * 1.9f + layer.seed))
+    for (i in layer.centers.indices) {
+        val center = layer.centers[i] + 0.10f * sin(time * layer.speed * (0.8f + 0.3f * i) + layer.seed + i * 2.0f)
+        val amp = 0.82f + 0.18f * sin(time * layer.speed * 0.7f + layer.seed * 1.3f + i * 1.1f)
         val d = t - center
-        sum += breathe * exp(-(d * d) / (2f * sigma * sigma))
+        sum += amp * exp(-(d * d) / (2f * layer.sigma * layer.sigma))
     }
-    // Soft saturation so overlapping bumps never clip harshly
-    return (1f - exp(-1.8f * sum)) / 0.835f
+    // Soft saturation so overlapping hills never clip harshly (sum = 1 maps to 1)
+    return (1f - exp(-1.6f * sum)) / 0.798f
 }
 
 private fun DrawScope.drawWaveLayer(
@@ -573,7 +570,7 @@ private fun DrawScope.drawWaveLayer(
     path.moveTo(trackStart, baseY)
     for (i in 0..steps) {
         val t = i.toFloat() / steps.toFloat()
-        val envelope = smoothStep(t / 0.18f) * smoothStep((1f - t) / 0.22f)
+        val envelope = smoothStep(t / 0.14f) * smoothStep((1f - t) / 0.18f)
         val h = waveHeightAt(t, layer, time) * envelope * layer.height * sizeScale * maxHeight
         path.lineTo(trackStart + playedWidth * t, baseY - h)
     }
@@ -583,7 +580,7 @@ private fun DrawScope.drawWaveLayer(
     drawPath(
         path = path,
         brush = Brush.verticalGradient(
-            colors = listOf(color, color.copy(alpha = color.alpha * 0.62f)),
+            colors = listOf(color, color.copy(alpha = color.alpha * 0.85f)),
             startY = baseY - maxHeight,
             endY = baseY
         )
@@ -592,8 +589,8 @@ private fun DrawScope.drawWaveLayer(
 
 /**
  * Layered flowing wave seek bar. Four translucent wave layers (shadow, deep, light, glow) drift
- * on a continuous frame clock, so the motion never restarts or jumps. All colors are derived from
- * the artwork theme color. The thumb glides between position updates, and the waves flatten
+ * slowly on a continuous frame clock, so the motion never restarts or jumps. All colors are derived
+ * from the dominant artwork color, brightened for contrast. The thumb glides between position updates, and the waves flatten
  * smoothly on pause.
  */
 @Composable
@@ -685,13 +682,13 @@ private fun AnimatedWaveSeekBar(
         val trackWidth = trackEnd - trackStart
         val centerY = size.height / 2f
         val thumbX = trackStart + trackWidth * shownProgress.value.coerceIn(0f, 1f)
-        val strokePx = 4.dp.toPx()
-        val maxWaveHeight = 14.dp.toPx() * activeAmp
+        val strokePx = 5.dp.toPx()
+        val maxWaveHeight = 20.dp.toPx() * activeAmp
         val time = timeSec
 
         // Inactive track
         drawLine(
-            color = Color.White.copy(alpha = 0.22f),
+            color = Color.White.copy(alpha = 0.30f),
             start = Offset(trackStart, centerY),
             end = Offset(trackEnd, centerY),
             strokeWidth = strokePx,
@@ -699,7 +696,7 @@ private fun AnimatedWaveSeekBar(
         )
 
         if (thumbX - trackStart > 2f) {
-            val baseY = centerY - strokePx * 0.25f
+            val baseY = centerY - strokePx * 0.3f
             drawWaveLayer(wavePath, WaveLayers[0], palette.shadow, time, trackStart, thumbX, baseY, maxWaveHeight)
             drawWaveLayer(wavePath, WaveLayers[1], palette.deep, time, trackStart, thumbX, baseY, maxWaveHeight)
             drawWaveLayer(wavePath, WaveLayers[2], palette.light, time, trackStart, thumbX, baseY, maxWaveHeight)
@@ -722,12 +719,12 @@ private fun AnimatedWaveSeekBar(
         // Soft halo + white ring + theme-colored center thumb
         val thumbRadius = 7.dp.toPx()
         drawCircle(
-            color = accentColor.copy(alpha = 0.35f),
+            color = palette.line.copy(alpha = 0.38f),
             radius = thumbRadius + 4.dp.toPx(),
             center = Offset(thumbX, centerY)
         )
         drawCircle(
-            color = accentColor,
+            color = palette.line,
             radius = thumbRadius,
             center = Offset(thumbX, centerY)
         )
@@ -757,39 +754,27 @@ private suspend fun extractArtworkThemeColor(context: android.content.Context, u
     }
 }
 
+/**
+ * Picks the artwork's dominant hue (by area, like the system media player) instead of the single
+ * most saturated pixel, so the theme matches what the cover actually looks like.
+ */
 private fun pickVibrantAccentColor(bitmap: Bitmap): Color {
+    val bins = 24
+    val weights = FloatArray(bins)
     val hsv = FloatArray(3)
-    var bestColorInt = 0
-    var bestScore = -1f
-    var rSum = 0L
-    var gSum = 0L
-    var bSum = 0L
-    var count = 0L
-
-    val stepX = (bitmap.width / 24).coerceAtLeast(1)
-    val stepY = (bitmap.height / 24).coerceAtLeast(1)
+    val stepX = (bitmap.width / 32).coerceAtLeast(1)
+    val stepY = (bitmap.height / 32).coerceAtLeast(1)
 
     var y = 0
     while (y < bitmap.height) {
         var x = 0
         while (x < bitmap.width) {
             val px = bitmap.getPixel(x, y)
-            val alpha = android.graphics.Color.alpha(px)
-            if (alpha > 180) {
+            if (android.graphics.Color.alpha(px) > 180) {
                 android.graphics.Color.colorToHSV(px, hsv)
-                val sat = hsv[1]
-                val value = hsv[2]
-                // Favor rich, saturated, mid-to-bright colors from the artwork
-                if (value in 0.25f..0.96f && sat >= 0.28f) {
-                    val score = sat * 2.1f + (1f - kotlin.math.abs(value - 0.68f))
-                    if (score > bestScore) {
-                        bestScore = score
-                        bestColorInt = px
-                    }
-                    rSum += android.graphics.Color.red(px)
-                    gSum += android.graphics.Color.green(px)
-                    bSum += android.graphics.Color.blue(px)
-                    count++
+                if (hsv[1] >= 0.22f && hsv[2] in 0.18f..0.98f) {
+                    val bin = ((hsv[0] / 360f) * bins).toInt().coerceIn(0, bins - 1)
+                    weights[bin] += 1f + hsv[1] * 0.5f
                 }
             }
             x += stepX
@@ -797,17 +782,54 @@ private fun pickVibrantAccentColor(bitmap: Bitmap): Color {
         y += stepY
     }
 
-    val chosen = when {
-        bestScore > 0f -> {
-            android.graphics.Color.colorToHSV(bestColorInt, hsv)
-            hsv[1] = hsv[1].coerceIn(0.55f, 0.92f)
-            hsv[2] = hsv[2].coerceIn(0.62f, 0.94f)
-            Color(android.graphics.Color.HSVToColor(hsv))
+    var bestBin = -1
+    var bestScore = 0f
+    for (i in 0 until bins) {
+        val score = weights[i] + 0.5f * (weights[(i - 1 + bins) % bins] + weights[(i + 1) % bins])
+        if (score > bestScore) {
+            bestScore = score
+            bestBin = i
         }
-        count > 0L -> Color((rSum / count).toInt(), (gSum / count).toInt(), (bSum / count).toInt())
-        else -> MusifyAccent
     }
-    return chosen
+    if (bestBin < 0) return MusifyAccent
+
+    // Average the pixels that belong to the winning hue (winning bin and its neighbours)
+    var sumSin = 0.0
+    var sumCos = 0.0
+    var sumS = 0f
+    var sumV = 0f
+    var n = 0
+    y = 0
+    while (y < bitmap.height) {
+        var x = 0
+        while (x < bitmap.width) {
+            val px = bitmap.getPixel(x, y)
+            if (android.graphics.Color.alpha(px) > 180) {
+                android.graphics.Color.colorToHSV(px, hsv)
+                if (hsv[1] >= 0.22f && hsv[2] in 0.18f..0.98f) {
+                    val bin = ((hsv[0] / 360f) * bins).toInt().coerceIn(0, bins - 1)
+                    val diff = kotlin.math.abs(((bin - bestBin + bins + bins / 2) % bins) - bins / 2)
+                    if (diff <= 1) {
+                        val rad = Math.toRadians(hsv[0].toDouble())
+                        sumSin += kotlin.math.sin(rad)
+                        sumCos += kotlin.math.cos(rad)
+                        sumS += hsv[1]
+                        sumV += hsv[2]
+                        n++
+                    }
+                }
+            }
+            x += stepX
+        }
+        y += stepY
+    }
+    if (n == 0) return MusifyAccent
+
+    var hue = Math.toDegrees(kotlin.math.atan2(sumSin, sumCos)).toFloat()
+    if (hue < 0f) hue += 360f
+    val sat = (sumS / n).coerceIn(0.55f, 0.92f)
+    val value = (sumV / n).coerceIn(0.62f, 0.94f)
+    return Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, value)))
 }
 
 @Composable
