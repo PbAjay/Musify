@@ -1,10 +1,22 @@
 package com.ajayrajesh.musify.ui.components
 
-import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -20,9 +32,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -30,12 +48,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.imageLoader
+import coil.request.ImageRequest
+import coil.request.SuccessResult
 import com.ajayrajesh.musify.audio.MusifyAudioEnhancer
 import com.ajayrajesh.musify.model.LyricsData
 import com.ajayrajesh.musify.model.RepeatModeState
 import com.ajayrajesh.musify.model.SpatialAudioMode
 import com.ajayrajesh.musify.ui.theme.*
 import com.ajayrajesh.musify.viewmodel.MusifyViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.math.PI
+import kotlin.math.sin
 
 private enum class NowPlayingModal {
     NONE, MENU, LYRICS, QUEUE, CREDITS, TIMER, PLAYLIST_PICKER, DAC_DSP
@@ -59,12 +84,29 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
         MusifyAudioEnhancer.getOutputDeviceLabel(ctx)
     }
 
+    // Extract dynamic theme color from the current track's album artwork
+    var extractedColor by remember { mutableStateOf(MusifyAccent) }
+    LaunchedEffect(track.id, track.thumbnailUrl) {
+        val color = extractArtworkThemeColor(ctx, track.thumbnailUrl)
+        if (color != null) {
+            extractedColor = color
+        }
+    }
+    val themeAccent by animateColorAsState(
+        targetValue = extractedColor,
+        animationSpec = tween(durationMillis = 650),
+        label = "songThemeAccent"
+    )
+    val bgTop = remember(themeAccent) { lerp(Color(0xFF0E0916), themeAccent, 0.34f) }
+    val bgMid = remember(themeAccent) { lerp(Color(0xFF0B0812), themeAccent, 0.14f) }
+
     var modal by remember { mutableStateOf(NowPlayingModal.NONE) }
     var scrubbing by remember { mutableStateOf(false) }
     var scrubMs by remember { mutableStateOf(0f) }
 
     val totalMs = state.durationMs.coerceAtLeast(1L)
     val shownMs = if (scrubbing) scrubMs.toLong() else state.positionMs
+    val progress = (shownMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
 
     val previewLine = remember(lyricsData, state.positionMs) {
         val data = lyricsData ?: return@remember null
@@ -81,7 +123,7 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Color(0xFF2B1246), Color(0xFF130B20), Color(0xFF09070F))))
+            .background(Brush.verticalGradient(listOf(bgTop, bgMid, Color(0xFF08070D))))
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
@@ -131,16 +173,26 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
                 }
             }
 
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(8.dp))
 
-            Slider(
-                value = shownMs.toFloat().coerceIn(0f, totalMs.toFloat()),
-                onValueChange = { scrubbing = true; scrubMs = it },
-                onValueChangeFinished = { scrubbing = false; vm.seekTo(scrubMs.toLong()) },
-                valueRange = 0f..totalMs.toFloat(),
-                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(0.24f)),
-                modifier = Modifier.fillMaxWidth()
+            AnimatedWaveSeekBar(
+                progress = progress,
+                isPlaying = state.isPlaying && !state.isLoadingStream,
+                accentColor = themeAccent,
+                onScrub = { frac ->
+                    scrubbing = true
+                    scrubMs = frac * totalMs.toFloat()
+                },
+                onScrubFinished = { frac ->
+                    val target = (frac * totalMs.toFloat()).toLong().coerceIn(0L, totalMs)
+                    scrubbing = false
+                    vm.seekTo(target)
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(34.dp)
             )
+
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(formatTime(shownMs), color = Color.White.copy(0.68f), fontSize = 11.sp)
                 val timerText = when {
@@ -213,17 +265,6 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = {
-                        val link = track.youtubeUrl.ifBlank { "https://youtu.be/${track.id}" }
-                        val intent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, "${track.title} – ${track.artist}\n$link")
-                        }
-                        ctx.startActivity(Intent.createChooser(intent, "Share Track"))
-                    }) {
-                        Icon(Icons.Rounded.Share, "Share", tint = Color.White.copy(0.85f), modifier = Modifier.size(21.dp))
-                    }
-                    // 2-state Upcoming Queue Mode toggle (Normal vs AI Personalized Taste)
                     IconButton(onClick = { vm.toggleAiUpcomingMode() }) {
                         Icon(
                             imageVector = if (aiUpcomingMode) Icons.Rounded.AutoAwesome else Icons.Rounded.LowPriority,
@@ -244,7 +285,7 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFF4C1D95).copy(alpha = 0.52f))
+                    .background(themeAccent.copy(alpha = 0.28f))
                     .clickable { modal = NowPlayingModal.LYRICS }
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
@@ -297,7 +338,7 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
         ModalBottomSheet(
             onDismissRequest = { modal = NowPlayingModal.NONE },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = Color(0xFF1B0D34)
+            containerColor = lerp(Color(0xFF120B1F), themeAccent, 0.20f)
         ) {
             Column(modifier = Modifier.fillMaxWidth().height(520.dp).navigationBarsPadding().padding(horizontal = 20.dp)) {
                 Text(track.title, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -445,6 +486,242 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
             confirmButton = { TextButton(onClick = { modal = NowPlayingModal.NONE }) { Text("Close", color = MusifyAccent) } }
         )
     }
+}
+
+/**
+ * One UI–style animated flowing wave seek bar with album-art dynamic coloring,
+ * glowing ribbon crest while playing, smooth flatten on pause, and tap/drag scrubbing.
+ */
+@Composable
+private fun AnimatedWaveSeekBar(
+    progress: Float,
+    isPlaying: Boolean,
+    accentColor: Color,
+    onScrub: (Float) -> Unit,
+    onScrubFinished: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val infinite = rememberInfiniteTransition(label = "waveSeek")
+    val phase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1900, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "wavePhase"
+    )
+    val activeAmp by animateFloatAsState(
+        targetValue = if (isPlaying) 1f else 0f,
+        animationSpec = tween(durationMillis = 380),
+        label = "waveAmplitude"
+    )
+
+    var lastDragFraction by remember { mutableStateOf(progress) }
+    val latestOnScrub by rememberUpdatedState(onScrub)
+    val latestOnFinished by rememberUpdatedState(onScrubFinished)
+
+    Canvas(
+        modifier = modifier
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    val pad = 10.dp.toPx()
+                    val usable = (size.width - pad * 2f).coerceAtLeast(1f)
+                    val frac = ((offset.x - pad) / usable).coerceIn(0f, 1f)
+                    latestOnFinished(frac)
+                }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        val pad = 10.dp.toPx()
+                        val usable = (size.width - pad * 2f).coerceAtLeast(1f)
+                        val frac = ((offset.x - pad) / usable).coerceIn(0f, 1f)
+                        lastDragFraction = frac
+                        latestOnScrub(frac)
+                    },
+                    onDragEnd = { latestOnFinished(lastDragFraction) },
+                    onDragCancel = { latestOnFinished(lastDragFraction) },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        val pad = 10.dp.toPx()
+                        val usable = (size.width - pad * 2f).coerceAtLeast(1f)
+                        val frac = ((change.position.x - pad) / usable).coerceIn(0f, 1f)
+                        lastDragFraction = frac
+                        latestOnScrub(frac)
+                    }
+                )
+            }
+    ) {
+        val pad = 10.dp.toPx()
+        val trackStart = pad
+        val trackEnd = (size.width - pad).coerceAtLeast(trackStart + 1f)
+        val trackWidth = trackEnd - trackStart
+        val centerY = size.height / 2f
+        val thumbX = trackStart + trackWidth * progress.coerceIn(0f, 1f)
+        val strokePx = 4.dp.toPx()
+        val maxWaveHeight = 9.5.dp.toPx() * activeAmp
+
+        // Inactive track behind
+        drawLine(
+            color = Color.White.copy(alpha = 0.22f),
+            start = Offset(trackStart, centerY),
+            end = Offset(trackEnd, centerY),
+            strokeWidth = strokePx,
+            cap = StrokeCap.Round
+        )
+
+        val playedWidth = (thumbX - trackStart).coerceAtLeast(0f)
+        if (playedWidth > 2f) {
+            val steps = 64
+            val glowRibbon = Path()
+            val crestLine = Path()
+
+            glowRibbon.moveTo(trackStart, centerY)
+            for (i in 0..steps) {
+                val t = i.toFloat() / steps.toFloat()
+                val x = trackStart + playedWidth * t
+                // Smooth envelope tapering to 0 at both ends so the ribbon hugs the track cleanly
+                val envelope = sin(t * PI).toFloat().coerceAtLeast(0f)
+                val wave1 = (sin(t * 2.6 * PI - phase) * 0.5 + 0.5).toFloat()
+                val wave2 = (sin(t * 5.2 * PI - phase * 1.45 + 1.1) * 0.5 + 0.5).toFloat()
+                val h = maxWaveHeight * envelope * (0.62f * wave1 + 0.38f * wave2)
+                val yTop = centerY - h - strokePx * 0.45f
+                if (i == 0) crestLine.moveTo(x, yTop) else crestLine.lineTo(x, yTop)
+                glowRibbon.lineTo(x, yTop)
+            }
+            glowRibbon.lineTo(thumbX, centerY + strokePx * 0.45f)
+            glowRibbon.lineTo(trackStart, centerY + strokePx * 0.45f)
+            glowRibbon.close()
+
+            val brightAccent = lerp(accentColor, Color.White, 0.36f)
+
+            // Soft glowing wave fill rising off the played bar
+            drawPath(
+                path = glowRibbon,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        brightAccent.copy(alpha = 0.85f),
+                        accentColor.copy(alpha = 0.72f),
+                        accentColor.copy(alpha = 0.20f)
+                    ),
+                    startY = centerY - maxWaveHeight - strokePx,
+                    endY = centerY + strokePx
+                )
+            )
+
+            // Luminous highlight along top crest
+            if (activeAmp > 0.05f) {
+                drawPath(
+                    path = crestLine,
+                    color = lerp(accentColor, Color.White, 0.55f).copy(alpha = 0.9f * activeAmp),
+                    style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+
+            // Crisp active base line
+            drawLine(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(accentColor.copy(alpha = 0.85f), brightAccent),
+                    startX = trackStart,
+                    endX = thumbX
+                ),
+                start = Offset(trackStart, centerY),
+                end = Offset(thumbX, centerY),
+                strokeWidth = strokePx,
+                cap = StrokeCap.Round
+            )
+        }
+
+        // Outer soft halo + white ring + theme-colored center thumb
+        val thumbRadius = 7.dp.toPx()
+        drawCircle(
+            color = accentColor.copy(alpha = 0.35f),
+            radius = thumbRadius + 4.dp.toPx(),
+            center = Offset(thumbX, centerY)
+        )
+        drawCircle(
+            color = accentColor,
+            radius = thumbRadius,
+            center = Offset(thumbX, centerY)
+        )
+        drawCircle(
+            color = Color.White,
+            radius = thumbRadius,
+            center = Offset(thumbX, centerY),
+            style = Stroke(width = 2.4.dp.toPx())
+        )
+    }
+}
+
+private suspend fun extractArtworkThemeColor(context: android.content.Context, url: String): Color? {
+    if (url.isBlank()) return null
+    return withContext(Dispatchers.IO) {
+        runCatching {
+            val req = ImageRequest.Builder(context)
+                .data(url)
+                .allowHardware(false)
+                .size(96)
+                .build()
+            val result = context.imageLoader.execute(req)
+            val bitmap = ((result as? SuccessResult)?.drawable as? BitmapDrawable)?.bitmap
+                ?: return@runCatching null
+            pickVibrantAccentColor(bitmap)
+        }.getOrNull()
+    }
+}
+
+private fun pickVibrantAccentColor(bitmap: Bitmap): Color {
+    val hsv = FloatArray(3)
+    var bestColorInt = 0
+    var bestScore = -1f
+    var rSum = 0L
+    var gSum = 0L
+    var bSum = 0L
+    var count = 0L
+
+    val stepX = (bitmap.width / 24).coerceAtLeast(1)
+    val stepY = (bitmap.height / 24).coerceAtLeast(1)
+
+    var y = 0
+    while (y < bitmap.height) {
+        var x = 0
+        while (x < bitmap.width) {
+            val px = bitmap.getPixel(x, y)
+            val alpha = android.graphics.Color.alpha(px)
+            if (alpha > 180) {
+                android.graphics.Color.colorToHSV(px, hsv)
+                val sat = hsv[1]
+                val value = hsv[2]
+                // Favor rich, saturated, mid-to-bright colors from the artwork
+                if (value in 0.25f..0.96f && sat >= 0.28f) {
+                    val score = sat * 2.1f + (1f - kotlin.math.abs(value - 0.68f))
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestColorInt = px
+                    }
+                    rSum += android.graphics.Color.red(px)
+                    gSum += android.graphics.Color.green(px)
+                    bSum += android.graphics.Color.blue(px)
+                    count++
+                }
+            }
+            x += stepX
+        }
+        y += stepY
+    }
+
+    val chosen = when {
+        bestScore > 0f -> {
+            android.graphics.Color.colorToHSV(bestColorInt, hsv)
+            hsv[1] = hsv[1].coerceIn(0.55f, 0.92f)
+            hsv[2] = hsv[2].coerceIn(0.62f, 0.94f)
+            Color(android.graphics.Color.HSVToColor(hsv))
+        }
+        count > 0L -> Color((rSum / count).toInt(), (gSum / count).toInt(), (bSum / count).toInt())
+        else -> MusifyAccent
+    }
+    return chosen
 }
 
 @Composable
