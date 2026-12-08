@@ -2,6 +2,8 @@ package com.ajayrajesh.musify.player
 
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
@@ -11,6 +13,17 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.ajayrajesh.musify.model.Song
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.TimeUnit
 
 class PlayerController(
     private val context: Context,
@@ -19,6 +32,13 @@ class PlayerController(
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var artworkJob: Job? = null
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .build()
 
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -50,26 +70,88 @@ class PlayerController(
 
     fun playAudioStream(song: Song, streamUrl: String) {
         val mc = controller ?: return
+        artworkJob?.cancel()
+
+        val initialItem = buildMediaItem(song, streamUrl, artworkBytes = null)
+
+        // Clear old item first so Media3 & SystemUI never keep previous song metadata cached
+        mc.clearMediaItems()
+        mc.setMediaItem(initialItem)
+        mc.prepare()
+        mc.play()
+        MusifyPlaybackBridge.notifyMetadataChanged()
+
+        // Fetch and embed cover art bytes in background so notification artwork always updates
+        if (song.thumbnailUrl.isNotBlank()) {
+            artworkJob = scope.launch {
+                val bytes = fetchCompressedArtworkBytes(song.thumbnailUrl) ?: return@launch
+                val active = controller ?: return@launch
+                if (active.mediaItemCount > 0 && active.currentMediaItem?.mediaId == song.id) {
+                    val updatedItem = buildMediaItem(song, streamUrl, artworkBytes = bytes)
+                    runCatching {
+                        active.replaceMediaItem(0, updatedItem)
+                        MusifyPlaybackBridge.notifyMetadataChanged()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun buildMediaItem(song: Song, streamUrl: String, artworkBytes: ByteArray?): MediaItem {
+        val albumName = song.album.ifBlank { "Musify" }
         val metadata = MediaMetadata.Builder()
             .setTitle(song.title)
+            .setDisplayTitle(song.title)
             .setArtist(song.artist)
-            .setAlbumTitle(song.album.ifBlank { "Musify" })
+            .setSubtitle(song.artist)
+            .setAlbumTitle(albumName)
+            .setAlbumArtist(song.artist)
+            .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+            .setIsPlayable(true)
             .apply {
+                if (artworkBytes != null && artworkBytes.isNotEmpty()) {
+                    setArtworkData(artworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                }
                 if (song.thumbnailUrl.isNotBlank()) {
                     setArtworkUri(Uri.parse(song.thumbnailUrl))
                 }
             }
             .build()
 
-        val mediaItem = MediaItem.Builder()
+        return MediaItem.Builder()
             .setMediaId(song.id)
             .setUri(streamUrl)
             .setMediaMetadata(metadata)
             .build()
+    }
 
-        mc.setMediaItem(mediaItem)
-        mc.prepare()
-        mc.play()
+    private suspend fun fetchCompressedArtworkBytes(url: String): ByteArray? = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "Mozilla/5.0")
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching null
+                val raw = resp.body?.bytes() ?: return@runCatching null
+                val decoded = BitmapFactory.decodeByteArray(raw, 0, raw.size) ?: return@runCatching null
+                val maxDim = 512
+                val scaled = if (decoded.width > maxDim || decoded.height > maxDim) {
+                    val ratio = maxDim.toFloat() / maxOf(decoded.width, decoded.height).toFloat()
+                    val w = (decoded.width * ratio).toInt().coerceAtLeast(1)
+                    val h = (decoded.height * ratio).toInt().coerceAtLeast(1)
+                    Bitmap.createScaledBitmap(decoded, w, h, true).also {
+                        if (it !== decoded) decoded.recycle()
+                    }
+                } else {
+                    decoded
+                }
+                val out = ByteArrayOutputStream()
+                scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                scaled.recycle()
+                out.toByteArray()
+            }
+        }.getOrNull()
     }
 
     fun togglePlayPause() {
@@ -99,6 +181,8 @@ class PlayerController(
     fun isPlaying(): Boolean = controller?.isPlaying == true
 
     fun release() {
+        artworkJob?.cancel()
+        scope.cancel()
         controller?.removeListener(listener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controller = null
