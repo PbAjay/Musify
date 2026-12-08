@@ -9,10 +9,15 @@ object MusifyPlaybackBridge {
     @Volatile var isCurrentSongLiked: Boolean = false
     @Volatile var isShuffleEnabled: Boolean = false
     @Volatile var onNotificationButtonsUpdated: (() -> Unit)? = null
+    @Volatile var onMetadataRefreshRequested: (() -> Unit)? = null
 
     fun syncNotificationState(liked: Boolean, shuffle: Boolean) {
         isCurrentSongLiked = liked
         isShuffleEnabled = shuffle
         onNotificationButtonsUpdated?.invoke()
+    }
+
+    fun notifyMetadataChanged() {
+        onMetadataRefreshRequested?.invoke()
     }
 }
