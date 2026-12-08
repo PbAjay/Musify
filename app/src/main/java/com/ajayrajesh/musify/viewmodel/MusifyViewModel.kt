@@ -783,7 +783,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun onTrackCompleted() {
+        private fun onTrackCompleted() {
+        if (_playerState.value.isLoadingStream) return
         recordCurrentTrackEngagement(completed = true)
         val state = _playerState.value
         if (state.sleepAfterCurrentTrack) {
