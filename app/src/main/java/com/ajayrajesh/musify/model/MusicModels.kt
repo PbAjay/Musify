@@ -57,6 +57,19 @@ data class TasteProfile(
     val recommendedQueries: List<String> = emptyList()
 )
 
+data class ArtistSeed(
+    val name: String,
+    val region: String,
+    val imageUrl: String,
+    val accentHex: Long
+)
+
+data class OnboardingPreferences(
+    val completed: Boolean = false,
+    val favoriteArtists: List<String> = emptyList(),
+    val favoriteStyles: List<String> = emptyList()
+)
+
 data class LyricLine(
     val timeMs: Long,
     val text: String
@@ -76,8 +89,8 @@ enum class AudioQuality(
     val approxMbPerMinute: Float
 ) {
     AUTO("Automatic", "Wi-Fi: Very High • Mobile data: High", 160, 1.2f),
-    LOW("Low", "~48 kbps • Thin & dull highs • 0.4 MB/min", 48, 0.4f),
-    NORMAL("Normal", "~70 kbps Opus • Clear but soft • 0.5 MB/min", 70, 0.5f),
+    LOW("Low (Data Saver)", "~32–48 kbps • ~1 MB per 3–4 min song", 40, 0.30f),
+    NORMAL("Normal", "~70 kbps Opus • Clear & light • 0.5 MB/min", 70, 0.5f),
     HIGH("High", "128 kbps • Full, balanced sound • 1 MB/min", 128, 1.0f),
     VERY_HIGH("Very High", "~160 kbps Opus • Best YouTube stream • 1.2 MB/min", 160, 1.2f),
     LOSSLESS_DAC("Hi-Res 24-bit DAC", "Best stream + studio DSP restores highs & dynamics • 1.2 MB/min", 160, 1.2f)
@@ -116,11 +129,6 @@ enum class SpatialAudioMode(val label: String, val shortBadge: String, val descr
     )
 }
 
-/**
- * How strongly the selected audio profile is applied. [intensity] scales every part of the DSP
- * (EQ, bass harmonics, exciter, stereo width, ambience, compression).
- * 10x is the full profile, 100x is the peak: roughly 45% beyond it, protected by the limiter.
- */
 enum class EnhancerLevel(
     val label: String,
     val multiplier: Int,
