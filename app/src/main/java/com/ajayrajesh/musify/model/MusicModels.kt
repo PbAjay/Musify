@@ -69,46 +69,69 @@ data class LyricsData(
     val source: String = "LRCLIB"
 )
 
-enum class AudioQuality(val label: String, val subtitle: String, val targetBitrate: Int) {
-    AUTO("Automatic", "Adjusts based on network speed", 160),
-    LOW("Low", "24–48 kbps • Uses very little data", 48),
-    NORMAL("Normal", "96 kbps • Balanced mobile audio", 96),
-    HIGH("High", "128–160 kbps • Crisp everyday sound", 160),
-    VERY_HIGH("Very High", "256–320 kbps • Highest YouTube bitrate", 320),
-    LOSSLESS_DAC("Hi-Res 24-bit DAC", "Max bitrate + 24-bit Float PCM DAC pipeline", 320)
+enum class AudioQuality(
+    val label: String,
+    val subtitle: String,
+    val targetBitrate: Int,
+    val approxMbPerMinute: Float
+) {
+    AUTO("Automatic", "Wi-Fi: Very High • Mobile data: High", 160, 1.2f),
+    LOW("Low", "~48 kbps • Thin & dull highs • 0.4 MB/min", 48, 0.4f),
+    NORMAL("Normal", "~70 kbps Opus • Clear but soft • 0.5 MB/min", 70, 0.5f),
+    HIGH("High", "128 kbps • Full, balanced sound • 1 MB/min", 128, 1.0f),
+    VERY_HIGH("Very High", "~160 kbps Opus • Best YouTube stream • 1.2 MB/min", 160, 1.2f),
+    LOSSLESS_DAC("Hi-Res 24-bit DAC", "Best stream + studio DSP restores highs & dynamics • 1.2 MB/min", 160, 1.2f)
 }
 
 enum class SpatialAudioMode(val label: String, val shortBadge: String, val description: String) {
     FLAC_DAC_24BIT(
-        "Hi-Res FLAC DAC (24-bit Float)",
-        "24-bit DAC",
-        "24-bit Float PCM pipeline, harmonic clarity & wide stereo imaging"
+        "Hi-Res Studio (Clean & Open)",
+        "Hi-Res Studio",
+        "Reference sound: tight bass, open air, extra detail. Natural and clean"
     ),
     ADAPTIVE_ATMOS(
         "Spatial AI (Adaptive)",
         "Spatial AI",
-        "Automatically separates beats, vocals & instruments per song"
+        "Picks a different tuning for beats, melody, lo-fi or any other track"
     ),
     CONCERT_3D(
         "3D Atmos Dome",
         "3D Atmos",
-        "Wide surround stage with airy treble & deep room presence"
+        "Very wide stage with room ambience. Instruments float around you"
     ),
     DEEP_BASS(
         "Sub-Bass & Punch",
         "Bass Punch",
-        "Tactile low-end kick & clean percussion separation"
+        "Heavy low end and hard-hitting kicks. Feels like a club system"
     ),
     CRYSTAL_VOCAL(
         "Crystal Vocals & Acoustic",
         "Crystal Hi-Fi",
-        "Forward vocal clarity & sparkling acoustic instrument detail"
+        "Vocals pushed forward, shiny strings and guitars, less bass mud"
     ),
     OFF(
         "Studio Flat (Off)",
         "DSP Off",
-        "Unprocessed source audio stream"
+        "Bypassed. The original stream with nothing added"
     )
+}
+
+/**
+ * How strongly the selected audio profile is applied. [intensity] scales every part of the DSP
+ * (EQ, bass harmonics, exciter, stereo width, ambience, compression).
+ * 10x is the full profile, 100x is the peak: roughly 45% beyond it, protected by the limiter.
+ */
+enum class EnhancerLevel(
+    val label: String,
+    val multiplier: Int,
+    val intensity: Float,
+    val description: String
+) {
+    X2("2×", 2, 0.30f, "Subtle polish. Gentle lift while staying close to the original"),
+    X4("4×", 4, 0.50f, "Noticeable. Clearer highs and fuller bass"),
+    X6("6×", 6, 0.70f, "Rich. Strong character, great for everyday listening"),
+    X10("10×", 10, 1.00f, "Full profile. Every effect at its designed strength"),
+    X100("100×", 100, 1.45f, "PEAK MAXIMUM. Everything pushed to the limit with full 64-bit processing, 24-bit-class precision and the soft limiter on guard")
 }
 
 enum class RepeatModeState {
@@ -129,7 +152,8 @@ data class UserSettings(
     val autoQueueRecommendations: Boolean = true,
     val personalAiEnabled: Boolean = true,
     val spatialAudioMode: SpatialAudioMode = SpatialAudioMode.FLAC_DAC_24BIT,
-    val dacHighRes24BitEnabled: Boolean = true
+    val dacHighRes24BitEnabled: Boolean = true,
+    val enhancerLevel: EnhancerLevel = EnhancerLevel.X10
 )
 
 data class PlayerUiState(
