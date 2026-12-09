@@ -3,34 +3,59 @@ package com.ajayrajesh.musify.audio
 import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
-import android.media.audiofx.BassBoost
-import android.media.audiofx.DynamicsProcessing
-import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
-import android.media.audiofx.Virtualizer
-import android.os.Build
+import com.ajayrajesh.musify.model.EnhancerLevel
 import com.ajayrajesh.musify.model.Song
 import com.ajayrajesh.musify.model.SpatialAudioMode
+import kotlin.math.roundToInt
 
+/**
+ * Controls the Musify DSP. The heavy lifting (EQ, bass harmonics, exciter, stereo width,
+ * compressor, limiter) happens in [MusifyDspProcessor], which sits inside ExoPlayer's audio
+ * pipeline. Only the system loudness normaliser still uses an Android audio effect.
+ */
 object MusifyAudioEnhancer {
 
+    /** The single DSP instance that [com.ajayrajesh.musify.player.MusifyPlaybackService] plugs into ExoPlayer. */
+    val processor = MusifyDspProcessor()
+
+    private var appContext: Context? = null
     private var currentSessionId: Int = 0
-    private var dynamicsProcessing: DynamicsProcessing? = null
-    private var equalizer: Equalizer? = null
-    private var bassBoost: BassBoost? = null
-    private var virtualizer: Virtualizer? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
 
     private var activeMode: SpatialAudioMode = SpatialAudioMode.FLAC_DAC_24BIT
+    private var activeLevel: EnhancerLevel = EnhancerLevel.X10
     private var normalizeVolume: Boolean = true
     private var lastSong: Song? = null
+    private var lastBitrateKbps: Int = 160
     private var headphonesConnected: Boolean = false
+    private var chainSummary: String = "DSP ready"
+
+    private class Profile(
+        val eq: FloatArray,
+        val bass: Float,
+        val bassFc: Float,
+        val exciter: Float,
+        val exciterFc: Float,
+        val width: Float,
+        val ambience: Float,
+        val thresholdDb: Float,
+        val ratio: Float,
+        val attackMs: Float,
+        val releaseMs: Float,
+        val makeupDb: Float,
+        val bassMonoHz: Float = 120f
+    )
+
+    // Typical music energy per EQ band, used to keep loudness similar between modes.
+    private val loudnessWeights = floatArrayOf(0.5f, 1f, 1.5f, 1.5f, 1.2f, 1f, 0.8f, 0.5f, 0.25f, 0.1f)
 
     fun attachToSession(context: Context, audioSessionId: Int) {
+        appContext = context.applicationContext
         if (audioSessionId == 0) return
-        if (currentSessionId == audioSessionId && (dynamicsProcessing != null || equalizer != null)) {
+        if (currentSessionId == audioSessionId && loudnessEnhancer != null) {
             refreshOutputDevice(context)
-            applyCurrentCurve()
+            pushDsp()
             return
         }
 
@@ -38,72 +63,47 @@ object MusifyAudioEnhancer {
         currentSessionId = audioSessionId
         refreshOutputDevice(context)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            runCatching {
-                val config = DynamicsProcessing.Config.Builder(
-                    DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
-                    2,
-                    true,
-                    10,
-                    true,
-                    4,
-                    true,
-                    10,
-                    true
-                ).build()
-
-                dynamicsProcessing = DynamicsProcessing(0, audioSessionId, config).apply {
-                    enabled = true
-                }
-            }
-        }
-
-        runCatching {
-            virtualizer = Virtualizer(0, audioSessionId).apply { enabled = true }
-        }
-        runCatching {
-            bassBoost = BassBoost(0, audioSessionId).apply { enabled = true }
-        }
         runCatching {
             loudnessEnhancer = LoudnessEnhancer(audioSessionId).apply {
                 setTargetGain(if (normalizeVolume) 220 else 0)
-                enabled = normalizeVolume
+                enabled = normalizeVolume && activeMode != SpatialAudioMode.OFF
             }
         }
-
-        if (dynamicsProcessing == null) {
-            runCatching {
-                equalizer = Equalizer(0, audioSessionId).apply { enabled = true }
-            }
-        }
-
-        applyCurrentCurve()
+        pushDsp()
     }
 
     fun setMode(context: Context, mode: SpatialAudioMode) {
+        appContext = context.applicationContext
         activeMode = mode
         refreshOutputDevice(context)
-        applyCurrentCurve()
+        pushDsp()
+    }
+
+    fun setLevel(level: EnhancerLevel) {
+        activeLevel = level
+        pushDsp()
     }
 
     fun setNormalizeVolume(enabled: Boolean) {
         normalizeVolume = enabled
-        runCatching {
-            loudnessEnhancer?.setTargetGain(if (enabled) 220 else 0)
-            loudnessEnhancer?.enabled = enabled
-        }
+        applyLoudness()
     }
 
-    fun adaptToTrack(context: Context, song: Song?) {
+    fun adaptToTrack(context: Context, song: Song?, bitrateKbps: Int = 0) {
+        appContext = context.applicationContext
         lastSong = song
+        if (bitrateKbps > 0) lastBitrateKbps = bitrateKbps
         refreshOutputDevice(context)
-        applyCurrentCurve()
+        pushDsp()
     }
 
     fun isHeadphonesActive(context: Context): Boolean {
         refreshOutputDevice(context)
         return headphonesConnected
     }
+
+    /** Short human readable summary of what the DSP is doing right now (shown in Settings). */
+    fun describeActiveChain(): String = chainSummary
 
     fun getOutputDeviceLabel(context: Context): String {
         refreshOutputDevice(context)
@@ -141,170 +141,186 @@ object MusifyAudioEnhancer {
         }
     }
 
-    private fun applyCurrentCurve() {
-        val enabled = activeMode != SpatialAudioMode.OFF
-
-        runCatching { dynamicsProcessing?.enabled = enabled }
-        runCatching { virtualizer?.enabled = enabled }
-        runCatching { bassBoost?.enabled = enabled }
-        runCatching { equalizer?.enabled = enabled }
+    private fun applyLoudness() {
+        val on = normalizeVolume && activeMode != SpatialAudioMode.OFF
         runCatching {
-            loudnessEnhancer?.setTargetGain(if (normalizeVolume && enabled) 220 else 0)
-            loudnessEnhancer?.enabled = normalizeVolume && enabled
-        }
-
-        if (!enabled) return
-
-        val gainsDb: FloatArray = when (activeMode) {
-            SpatialAudioMode.FLAC_DAC_24BIT -> computeFlacDacCurve(lastSong, headphonesConnected)
-            SpatialAudioMode.ADAPTIVE_ATMOS -> computeAdaptiveTrackCurve(lastSong, headphonesConnected)
-            SpatialAudioMode.CONCERT_3D -> floatArrayOf(4.2f, 3.5f, 1.5f, -0.8f, 0.5f, 1.8f, 3.2f, 4.0f, 4.8f, 5.2f)
-            SpatialAudioMode.DEEP_BASS -> floatArrayOf(6.5f, 5.5f, 3.2f, 0.4f, -0.5f, 1.0f, 2.2f, 2.8f, 3.4f, 3.8f)
-            SpatialAudioMode.CRYSTAL_VOCAL -> floatArrayOf(2.0f, 1.5f, 0.0f, -1.2f, 1.2f, 3.0f, 4.5f, 4.8f, 4.2f, 4.6f)
-            SpatialAudioMode.OFF -> FloatArray(10) { 0f }
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val dp = dynamicsProcessing
-            if (dp != null) {
-                runCatching {
-                    val freqs = floatArrayOf(31f, 62f, 125f, 250f, 500f, 1000f, 2000f, 4000f, 8000f, 16000f)
-                    for (band in 0 until 10) {
-                        dp.setPreEqBandAllChannelsTo(
-                            band,
-                            DynamicsProcessing.EqBand(true, freqs[band], gainsDb[band])
-                        )
-                    }
-
-                    val mbcCutoffs = floatArrayOf(140f, 850f, 4200f, 18000f)
-                    val isDacMode = activeMode == SpatialAudioMode.FLAC_DAC_24BIT
-                    val mbcPreGains = when {
-                        isDacMode && headphonesConnected -> floatArrayOf(2.8f, 1.2f, 2.4f, 3.4f)
-                        isDacMode -> floatArrayOf(2.2f, 1.0f, 2.0f, 2.6f)
-                        headphonesConnected -> floatArrayOf(2.4f, 1.0f, 2.0f, 2.8f)
-                        else -> floatArrayOf(1.8f, 0.8f, 1.6f, 2.2f)
-                    }
-                    val ratio = if (isDacMode) 1.85f else 2.2f
-
-                    for (b in 0 until 4) {
-                        val mbcBand = DynamicsProcessing.MbcBand(
-                            true,
-                            mbcCutoffs[b],
-                            if (isDacMode) 8f else 12f,
-                            if (isDacMode) 80f else 95f,
-                            ratio,
-                            -21f,
-                            6f,
-                            -68f,
-                            1.0f,
-                            mbcPreGains[b],
-                            0.7f
-                        )
-                        dp.setMbcBandAllChannelsTo(b, mbcBand)
-                    }
-
-                    dp.setLimiterAllChannelsTo(
-                        DynamicsProcessing.Limiter(
-                            true,
-                            true,
-                            0,
-                            1.5f,
-                            55f,
-                            3.0f,
-                            -0.4f,
-                            0.0f
-                        )
-                    )
-                }
-            }
-        }
-
-        runCatching {
-            val virt = virtualizer
-            if (virt != null && virt.strengthSupported) {
-                val strength: Short = when (activeMode) {
-                    SpatialAudioMode.FLAC_DAC_24BIT -> if (headphonesConnected) 780 else 420
-                    SpatialAudioMode.ADAPTIVE_ATMOS -> if (headphonesConnected) 820 else 480
-                    SpatialAudioMode.CONCERT_3D -> if (headphonesConnected) 950 else 620
-                    SpatialAudioMode.DEEP_BASS -> if (headphonesConnected) 680 else 400
-                    SpatialAudioMode.CRYSTAL_VOCAL -> if (headphonesConnected) 740 else 450
-                    SpatialAudioMode.OFF -> 0
-                }
-                virt.setStrength(strength)
-            }
-        }
-
-        runCatching {
-            val bb = bassBoost
-            if (bb != null && bb.strengthSupported) {
-                val punch: Short = when (activeMode) {
-                    SpatialAudioMode.FLAC_DAC_24BIT -> if (headphonesConnected) 420 else 320
-                    SpatialAudioMode.ADAPTIVE_ATMOS -> if (headphonesConnected) 460 else 360
-                    SpatialAudioMode.CONCERT_3D -> 420
-                    SpatialAudioMode.DEEP_BASS -> 760
-                    SpatialAudioMode.CRYSTAL_VOCAL -> 240
-                    SpatialAudioMode.OFF -> 0
-                }
-                bb.setStrength(punch)
-            }
-        }
-
-        runCatching {
-            val eq = equalizer
-            if (eq != null) {
-                val bands = eq.numberOfBands.toInt()
-                val range = eq.bandLevelRange
-                val maxMb = range[1].toInt()
-                for (i in 0 until bands) {
-                    val gainIdx = ((i.toFloat() / bands.coerceAtLeast(1)) * 9).toInt().coerceIn(0, 9)
-                    val targetMb = (gainsDb[gainIdx] * 100f).toInt().coerceIn(-maxMb, maxMb)
-                    eq.setBandLevel(i.toShort(), targetMb.toShort())
-                }
-            }
+            loudnessEnhancer?.setTargetGain(if (on) 220 else 0)
+            loudnessEnhancer?.enabled = on
         }
     }
 
-    private fun computeFlacDacCurve(song: Song?, onHeadphones: Boolean): FloatArray {
-        val text = "${song?.title.orEmpty()} ${song?.artist.orEmpty()} ${song?.tags?.joinToString(" ").orEmpty()}".lowercase()
-        val airLift = if (onHeadphones) 1.2f else 0.3f
-        val isHeavyBeat = listOf("anirudh", "mass", "swag", "phonk", "rap", "hip hop", "remix", "edm", "kuthu").any { text.contains(it) }
-        return if (isHeavyBeat) {
-            floatArrayOf(5.2f, 4.4f, 1.8f, -1.2f, 0.5f, 2.0f, 3.4f, 4.2f, 4.8f + airLift, 5.4f + airLift)
-        } else {
-            floatArrayOf(4.0f, 3.2f, 1.2f, -1.0f, 1.0f, 2.4f, 3.6f, 4.3f, 5.0f + airLift, 5.6f + airLift)
+    private fun pushDsp() {
+        appContext?.let { refreshOutputDevice(it) }
+        applyLoudness()
+
+        if (activeMode == SpatialAudioMode.OFF) {
+            chainSummary = "DSP bypassed • original stream, untouched"
+            processor.setParams(DspParams.BYPASS)
+            return
+        }
+
+        val params = buildParams()
+        processor.setParams(params)
+
+        val bassDb = maxOf(params.eqDb[0], params.eqDb[1], params.eqDb[2])
+        val trebleDb = maxOf(params.eqDb[7], params.eqDb[8], params.eqDb[9])
+        chainSummary = "Level ${activeLevel.label} • Bass ${signed(bassDb)} dB • Treble ${signed(trebleDb)} dB • " +
+            "Stereo ${(params.width * 100f).roundToInt()}% • Exciter ${(params.exciterAmount * 100f).roundToInt()}%"
+    }
+
+    private fun signed(v: Float): String {
+        val r = (v * 10f).roundToInt() / 10f
+        return if (r > 0f) "+$r" else "$r"
+    }
+
+    private fun buildParams(): DspParams {
+        val profile = profileFor(activeMode, lastSong)
+        val hp = headphonesConnected
+        val i = activeLevel.intensity
+
+        // A phone speaker cannot reproduce sub-bass, so shift that energy into audible harmonics instead.
+        val eq = FloatArray(10) { idx ->
+            var g = profile.eq[idx] * i
+            if (!hp) {
+                g *= when (idx) {
+                    0, 1 -> 0.35f
+                    2 -> 0.8f
+                    else -> 1f
+                }
+            }
+            g.coerceIn(-12f, 12f)
+        }
+
+        var weighted = 0f
+        var weightSum = 0f
+        for (k in 0 until 10) {
+            weighted += eq[k] * loudnessWeights[k]
+            weightSum += loudnessWeights[k]
+        }
+        val preGain = (-0.9f * (weighted / weightSum)).coerceIn(-7f, 3.5f)
+
+        // Low bitrate streams lost their highs; restore more of them. 160 kbps needs only a touch.
+        val restore = ((192f - lastBitrateKbps) / 150f).coerceIn(0f, 1f)
+        val capped = minOf(i, 1.2f)
+
+        val bass = (profile.bass * i * (if (hp) 1f else 1.5f)).coerceIn(0f, 1.5f)
+        val exciter = (profile.exciter * i + restore * 0.35f * (0.4f + 0.6f * minOf(i, 1f))).coerceIn(0f, 1.6f)
+        val width = (1f + (profile.width - 1f) * i * (if (hp) 1f else 0.6f)).coerceIn(1f, 2.2f)
+        val ambience = (profile.ambience * i * (if (hp) 1f else 0.5f)).coerceIn(0f, 0.6f)
+        val ratio = 1f + (profile.ratio - 1f) * capped
+        val makeup = profile.makeupDb * capped
+
+        return DspParams(
+            enabled = true,
+            eqDb = eq,
+            preGainDb = preGain,
+            bassAmount = bass,
+            bassCutoffHz = profile.bassFc,
+            exciterAmount = exciter,
+            exciterCutoffHz = profile.exciterFc,
+            width = width,
+            bassMonoHz = profile.bassMonoHz,
+            ambience = ambience,
+            compThresholdDb = profile.thresholdDb,
+            compRatio = ratio,
+            compAttackMs = profile.attackMs,
+            compReleaseMs = profile.releaseMs,
+            compMakeupDb = makeup
+        )
+    }
+
+    private fun profileFor(mode: SpatialAudioMode, song: Song?): Profile {
+        return when (mode) {
+            SpatialAudioMode.FLAC_DAC_24BIT -> flacProfile(song)
+            SpatialAudioMode.ADAPTIVE_ATMOS -> adaptiveProfile(song)
+            SpatialAudioMode.CONCERT_3D -> Profile(
+                eq = floatArrayOf(2.5f, 2.2f, 0.8f, -1.5f, -2.0f, -0.4f, 1.2f, 2.6f, 3.8f, 4.4f),
+                bass = 0.2f, bassFc = 100f,
+                exciter = 0.45f, exciterFc = 5000f,
+                width = 1.85f, ambience = 0.30f,
+                thresholdDb = -14f, ratio = 1.3f, attackMs = 12f, releaseMs = 140f, makeupDb = 0f
+            )
+            SpatialAudioMode.DEEP_BASS -> Profile(
+                eq = floatArrayOf(4.0f, 6.0f, 4.5f, 1.5f, -1.0f, -0.5f, 0.2f, 0.8f, 1.2f, 1.5f),
+                bass = 0.55f, bassFc = 95f,
+                exciter = 0.15f, exciterFc = 6000f,
+                width = 1.0f, ambience = 0f,
+                thresholdDb = -16f, ratio = 3.2f, attackMs = 25f, releaseMs = 180f, makeupDb = 2.5f,
+                bassMonoHz = 160f
+            )
+            SpatialAudioMode.CRYSTAL_VOCAL -> Profile(
+                eq = floatArrayOf(-1.8f, -1.6f, -1.0f, -1.4f, 0.4f, 2.4f, 4.4f, 4.0f, 3.6f, 3.2f),
+                bass = 0f, bassFc = 100f,
+                exciter = 0.65f, exciterFc = 4000f,
+                width = 1.25f, ambience = 0.06f,
+                thresholdDb = -14f, ratio = 2.0f, attackMs = 8f, releaseMs = 120f, makeupDb = 2.5f
+            )
+            SpatialAudioMode.OFF -> Profile(
+                eq = FloatArray(10), bass = 0f, bassFc = 100f, exciter = 0f, exciterFc = 6000f,
+                width = 1f, ambience = 0f, thresholdDb = 0f, ratio = 1f, attackMs = 10f, releaseMs = 100f, makeupDb = 0f
+            )
         }
     }
 
-    private fun computeAdaptiveTrackCurve(song: Song?, onHeadphones: Boolean): FloatArray {
-        val text = "${song?.title.orEmpty()} ${song?.artist.orEmpty()} ${song?.tags?.joinToString(" ").orEmpty()}".lowercase()
-        val hpAirBoost = if (onHeadphones) 1.0f else 0.0f
+    private fun songText(song: Song?): String =
+        "${song?.title.orEmpty()} ${song?.artist.orEmpty()} ${song?.tags?.joinToString(" ").orEmpty()}".lowercase()
 
+    /** Clean, open "reference" sound: a gentle smile curve, lots of air, almost no compression. */
+    private fun flacProfile(song: Song?): Profile {
+        val text = songText(song)
+        val heavy = listOf("anirudh", "mass", "swag", "phonk", "rap", "hip hop", "remix", "edm", "kuthu").any { text.contains(it) }
+        val eq = floatArrayOf(2.0f, 1.8f, 0.8f, -0.4f, -0.3f, 0.0f, 0.6f, 1.4f, 2.6f, 3.6f)
+        if (heavy) {
+            eq[0] += 1.5f
+            eq[1] += 1.2f
+        }
+        if (headphonesConnected) eq[9] += 0.8f
+        return Profile(
+            eq = eq,
+            bass = 0.15f, bassFc = 100f,
+            exciter = 0.35f, exciterFc = 6000f,
+            width = 1.18f, ambience = 0f,
+            thresholdDb = -14f, ratio = 1.2f, attackMs = 10f, releaseMs = 120f, makeupDb = 0f
+        )
+    }
+
+    /** Picks a different sound for each kind of track. */
+    private fun adaptiveProfile(song: Song?): Profile {
+        val text = songText(song)
         return when {
-            listOf("anirudh", "mass", "swag", "phonk", "rap", "hip hop", "remix", "edm", "workout", "party").any { text.contains(it) } -> {
-                floatArrayOf(5.4f, 4.6f, 2.2f, -0.8f, 0.4f, 1.8f, 3.0f, 3.8f, 4.4f + hpAirBoost, 4.8f + hpAirBoost)
-            }
-            listOf("melody", "acoustic", "unplugged", "romantic", "love", "sad", "classical", "piano", "flute").any { text.contains(it) } -> {
-                floatArrayOf(2.8f, 2.2f, 0.8f, -0.5f, 1.4f, 2.8f, 4.0f, 4.2f, 4.5f + hpAirBoost, 4.8f + hpAirBoost)
-            }
-            listOf("lofi", "lo-fi", "chill", "night", "drive", "synthwave").any { text.contains(it) } -> {
-                floatArrayOf(4.5f, 3.8f, 2.0f, 0.5f, 0.2f, 1.5f, 2.4f, 2.8f, 3.5f + hpAirBoost, 4.0f + hpAirBoost)
-            }
-            else -> {
-                floatArrayOf(4.2f, 3.4f, 1.4f, -0.6f, 0.8f, 2.2f, 3.4f, 3.9f, 4.3f + hpAirBoost, 4.7f + hpAirBoost)
-            }
+            listOf("anirudh", "mass", "swag", "phonk", "rap", "hip hop", "remix", "edm", "workout", "party").any { text.contains(it) } ->
+                Profile(
+                    eq = floatArrayOf(4.0f, 4.4f, 2.4f, -0.4f, 0.0f, 1.2f, 2.2f, 2.8f, 3.2f, 3.4f),
+                    bass = 0.3f, bassFc = 100f, exciter = 0.3f, exciterFc = 6000f,
+                    width = 1.30f, ambience = 0.08f,
+                    thresholdDb = -15f, ratio = 1.8f, attackMs = 12f, releaseMs = 140f, makeupDb = 1f
+                )
+            listOf("melody", "acoustic", "unplugged", "romantic", "love", "sad", "classical", "piano", "flute").any { text.contains(it) } ->
+                Profile(
+                    eq = floatArrayOf(1.2f, 1.2f, 0.6f, -0.4f, 0.6f, 2.0f, 3.0f, 3.2f, 3.2f, 3.4f),
+                    bass = 0.1f, bassFc = 100f, exciter = 0.4f, exciterFc = 5000f,
+                    width = 1.25f, ambience = 0.10f,
+                    thresholdDb = -16f, ratio = 1.4f, attackMs = 10f, releaseMs = 150f, makeupDb = 0.5f
+                )
+            listOf("lofi", "lo-fi", "chill", "night", "drive", "synthwave").any { text.contains(it) } ->
+                Profile(
+                    eq = floatArrayOf(3.0f, 2.8f, 1.8f, 0.6f, 0.0f, 0.6f, 1.2f, 1.4f, 1.8f, 2.2f),
+                    bass = 0.25f, bassFc = 100f, exciter = 0.2f, exciterFc = 6000f,
+                    width = 1.20f, ambience = 0.12f,
+                    thresholdDb = -15f, ratio = 1.6f, attackMs = 14f, releaseMs = 160f, makeupDb = 0.5f
+                )
+            else ->
+                Profile(
+                    eq = floatArrayOf(2.8f, 2.6f, 1.2f, -0.4f, 0.4f, 1.4f, 2.4f, 2.8f, 3.0f, 3.4f),
+                    bass = 0.2f, bassFc = 100f, exciter = 0.3f, exciterFc = 6000f,
+                    width = 1.25f, ambience = 0.06f,
+                    thresholdDb = -15f, ratio = 1.5f, attackMs = 12f, releaseMs = 140f, makeupDb = 0.5f
+                )
         }
     }
 
     fun releaseEffects() {
-        runCatching { dynamicsProcessing?.release() }
-        runCatching { equalizer?.release() }
-        runCatching { bassBoost?.release() }
-        runCatching { virtualizer?.release() }
         runCatching { loudnessEnhancer?.release() }
-        dynamicsProcessing = null
-        equalizer = null
-        bassBoost = null
-        virtualizer = null
         loudnessEnhancer = null
         currentSessionId = 0
     }
