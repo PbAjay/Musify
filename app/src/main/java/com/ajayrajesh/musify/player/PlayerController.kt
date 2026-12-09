@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.LruCache
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -35,6 +36,7 @@ class PlayerController(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var artworkJob: Job? = null
+    private val artworkCache = LruCache<String, ByteArray>(12)
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
@@ -83,7 +85,12 @@ class PlayerController(
         )
     }
 
-    fun playAudioStream(song: Song, streamUrl: String) {
+    /**
+     * Starts playback immediately. The media item is never swapped again after playback starts
+     * (swapping it to attach cover art used to restart the buffer and caused a stall).
+     * Cover art comes from the cache when it was prefetched, otherwise from artworkUri.
+     */
+    fun playAudioStream(song: Song, streamUrl: String, artworkSourceUrl: String = song.thumbnailUrl) {
         val mc = controller ?: return
         artworkJob?.cancel()
 
@@ -91,31 +98,39 @@ class PlayerController(
         currentTrackId = song.id
         hasReportedEndedForTrack = false
 
-        val initialItem = buildMediaItem(song, streamUrl, artworkBytes = null)
+        val cachedArt = artworkCache.get(artworkSourceUrl) ?: artworkCache.get(song.thumbnailUrl)
+        val item = buildMediaItem(song, streamUrl, artworkBytes = cachedArt)
 
         // Replace item atomically with resetPosition = true (never call clearMediaItems(),
         // which triggers STATE_ENDED and causes a chain-skip through the whole queue).
-        mc.setMediaItem(initialItem, true)
+        mc.setMediaItem(item, true)
         mc.prepare()
         mc.play()
         isSwitchingTrack = false
         MusifyPlaybackBridge.notifyMetadataChanged()
+    }
 
-        // Fetch and embed cover art bytes in background so notification artwork always updates
-        if (song.thumbnailUrl.isNotBlank()) {
-            artworkJob = scope.launch {
-                val bytes = fetchCompressedArtworkBytes(song.thumbnailUrl) ?: return@launch
-                val active = controller ?: return@launch
-                if (active.mediaItemCount > 0 && active.currentMediaItem?.mediaId == song.id) {
-                    val updatedItem = buildMediaItem(song, streamUrl, artworkBytes = bytes)
-                    runCatching {
-                        isSwitchingTrack = true
-                        active.replaceMediaItem(0, updatedItem)
-                        MusifyPlaybackBridge.notifyMetadataChanged()
-                    }
-                    isSwitchingTrack = false
-                }
-            }
+    /** Swaps the stream of the current song (e.g. new quality) and continues from the same position. */
+    fun replaceCurrentStream(song: Song, streamUrl: String, positionMs: Long, resumePlaying: Boolean) {
+        val mc = controller ?: return
+        isSwitchingTrack = true
+        currentTrackId = song.id
+        hasReportedEndedForTrack = false
+        val item = buildMediaItem(song, streamUrl, artworkBytes = artworkCache.get(song.thumbnailUrl))
+        mc.setMediaItem(item, positionMs.coerceAtLeast(0L))
+        mc.prepare()
+        if (resumePlaying) mc.play()
+        isSwitchingTrack = false
+        MusifyPlaybackBridge.notifyMetadataChanged()
+    }
+
+    /** Downloads small cover art in the background so it is ready the moment the song starts. */
+    fun prefetchArtwork(url: String) {
+        if (url.isBlank() || artworkCache.get(url) != null) return
+        artworkJob?.cancel()
+        artworkJob = scope.launch {
+            val bytes = fetchCompressedArtworkBytes(url) ?: return@launch
+            artworkCache.put(url, bytes)
         }
     }
 
