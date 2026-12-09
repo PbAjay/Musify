@@ -4,6 +4,7 @@ import android.content.Context
 import com.ajayrajesh.musify.model.AudioQuality
 import com.ajayrajesh.musify.model.EnhancerLevel
 import com.ajayrajesh.musify.model.ListeningRecord
+import com.ajayrajesh.musify.model.OnboardingPreferences
 import com.ajayrajesh.musify.model.Playlist
 import com.ajayrajesh.musify.model.Song
 import com.ajayrajesh.musify.model.SpatialAudioMode
@@ -66,6 +67,22 @@ class LocalStorage(context: Context) {
         prefs.edit().putString(KEY_SEARCHES, gson.toJson(searches.take(15))).apply()
     }
 
+    fun getOnboardingPreferences(): OnboardingPreferences {
+        val json = prefs.getString(KEY_ONBOARDING, null)
+        if (json == null) {
+            // Existing users who already have listening history or liked songs skip first-run onboarding
+            val isExistingUser = getHistory().isNotEmpty() || getLikedSongs().isNotEmpty()
+            return OnboardingPreferences(completed = isExistingUser)
+        }
+        return runCatching {
+            gson.fromJson(json, OnboardingPreferences::class.java) ?: OnboardingPreferences()
+        }.getOrDefault(OnboardingPreferences())
+    }
+
+    fun saveOnboardingPreferences(onboarding: OnboardingPreferences) {
+        prefs.edit().putString(KEY_ONBOARDING, gson.toJson(onboarding)).apply()
+    }
+
     fun getSettings(): UserSettings {
         val json = prefs.getString(KEY_SETTINGS, null) ?: return UserSettings()
         return runCatching {
@@ -119,5 +136,6 @@ class LocalStorage(context: Context) {
         private const val KEY_HISTORY = "listening_history"
         private const val KEY_SEARCHES = "recent_searches"
         private const val KEY_SETTINGS = "user_settings"
+        private const val KEY_ONBOARDING = "user_onboarding_v1"
     }
 }
