@@ -5,7 +5,16 @@ import com.ajayrajesh.musify.model.ResolvedAudio
 import com.ajayrajesh.musify.model.Song
 import com.ajayrajesh.musify.model.TrackCredits
 import com.google.gson.JsonParser
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -16,7 +25,9 @@ import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 class YouTubeMusicRepository {
 
@@ -25,7 +36,25 @@ class YouTubeMusicRepository {
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
 
-    private val streamCache = LinkedHashMap<String, Pair<Long, ResolvedAudio>>()
+    /**
+     * Everything YouTube told us about one video (all audio streams, description, related songs).
+     * Cached by video id only, so changing the quality setting never needs another network trip.
+     */
+    private class StreamBundle(
+        val fetchedAt: Long,
+        val song: Song,
+        val streams: List<AudioStream>,
+        val description: String,
+        val viewCount: Long,
+        val uploadDate: String,
+        val related: List<Song>
+    )
+
+    private val bundleCache = ConcurrentHashMap<String, StreamBundle>()
+    private val inFlight = HashMap<String, Deferred<StreamBundle?>>()
+    private val inFlightLock = Any()
+    private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val prefetchGate = Semaphore(2)
 
     suspend fun searchMusicOnly(
         rawQuery: String,
@@ -119,30 +148,63 @@ class YouTubeMusicRepository {
         }
     }
 
+    /**
+     * Resolves a playable stream. Instant when the song was prefetched (next-in-queue, top search
+     * results) and shares a single network request when a prefetch for it is still running.
+     */
     suspend fun extractAudioStream(
         song: Song,
         quality: AudioQuality = AudioQuality.LOSSLESS_DAC
-    ): ResolvedAudio? = withContext(Dispatchers.IO) {
-        val cacheKey = "${song.id}_${quality.name}"
-        val cached = streamCache[cacheKey]
-        if (cached != null && (System.currentTimeMillis() - cached.first) < 25 * 60 * 1000L) {
-            return@withContext cached.second
-        }
+    ): ResolvedAudio? {
+        val bundle = getBundle(song) ?: return null
+        return withContext(Dispatchers.Default) { buildResolved(bundle, quality) }
+    }
 
-        try {
+    /** Warms the cache in the background so the song starts instantly when it is played. */
+    fun prefetch(song: Song) {
+        if (song.id.isBlank()) return
+        val cached = bundleCache[song.id]
+        if (cached != null && isFresh(cached)) return
+        repoScope.launch {
+            prefetchGate.withPermit { getBundle(song) }
+        }
+    }
+
+    private fun isFresh(bundle: StreamBundle): Boolean =
+        System.currentTimeMillis() - bundle.fetchedAt < BUNDLE_TTL_MS
+
+    private suspend fun getBundle(song: Song): StreamBundle? {
+        val key = song.id
+        bundleCache[key]?.let { if (isFresh(it)) return it }
+
+        val deferred = synchronized(inFlightLock) {
+            inFlight[key] ?: repoScope.async(start = CoroutineStart.LAZY) {
+                try {
+                    fetchBundleWithRetry(song)
+                } finally {
+                    synchronized(inFlightLock) { inFlight.remove(key) }
+                }
+            }.also {
+                inFlight[key] = it
+                it.start()
+            }
+        }
+        return deferred.await()
+    }
+
+    private suspend fun fetchBundleWithRetry(song: Song): StreamBundle? {
+        val first = fetchBundle(song)
+        if (first != null) return first
+        delay(250L)
+        return fetchBundle(song)
+    }
+
+    private fun fetchBundle(song: Song): StreamBundle? {
+        return try {
             val targetUrl = song.youtubeUrl.ifBlank { "https://www.youtube.com/watch?v=${song.id}" }
             val info = StreamInfo.getInfo(ServiceList.YouTube, targetUrl)
-            val bestAudio = pickBestAudioStream(info.audioStreams, quality) ?: return@withContext null
-
-            val rawDesc = runCatching { info.description?.content ?: "" }.getOrDefault("")
-            val credits = parseCredits(
-                title = cleanTrackTitle(info.name ?: song.title),
-                artist = cleanArtistName(info.uploaderName ?: song.artist),
-                description = rawDesc,
-                audioStream = bestAudio,
-                viewCount = info.viewCount,
-                uploadDate = info.textualUploadDate ?: "Unknown"
-            )
+            val valid = info.audioStreams.filter { it.isUrl && it.content.isNotBlank() }
+            if (valid.isEmpty()) return null
 
             val related = info.relatedItems
                 .filterIsInstance<StreamInfoItem>()
@@ -153,24 +215,54 @@ class YouTubeMusicRepository {
             val bestThumb = info.thumbnails.lastOrNull()?.url?.takeIf { it.isNotBlank() }
                 ?: song.thumbnailUrl.ifBlank { "https://i.ytimg.com/vi/${song.id}/hqdefault.jpg" }
 
-            val enrichedSong = song.copy(
+            val enriched = song.copy(
                 title = cleanTrackTitle(info.name ?: song.title),
                 artist = cleanArtistName(info.uploaderName ?: song.artist),
                 durationSec = if (info.duration > 0) info.duration else song.durationSec,
                 thumbnailUrl = bestThumb
             )
 
-            val resolved = ResolvedAudio(
-                song = enrichedSong,
-                streamUrl = bestAudio.content,
-                credits = credits,
-                relatedSongs = related
+            val bundle = StreamBundle(
+                fetchedAt = System.currentTimeMillis(),
+                song = enriched,
+                streams = valid,
+                description = runCatching { info.description?.content ?: "" }.getOrDefault(""),
+                viewCount = info.viewCount,
+                uploadDate = info.textualUploadDate ?: "Unknown",
+                related = related
             )
-            streamCache[cacheKey] = System.currentTimeMillis() to resolved
-            resolved
+            bundleCache[song.id] = bundle
+            pruneCache()
+            bundle
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun pruneCache() {
+        if (bundleCache.size <= MAX_CACHED_BUNDLES) return
+        bundleCache.entries
+            .sortedBy { it.value.fetchedAt }
+            .take(bundleCache.size - MAX_CACHED_BUNDLES)
+            .forEach { bundleCache.remove(it.key) }
+    }
+
+    private fun buildResolved(bundle: StreamBundle, quality: AudioQuality): ResolvedAudio? {
+        val chosen = pickAudioStream(bundle.streams, quality) ?: return null
+        val credits = parseCredits(
+            title = bundle.song.title,
+            artist = bundle.song.artist,
+            description = bundle.description,
+            audioStream = chosen,
+            viewCount = bundle.viewCount,
+            uploadDate = bundle.uploadDate
+        )
+        return ResolvedAudio(
+            song = bundle.song,
+            streamUrl = chosen.content,
+            credits = credits,
+            relatedSongs = bundle.related
+        )
     }
 
     private fun resolveSongFromUrl(url: String): Song? {
@@ -192,21 +284,33 @@ class YouTubeMusicRepository {
         }
     }
 
-    private fun pickBestAudioStream(
-        streams: List<AudioStream>,
-        quality: AudioQuality
-    ): AudioStream? {
-        val valid = streams.filter { it.isUrl && it.content.isNotBlank() }
-        if (valid.isEmpty()) return null
+    private fun bitrateOf(stream: AudioStream): Int =
+        if (stream.averageBitrate > 0) stream.averageBitrate else 128
 
+    private fun isOpus(stream: AudioStream): Boolean =
+        stream.format?.name?.contains("OPUS", ignoreCase = true) == true
+
+    private fun closestTo(streams: List<AudioStream>, targetKbps: Int): AudioStream? =
+        streams.minWithOrNull(
+            compareBy<AudioStream> { abs(bitrateOf(it) - targetKbps) }
+                .thenBy { if (isOpus(it)) 1 else 0 }
+        )
+
+    /**
+     * Every quality tier maps to a genuinely different YouTube stream:
+     * ~48 kbps -> ~70 kbps Opus -> 128 kbps AAC -> ~160 kbps Opus (the best YouTube offers).
+     */
+    private fun pickAudioStream(streams: List<AudioStream>, quality: AudioQuality): AudioStream? {
+        if (streams.isEmpty()) return null
         return when (quality) {
-            AudioQuality.LOSSLESS_DAC, AudioQuality.VERY_HIGH -> valid.maxWithOrNull(
-                compareBy<AudioStream> { it.averageBitrate }
-                    .thenBy { if (it.format?.name?.contains("OPUS", true) == true) 1 else 0 }
+            AudioQuality.LOW -> streams.minWithOrNull(
+                compareBy<AudioStream> { bitrateOf(it) }.thenBy { if (isOpus(it)) 0 else 1 }
             )
-            AudioQuality.HIGH, AudioQuality.AUTO -> valid.minByOrNull { kotlin.math.abs(it.averageBitrate - 160) }
-            AudioQuality.NORMAL -> valid.minByOrNull { kotlin.math.abs(it.averageBitrate - 96) }
-            AudioQuality.LOW -> valid.minByOrNull { it.averageBitrate }
+            AudioQuality.NORMAL -> closestTo(streams, 70)
+            AudioQuality.HIGH, AudioQuality.AUTO -> closestTo(streams, 128)
+            AudioQuality.VERY_HIGH, AudioQuality.LOSSLESS_DAC -> streams.maxWithOrNull(
+                compareBy<AudioStream> { bitrateOf(it) }.thenBy { if (isOpus(it)) 1 else 0 }
+            )
         }
     }
 
@@ -332,5 +436,10 @@ class YouTubeMusicRepository {
             "workout", "sad", "romantic", "party", "retro", "classical", "synthwave", "r&b", "swag", "mass"
         )
         return knownGenres.filter { combined.contains(it) }
+    }
+
+    private companion object {
+        const val BUNDLE_TTL_MS = 60L * 60L * 1000L
+        const val MAX_CACHED_BUNDLES = 40
     }
 }
