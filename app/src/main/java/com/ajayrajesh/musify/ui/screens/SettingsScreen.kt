@@ -26,6 +26,7 @@ import com.ajayrajesh.musify.BuildConfig
 import com.ajayrajesh.musify.audio.MusifyAudioEnhancer
 import com.ajayrajesh.musify.data.DataUsageTracker
 import com.ajayrajesh.musify.model.AudioQuality
+import com.ajayrajesh.musify.model.EnhancerLevel
 import com.ajayrajesh.musify.model.SpatialAudioMode
 import com.ajayrajesh.musify.ui.theme.*
 import com.ajayrajesh.musify.viewmodel.MusifyViewModel
@@ -268,11 +269,58 @@ private fun AudioDacSettingsPage(vm: MusifyViewModel) {
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text("Active Audio Pipeline", color = MusifyEmerald, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            Text("24-bit Float PCM DAC • $outputDevice", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+            Text("64-bit DSP • 24-bit-class precision • $outputDevice", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
             Text(
-                "Uses ExoPlayer high-precision float PCM output with real-time 10-band EQ, 4-band dynamic compressor, and 3D headphone virtualization.",
+                "Real-time 10-band EQ, bass harmonics, harmonic exciter, stereo width, compressor and soft limiter, processed in 64-bit float and dithered on output.",
                 color = MusifyTextMuted,
                 fontSize = 12.sp
+            )
+            Text(
+                MusifyAudioEnhancer.describeActiveChain(),
+                color = MusifyEmerald,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(MusifySurface)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text("Audio Enhancer Level", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                EnhancerLevel.entries.forEach { level ->
+                    val selected = settings.enhancerLevel == level
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) MusifyEmerald else Color.White.copy(alpha = 0.07f))
+                            .clickable { vm.setEnhancerLevel(level) }
+                            .padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            level.label,
+                            color = if (selected) Color.Black else Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
+            }
+            Text(settings.enhancerLevel.description, color = MusifyTextMuted, fontSize = 12.sp)
+            Text(
+                "Tip: switch between profiles while a song plays. Each one changes the sound instantly.",
+                color = MusifyTextMuted,
+                fontSize = 11.sp
             )
         }
 
@@ -313,6 +361,7 @@ private fun AudioDacSettingsPage(vm: MusifyViewModel) {
 @Composable
 private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
     val settings by vm.settings.collectAsState()
+    val playerState by vm.playerState.collectAsState()
 
     Column(
         modifier = Modifier
@@ -321,6 +370,29 @@ private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(MusifySurface)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text("Playing right now", color = MusifyEmerald, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            val credits = playerState.currentCredits
+            Text(
+                if (credits != null) "${credits.audioCodec} • ${credits.bitrateKbps} kbps" else "Nothing playing yet",
+                color = Color.White,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+            Text(
+                "Change a quality below while a song plays: it switches instantly and keeps your position, so you can hear the difference.",
+                color = MusifyTextMuted,
+                fontSize = 12.sp
+            )
+        }
+
         QualitySelectionCard(
             title = "Wi-Fi streaming quality",
             description = "Choose audio quality when connected to Wi-Fi.",
@@ -382,6 +454,21 @@ private fun QualitySelectionCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(q.label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     Text(q.subtitle, color = MusifyTextMuted, fontSize = 11.sp)
+                    Spacer(Modifier.height(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.6f)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth((q.targetBitrate / 160f).coerceIn(0.1f, 1f))
+                                .height(4.dp)
+                                .background(if (selected == q) MusifyEmerald else MusifyTextMuted)
+                        )
+                    }
                 }
                 RadioButton(
                     selected = selected == q,
