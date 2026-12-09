@@ -63,12 +63,14 @@ import com.ajayrajesh.musify.ui.components.NowPlayingSheet
 import com.ajayrajesh.musify.ui.components.SplashScreen
 import com.ajayrajesh.musify.ui.screens.HomeScreen
 import com.ajayrajesh.musify.ui.screens.LibraryScreen
+import com.ajayrajesh.musify.ui.screens.OnboardingScreen
 import com.ajayrajesh.musify.ui.screens.SearchScreen
 import com.ajayrajesh.musify.ui.screens.SettingsScreen
 import com.ajayrajesh.musify.ui.screens.SpotifyWrappedStoryScreen
 import com.ajayrajesh.musify.ui.screens.WrappedStatsScreen
 import com.ajayrajesh.musify.ui.theme.MusifyAccent
 import com.ajayrajesh.musify.ui.theme.MusifyBackground
+import com.ajayrajesh.musify.ui.theme.MusifyEmerald
 import com.ajayrajesh.musify.ui.theme.MusifyMagenta
 import com.ajayrajesh.musify.ui.theme.MusifySurface
 import com.ajayrajesh.musify.ui.theme.MusifyTextMuted
@@ -117,6 +119,7 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
     var showListeningStats by remember { mutableStateOf(false) }
     var showWrappedStory by remember { mutableStateOf(false) }
 
+    val onboarding by vm.onboarding.collectAsState()
     val playerState by vm.playerState.collectAsState()
     val snackbarMessage by vm.snackbarMessage.collectAsState()
     val availableUpdate by vm.availableUpdate.collectAsState()
@@ -126,7 +129,7 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(Unit) {
-        delay(2200L)
+        delay(2000L)
         showSplash = false
     }
 
@@ -243,6 +246,15 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
             }
         }
 
+        if (!showSplash && !onboarding.completed) {
+            OnboardingScreen(
+                onComplete = { artists, styles ->
+                    vm.completeOnboarding(artists, styles)
+                },
+                onSkip = { vm.skipOnboarding() }
+            )
+        }
+
         if (showListeningStats) {
             WrappedStatsScreen(
                 vm = vm,
@@ -273,7 +285,7 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
         if (!showSplash && availableUpdate != null) {
             val info = availableUpdate!!
             val sizeMb = if (info.sizeBytes > 0) {
-                String.format(" • %.1f MB", info.sizeBytes / (1024f * 1024f))
+                String.format(" • %.2f MB", info.sizeBytes / (1024.0 * 1024.0))
             } else ""
 
             AlertDialog(
@@ -294,8 +306,8 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
                 text = {
                     Column {
                         Text(
-                            text = "A new version of Musify is ready$sizeMb.",
-                            color = MusifyMagenta,
+                            text = "Direct GitHub APK$sizeMb",
+                            color = MusifyEmerald,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 13.sp
                         )
@@ -305,6 +317,13 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
                             color = Color.White.copy(alpha = 0.88f),
                             fontSize = 13.sp,
                             lineHeight = 19.sp
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "Note: If Android Play Protect shows a warning on direct APK install, tap 'More details → Install anyway'.",
+                            color = MusifyTextMuted,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp
                         )
                         if (isDownloadingUpdate) {
                             Spacer(Modifier.height(14.dp))
