@@ -11,6 +11,7 @@ import com.ajayrajesh.musify.data.LyricsRepository
 import com.ajayrajesh.musify.data.YouTubeMusicRepository
 import com.ajayrajesh.musify.model.AudioQuality
 import com.ajayrajesh.musify.model.DataUsageSnapshot
+import com.ajayrajesh.musify.model.EnhancerLevel
 import com.ajayrajesh.musify.model.HomeSection
 import com.ajayrajesh.musify.model.ListeningRecord
 import com.ajayrajesh.musify.model.ListeningStatsSummary
@@ -168,6 +169,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private var lyricsJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var trackStartPositionMs: Long = 0L
+    private var prefetchJob: Job? = null
+    private var plannedShuffleNextId: String? = null
 
     private val playerController = PlayerController(application) { isPlaying, ended ->
         _playerState.update { it.copy(isPlaying = isPlaying) }
@@ -179,6 +182,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     init {
         playerController.connect()
         wirePlaybackBridge()
+        MusifyAudioEnhancer.setLevel(_settings.value.enhancerLevel)
         MusifyAudioEnhancer.setMode(application, _settings.value.spatialAudioMode)
         MusifyAudioEnhancer.setNormalizeVolume(_settings.value.normalizeVolume)
         wrappedStore.purgeExpiredWrapped()
@@ -273,7 +277,54 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     fun getActiveStreamQuality(): AudioQuality {
         val s = _settings.value
         if (s.dataSaverMode) return AudioQuality.LOW
-        return if (dataTracker.isOnWifi()) s.wifiQuality else s.cellularQuality
+        val onWifi = dataTracker.isOnWifi()
+        val chosen = if (onWifi) s.wifiQuality else s.cellularQuality
+        return if (chosen == AudioQuality.AUTO) {
+            if (onWifi) AudioQuality.VERY_HIGH else AudioQuality.HIGH
+        } else {
+            chosen
+        }
+    }
+
+    /** Re-resolves the current song at the active quality and keeps playing from the same spot. */
+    private fun applyQualityToCurrentTrack() {
+        val song = _playerState.value.currentSong ?: return
+        if (_playerState.value.isLoadingStream) return
+        val quality = getActiveStreamQuality()
+        viewModelScope.launch {
+            val resolved = ytRepo.extractAudioStream(song, quality) ?: return@launch
+            if (_playerState.value.currentSong?.id != song.id) return@launch
+            val pos = playerController.currentPositionMs()
+            val wasPlaying = playerController.isPlaying()
+            playerController.replaceCurrentStream(resolved.song, resolved.streamUrl, pos, wasPlaying)
+            MusifyAudioEnhancer.adaptToTrack(getApplication(), resolved.song, resolved.credits.bitrateKbps)
+            _playerState.update { it.copy(currentCredits = resolved.credits) }
+            _snackbarMessage.value = "Quality: ${resolved.credits.audioCodec} • ${resolved.credits.bitrateKbps} kbps"
+        }
+    }
+
+    /** Warms the stream cache for the next song so skipping and auto-advance start instantly. */
+    private fun schedulePrefetchNext() {
+        prefetchJob?.cancel()
+        prefetchJob = viewModelScope.launch {
+            delay(2500L)
+            val state = _playerState.value
+            val queue = state.queue
+            if (queue.size < 2) return@launch
+            val next = if (state.shuffleEnabled) {
+                val pick = queue.filterIndexed { idx, _ -> idx != state.currentIndex }.randomOrNull()
+                plannedShuffleNextId = pick?.id
+                pick
+            } else {
+                plannedShuffleNextId = null
+                queue.getOrNull(state.currentIndex + 1)
+                    ?: if (state.repeatMode == RepeatModeState.ALL) queue.firstOrNull() else null
+            }
+            if (next != null) {
+                ytRepo.prefetch(next)
+                playerController.prefetchArtwork(next.thumbnailUrl)
+            }
+        }
     }
 
     fun checkForAppUpdates(silent: Boolean = false) {
@@ -314,6 +365,12 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 _snackbarMessage.value = "Update failed: ${err.message ?: "Check connection"}"
             }
         }
+    }
+
+    fun setEnhancerLevel(level: EnhancerLevel) {
+        MusifyAudioEnhancer.setLevel(level)
+        updateSettings(enhancerLevel = level)
+        _snackbarMessage.value = "Audio Enhancer: ${level.label}"
     }
 
     fun setSpatialAudioMode(mode: SpatialAudioMode) {
@@ -589,6 +646,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             val results = ytRepo.searchMusicOnly(q, _settings.value.youtubeApiKey)
             _searchResults.value = results
             _isSearching.value = false
+            results.take(2).forEach { ytRepo.prefetch(it) }
             if (results.isEmpty()) {
                 _snackbarMessage.value = "No music tracks found. Try another song or artist."
             }
@@ -636,6 +694,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         _lyrics.value = null
         trackStartPositionMs = 0L
 
+        playerController.prefetchArtwork(song.thumbnailUrl)
         playJob?.cancel()
         playJob = viewModelScope.launch {
             val quality = getActiveStreamQuality()
@@ -646,7 +705,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 return@launch
             }
 
-            MusifyAudioEnhancer.adaptToTrack(getApplication(), resolved.song)
+            MusifyAudioEnhancer.adaptToTrack(getApplication(), resolved.song, resolved.credits.bitrateKbps)
 
             val shouldAutoQueue = !isQueueLockedToPlaylist &&
                 _settings.value.personalAiEnabled &&
@@ -687,8 +746,9 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
 
-            playerController.playAudioStream(resolved.song, resolved.streamUrl)
+            playerController.playAudioStream(resolved.song, resolved.streamUrl, song.thumbnailUrl)
             fetchLyricsForSong(resolved.song)
+            schedulePrefetchNext()
         }
     }
 
@@ -731,8 +791,10 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
 
         val nextIndex = when {
             state.shuffleEnabled && queue.size > 1 -> {
-                val candidates = queue.indices.filter { it != state.currentIndex }
-                candidates.random()
+                val planned = plannedShuffleNextId
+                    ?.let { id -> queue.indexOfFirst { it.id == id } }
+                    ?.takeIf { it >= 0 && it != state.currentIndex }
+                planned ?: queue.indices.filter { it != state.currentIndex }.random()
             }
             state.currentIndex + 1 < queue.size -> state.currentIndex + 1
             state.repeatMode == RepeatModeState.ALL -> 0
@@ -928,8 +990,10 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         autoQueue: Boolean = _settings.value.autoQueueRecommendations,
         personalAiEnabled: Boolean = _settings.value.personalAiEnabled,
         spatialAudioMode: SpatialAudioMode = _settings.value.spatialAudioMode,
-        dacHighRes24BitEnabled: Boolean = _settings.value.dacHighRes24BitEnabled
+        dacHighRes24BitEnabled: Boolean = _settings.value.dacHighRes24BitEnabled,
+        enhancerLevel: EnhancerLevel = _settings.value.enhancerLevel
     ) {
+        val qualityBefore = getActiveStreamQuality()
         val aiChanged = personalAiEnabled != _settings.value.personalAiEnabled
         val normChanged = normalizeVolume != _settings.value.normalizeVolume
         val updated = UserSettings(
@@ -946,10 +1010,14 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             autoQueueRecommendations = autoQueue,
             personalAiEnabled = personalAiEnabled,
             spatialAudioMode = spatialAudioMode,
-            dacHighRes24BitEnabled = dacHighRes24BitEnabled
+            dacHighRes24BitEnabled = dacHighRes24BitEnabled,
+            enhancerLevel = enhancerLevel
         )
         _settings.value = updated
         storage.saveSettings(updated)
+        if (getActiveStreamQuality() != qualityBefore) {
+            applyQualityToCurrentTrack()
+        }
         if (normChanged) {
             MusifyAudioEnhancer.setNormalizeVolume(normalizeVolume)
         }
