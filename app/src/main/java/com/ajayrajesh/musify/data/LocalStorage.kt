@@ -2,6 +2,7 @@ package com.ajayrajesh.musify.data
 
 import android.content.Context
 import com.ajayrajesh.musify.model.AudioQuality
+import com.ajayrajesh.musify.model.EnhancerLevel
 import com.ajayrajesh.musify.model.ListeningRecord
 import com.ajayrajesh.musify.model.Playlist
 import com.ajayrajesh.musify.model.Song
@@ -78,6 +79,8 @@ class LocalStorage(context: Context) {
                 .getOrDefault(AudioQuality.HIGH)
             val dspMode = runCatching { SpatialAudioMode.valueOf(str("spatialAudioMode", "")) }
                 .getOrDefault(SpatialAudioMode.FLAC_DAC_24BIT)
+            val enhancer = runCatching { EnhancerLevel.valueOf(str("enhancerLevel", "")) }
+                .getOrDefault(EnhancerLevel.X10)
 
             UserSettings(
                 listenerName = str("listenerName", "Listener"),
@@ -93,7 +96,8 @@ class LocalStorage(context: Context) {
                 autoQueueRecommendations = bool("autoQueueRecommendations", true),
                 personalAiEnabled = bool("personalAiEnabled", true),
                 spatialAudioMode = dspMode,
-                dacHighRes24BitEnabled = bool("dacHighRes24BitEnabled", true)
+                dacHighRes24BitEnabled = bool("dacHighRes24BitEnabled", true),
+                enhancerLevel = enhancer
             )
         }.getOrDefault(UserSettings())
     }
