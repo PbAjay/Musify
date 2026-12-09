@@ -1,3 +1,4 @@
+
 package com.ajayrajesh.musify.ui.components
 
 import android.graphics.Bitmap
@@ -65,6 +66,7 @@ import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.sin
+import kotlin.math.tanh
 
 private enum class NowPlayingModal {
     NONE, MENU, LYRICS, QUEUE, CREDITS, TIMER, PLAYLIST_PICKER, DAC_DSP
@@ -194,7 +196,7 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(40.dp)
+                    .height(48.dp)
             )
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -493,22 +495,54 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
 }
 
 /**
- * One wave layer. Hills have a fixed wavelength (in dp) anchored to the start of the bar, so they
- * keep their size as the song plays and simply travel along the track, like the system player.
+ * One hill of a wave layer. Its width is absolute (dp), like the system player, while its position
+ * is a fraction of the played part, so it wanders back and forth along the bar as the song plays.
  */
-private class WaveLayerSpec(
-    val wavelengthDp: Float,
-    val speed: Float,
+private class WaveBump(
+    val center: Float,
+    val wander: Float,
+    val wanderSpeed: Float,
+    val sigmaDp: Float,
     val amp: Float,
+    val pulse: Float,
+    val pulseSpeed: Float,
     val phase: Float
 )
 
-// Draw order, back to front: dark shade, vivid main, accent glow, pale highlight
+private class WaveLayerSpec(val bumps: List<WaveBump>)
+
+// Overall flow speed multiplier (1.0 matches the system player; raise for faster, lower for slower)
+private const val WaveFlowSpeed = 1.0f
+
+// Draw order, back to front: dark shade, vivid main, accent glow, pale highlight.
+// The vivid main layer has one big hill (about 65dp wide) that sweeps along the bar and pulses
+// between tall and low, with small side hills filling in while it is low.
 private val WaveLayers = listOf(
-    WaveLayerSpec(wavelengthDp = 150f, speed = 1.10f, amp = 1.00f, phase = 0.0f),
-    WaveLayerSpec(wavelengthDp = 105f, speed = 1.50f, amp = 0.82f, phase = 1.6f),
-    WaveLayerSpec(wavelengthDp = 135f, speed = -1.30f, amp = 0.58f, phase = 3.1f),
-    WaveLayerSpec(wavelengthDp = 80f, speed = -1.80f, amp = 0.46f, phase = 4.4f)
+    WaveLayerSpec(
+        listOf(
+            WaveBump(center = 0.34f, wander = 0.10f, wanderSpeed = 1.9f, sigmaDp = 24f, amp = 0.70f, pulse = 0.25f, pulseSpeed = 3.1f, phase = 0.5f),
+            WaveBump(center = 0.70f, wander = 0.08f, wanderSpeed = 2.3f, sigmaDp = 20f, amp = 0.55f, pulse = 0.25f, pulseSpeed = 3.7f, phase = 2.0f)
+        )
+    ),
+    WaveLayerSpec(
+        listOf(
+            WaveBump(center = 0.50f, wander = 0.18f, wanderSpeed = 2.9f, sigmaDp = 28f, amp = 0.81f, pulse = 0.235f, pulseSpeed = 4.5f, phase = 0.0f),
+            WaveBump(center = 0.22f, wander = 0.08f, wanderSpeed = 2.1f, sigmaDp = 14f, amp = 0.38f, pulse = 0.35f, pulseSpeed = 4.1f, phase = 1.2f),
+            WaveBump(center = 0.82f, wander = 0.06f, wanderSpeed = 2.5f, sigmaDp = 14f, amp = 0.34f, pulse = 0.35f, pulseSpeed = 3.4f, phase = 4.0f)
+        )
+    ),
+    WaveLayerSpec(
+        listOf(
+            WaveBump(center = 0.50f, wander = 0.22f, wanderSpeed = 3.3f, sigmaDp = 20f, amp = 0.55f, pulse = 0.30f, pulseSpeed = 3.9f, phase = 2.2f),
+            WaveBump(center = 0.28f, wander = 0.10f, wanderSpeed = 2.6f, sigmaDp = 14f, amp = 0.40f, pulse = 0.30f, pulseSpeed = 4.6f, phase = 0.7f)
+        )
+    ),
+    WaveLayerSpec(
+        listOf(
+            WaveBump(center = 0.48f, wander = 0.20f, wanderSpeed = 3.6f, sigmaDp = 17f, amp = 0.62f, pulse = 0.30f, pulseSpeed = 4.4f, phase = 3.3f),
+            WaveBump(center = 0.72f, wander = 0.10f, wanderSpeed = 2.8f, sigmaDp = 13f, amp = 0.42f, pulse = 0.30f, pulseSpeed = 5.0f, phase = 5.1f)
+        )
+    )
 )
 
 private class WavePalette(
@@ -557,26 +591,40 @@ private fun DrawScope.drawWaveLayer(
     val playedWidth = thumbX - trackStart
     if (playedWidth < 4f * dp || maxHeight < 0.5f) return
     val widthDp = playedWidth / dp
+    val t = time * WaveFlowSpeed
 
-    val wavelength = layer.wavelengthDp * dp
-    // Nothing at the very start of a song; waves ease in as the played part grows
-    val growIn = smoothStep((widthDp - 8f) / 110f)
-    // Waves get a little lower as the played part gets long, like the reference
-    val lengthScale = 1f - 0.5f * smoothStep((widthDp - 120f) / 150f)
-    val leftFade = 28f * dp
-    val rightFade = 22f * dp
-    val twoPi = (2.0 * PI).toFloat()
+    // Waves ease in during the first part of a song; flat zones between hills, like the reference
+    val growIn = smoothStep((widthDp - 10f) / 90f)
+    val leftFade = 12f * dp
+    val rightFade = 16f * dp
     val steps = (playedWidth / (2f * dp)).toInt().coerceIn(8, 320)
+
+    // Where each hill is right now (px from the start of the bar), how wide, and how tall (0..1)
+    val n = layer.bumps.size
+    val centers = FloatArray(n)
+    val sigmas = FloatArray(n)
+    val amps = FloatArray(n)
+    for (i in 0 until n) {
+        val b = layer.bumps[i]
+        val c = (b.center + b.wander * sin(t * b.wanderSpeed + b.phase)).coerceIn(0.08f, 0.92f)
+        centers[i] = playedWidth * c
+        sigmas[i] = b.sigmaDp * dp
+        amps[i] = b.amp * (1f + b.pulse * sin(t * b.pulseSpeed + b.phase * 1.7f))
+    }
 
     path.rewind()
     path.moveTo(trackStart, baseY)
     for (i in 0..steps) {
-        val x = trackStart + playedWidth * (i.toFloat() / steps.toFloat())
-        val dist = x - trackStart
-        val envelope = smoothStep(dist / leftFade) * smoothStep((thumbX - x) / rightFade)
-        val s = 0.5f + 0.5f * sin(twoPi * dist / wavelength - time * layer.speed + layer.phase)
-        val h = s * envelope * layer.amp * growIn * lengthScale * maxHeight
-        path.lineTo(x, baseY - h)
+        val dist = playedWidth * (i.toFloat() / steps.toFloat())
+        var raw = 0f
+        for (k in 0 until n) {
+            val d = dist - centers[k]
+            raw += amps[k] * exp(-(d * d) / (2f * sigmas[k] * sigmas[k]))
+        }
+        // Soft cap so overlapping hills never get taller than the bar allows
+        val shaped = if (raw < 0.8f) raw else 0.8f + 0.2f * tanh((raw - 0.8f) / 0.2f)
+        val envelope = smoothStep(dist / leftFade) * smoothStep((playedWidth - dist) / rightFade)
+        path.lineTo(trackStart + dist, baseY - shaped * envelope * growIn * maxHeight)
     }
     path.lineTo(thumbX, baseY)
     path.close()
@@ -592,10 +640,10 @@ private fun DrawScope.drawWaveLayer(
 }
 
 /**
- * Layered flowing wave seek bar. Four low, evenly spaced wave layers (dark, vivid, accent, pale) glide
- * along the played part on a continuous frame clock, so the motion never restarts or jumps. All colors
- * come from the dominant artwork color. The thumb glides between position updates, and the waves
- * flatten smoothly on pause.
+ * Layered flowing wave seek bar modelled on the system media player. Four wave layers (dark, vivid,
+ * accent, pale) made of wide rounded hills sweep and pulse along the played part on a continuous frame
+ * clock, so the motion never restarts or jumps. All colors come from the dominant artwork color. The
+ * thumb glides between position updates, and the waves flatten smoothly on pause.
  */
 @Composable
 private fun AnimatedWaveSeekBar(
@@ -687,7 +735,7 @@ private fun AnimatedWaveSeekBar(
         val centerY = size.height / 2f
         val thumbX = trackStart + trackWidth * shownProgress.value.coerceIn(0f, 1f)
         val strokePx = 4.dp.toPx()
-        val maxWaveHeight = 11.dp.toPx() * activeAmp
+        val maxWaveHeight = 21.dp.toPx() * activeAmp
         val time = timeSec
 
         // Inactive track
