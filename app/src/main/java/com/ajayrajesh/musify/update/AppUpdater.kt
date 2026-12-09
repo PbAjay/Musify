@@ -40,8 +40,7 @@ class AppUpdater(private val context: Context) {
 
                 val tagName = json.get("tag_name")?.asString ?: return@withContext null
                 val releaseName = json.get("name")?.asString?.takeIf { it.isNotBlank() } ?: "Musify $tagName"
-                val changelog = json.get("body")?.asString?.takeIf { it.isNotBlank() }
-                    ?: "Performance upgrades, enhanced spatial audio, and fresh 2026 playlists."
+                val rawBody = json.get("body")?.asString?.trim().orEmpty()
 
                 val assets = json.getAsJsonArray("assets") ?: return@withContext null
                 var apkDownloadUrl = ""
@@ -59,6 +58,11 @@ class AppUpdater(private val context: Context) {
 
                 if (apkDownloadUrl.isBlank()) return@withContext null
 
+                // Fallback HEAD check if GitHub asset JSON omitted size
+                if (apkSizeBytes <= 0L) {
+                    apkSizeBytes = fetchExactContentLength(apkDownloadUrl)
+                }
+
                 val remoteVersionName = tagName.removePrefix("v").removePrefix("V").substringBefore("+").trim()
                 val remoteBuildCode = tagName.substringAfter("+", "")
                     .toIntOrNull()
@@ -72,11 +76,15 @@ class AppUpdater(private val context: Context) {
 
                 if (!isNewer) return@withContext null
 
+                val changelog = rawBody.ifBlank {
+                    "• Endless AI queue & live taste mixes\n• True ~1 MB Data Saver streaming\n• Accurate listening stats & new user taste setup"
+                }
+
                 UpdateInfo(
                     versionName = remoteVersionName,
                     versionCode = remoteBuildCode,
                     title = releaseName,
-                    changelog = changelog.trim(),
+                    changelog = changelog,
                     apkUrl = apkDownloadUrl,
                     sizeBytes = apkSizeBytes
                 )
@@ -84,6 +92,19 @@ class AppUpdater(private val context: Context) {
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun fetchExactContentLength(url: String): Long {
+        return runCatching {
+            val headReq = Request.Builder()
+                .url(url)
+                .header("User-Agent", "Musify-Android-Updater")
+                .head()
+                .build()
+            client.newCall(headReq).execute().use { r ->
+                r.header("Content-Length")?.toLongOrNull() ?: 0L
+            }
+        }.getOrDefault(0L)
     }
 
     suspend fun downloadAndInstallApk(
