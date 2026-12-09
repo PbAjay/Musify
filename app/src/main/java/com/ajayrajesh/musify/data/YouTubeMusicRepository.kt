@@ -36,10 +36,6 @@ class YouTubeMusicRepository {
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
 
-    /**
-     * Everything YouTube told us about one video (all audio streams, description, related songs).
-     * Cached by video id only, so changing the quality setting never needs another network trip.
-     */
     private class StreamBundle(
         val fetchedAt: Long,
         val song: Song,
@@ -115,7 +111,7 @@ class YouTubeMusicRepository {
         return try {
             val encoded = URLEncoder.encode(query, "UTF-8")
             val url = "https://www.googleapis.com/youtube/v3/search" +
-                "?part=snippet&type=video&videoCategoryId=10&maxResults=20" +
+                "?part=snippet&type=video&videoCategoryId=10&maxResults=25" +
                 "&q=$encoded&key=${URLEncoder.encode(apiKey.trim(), "UTF-8")}"
             val req = Request.Builder().url(url).get().build()
             httpClient.newCall(req).execute().use { resp ->
@@ -148,10 +144,6 @@ class YouTubeMusicRepository {
         }
     }
 
-    /**
-     * Resolves a playable stream. Instant when the song was prefetched (next-in-queue, top search
-     * results) and shares a single network request when a prefetch for it is still running.
-     */
     suspend fun extractAudioStream(
         song: Song,
         quality: AudioQuality = AudioQuality.LOSSLESS_DAC
@@ -160,7 +152,6 @@ class YouTubeMusicRepository {
         return withContext(Dispatchers.Default) { buildResolved(bundle, quality) }
     }
 
-    /** Warms the cache in the background so the song starts instantly when it is played. */
     fun prefetch(song: Song) {
         if (song.id.isBlank()) return
         val cached = bundleCache[song.id]
@@ -206,10 +197,11 @@ class YouTubeMusicRepository {
             val valid = info.audioStreams.filter { it.isUrl && it.content.isNotBlank() }
             if (valid.isEmpty()) return null
 
+            // Keep all valid related music tracks (up to 35) so single-song playback builds a deep queue
             val related = info.relatedItems
                 .filterIsInstance<StreamInfoItem>()
-                .filter { it.duration in 60..720 }
-                .take(12)
+                .filter { it.duration in 45..900 }
+                .take(35)
                 .map { it.toSong(song.artist) }
 
             val bestThumb = info.thumbnails.lastOrNull()?.url?.takeIf { it.isNotBlank() }
@@ -297,15 +289,18 @@ class YouTubeMusicRepository {
         )
 
     /**
-     * Every quality tier maps to a genuinely different YouTube stream:
-     * ~48 kbps -> ~70 kbps Opus -> 128 kbps AAC -> ~160 kbps Opus (the best YouTube offers).
+     * Data Saver (LOW) picks the lowest bitrate stream (~32-48 kbps Opus -> ~0.9 - 1.1 MB per 3-4 min song).
      */
     private fun pickAudioStream(streams: List<AudioStream>, quality: AudioQuality): AudioStream? {
         if (streams.isEmpty()) return null
         return when (quality) {
-            AudioQuality.LOW -> streams.minWithOrNull(
-                compareBy<AudioStream> { bitrateOf(it) }.thenBy { if (isOpus(it)) 0 else 1 }
-            )
+            AudioQuality.LOW -> {
+                val under56 = streams.filter { bitrateOf(it) in 16..56 }
+                val pool = under56.ifEmpty { streams }
+                pool.minWithOrNull(
+                    compareBy<AudioStream> { bitrateOf(it) }.thenBy { if (isOpus(it)) 0 else 1 }
+                )
+            }
             AudioQuality.NORMAL -> closestTo(streams, 70)
             AudioQuality.HIGH, AudioQuality.AUTO -> closestTo(streams, 128)
             AudioQuality.VERY_HIGH, AudioQuality.LOSSLESS_DAC -> streams.maxWithOrNull(
@@ -433,13 +428,14 @@ class YouTubeMusicRepository {
         val knownGenres = listOf(
             "malayalam", "hindi", "tamil", "anirudh", "lofi", "lo-fi", "phonk", "hip hop", "rap",
             "pop", "rock", "edm", "chill", "melody", "acoustic", "indie", "bollywood", "kuthu",
-            "workout", "sad", "romantic", "party", "retro", "classical", "synthwave", "r&b", "swag", "mass"
+            "workout", "sad", "romantic", "party", "retro", "classical", "synthwave", "r&b", "swag", "mass",
+            "anime", "piano", "instrumental"
         )
         return knownGenres.filter { combined.contains(it) }
     }
 
     private companion object {
         const val BUNDLE_TTL_MS = 60L * 60L * 1000L
-        const val MAX_CACHED_BUNDLES = 40
+        const val MAX_CACHED_BUNDLES = 35
     }
 }
