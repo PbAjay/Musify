@@ -12,6 +12,7 @@ import com.ajayrajesh.musify.model.WrappedTrackItem
 import com.google.gson.Gson
 import java.io.File
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -56,7 +57,7 @@ class WrappedStore(context: Context) {
         val dayMs = 24L * 60L * 60L * 1000L
 
         val songCounts = mutableMapOf<String, Int>()
-        val songMinutesMap = mutableMapOf<String, Long>()
+        val songMsMap = mutableMapOf<String, Long>()
         val songObjMap = mutableMapOf<String, Song>()
         val artistCounts = mutableMapOf<String, Int>()
         val artistArtMap = mutableMapOf<String, String>()
@@ -69,11 +70,16 @@ class WrappedStore(context: Context) {
         var totalMs = 0L
 
         for (rec in history) {
-            val ms = rec.listenedMs.coerceAtLeast(35_000L)
+            val maxAllowedMs = if (rec.song.durationSec > 0L) {
+                rec.song.durationSec * 1000L
+            } else {
+                600_000L
+            }
+            val ms = rec.listenedMs.coerceIn(0L, maxAllowedMs)
             totalMs += ms
             songObjMap[rec.song.id] = rec.song
             songCounts[rec.song.id] = (songCounts[rec.song.id] ?: 0) + 1
-            songMinutesMap[rec.song.id] = (songMinutesMap[rec.song.id] ?: 0L) + (ms / 60_000L).coerceAtLeast(1L)
+            songMsMap[rec.song.id] = (songMsMap[rec.song.id] ?: 0L) + ms
 
             val primaryArtist = primaryArtistOf(rec.song)
             if (primaryArtist.isNotBlank() && !primaryArtist.equals("Unknown Artist", true)) {
@@ -98,7 +104,7 @@ class WrappedStore(context: Context) {
             if (!songObjMap.containsKey(liked.id)) {
                 songObjMap[liked.id] = liked
                 songCounts[liked.id] = 1
-                songMinutesMap[liked.id] = 3L
+                songMsMap[liked.id] = 0L
             }
             val primaryArtist = primaryArtistOf(liked)
             if (primaryArtist.isNotBlank() && artistCounts[primaryArtist] == null) {
@@ -114,10 +120,11 @@ class WrappedStore(context: Context) {
             .sortedByDescending { it.value }
             .mapNotNull { (id, plays) ->
                 songObjMap[id]?.let { s ->
+                    val trackMs = songMsMap[id] ?: 0L
                     WrappedTrackItem(
                         song = s,
                         playCount = plays,
-                        minutes = songMinutesMap[id] ?: (plays * 3L)
+                        minutes = trackMs / 60_000L
                     )
                 }
             }
@@ -158,7 +165,6 @@ class WrappedStore(context: Context) {
         val dominantVibe = rankedGenres.firstOrNull()?.name
             ?: if (rankedArtists.isNotEmpty()) "Sonic Explorer" else "Fresh Start"
 
-        // Playlists
         val playlistItems = playlists.map { pl ->
             val plays = pl.songs.sumOf { songCounts[it.id] ?: 0 }
             WrappedPlaylistItem(
@@ -173,28 +179,28 @@ class WrappedStore(context: Context) {
             .sortedByDescending { it.playCount }
             .take(5)
 
-        // First play / time machine
         val firstRecord = history.minByOrNull { it.playedAt }
-        val cal = java.util.Calendar.getInstance()
+        val cal = Calendar.getInstance()
         val firstYear = firstRecord?.let {
             cal.timeInMillis = it.playedAt
-            cal.get(java.util.Calendar.YEAR)
+            cal.get(Calendar.YEAR)
         } ?: year
         val firstYearRecords = history.filter {
             cal.timeInMillis = it.playedAt
-            cal.get(java.util.Calendar.YEAR) == firstYear
+            cal.get(Calendar.YEAR) == firstYear
         }
         val firstYearTop = firstYearRecords
             .groupBy { it.song.id }
             .maxByOrNull { it.value.size }
         val firstYearSong = firstYearTop?.value?.firstOrNull()?.song
-        val firstYearMinutes = firstYearTop?.value
-            ?.sumOf { (it.listenedMs.coerceAtLeast(35_000L) / 60_000L).coerceAtLeast(1L) } ?: 0L
+        val firstYearMinutes = (firstYearTop?.value?.sumOf { r ->
+            val maxR = if (r.song.durationSec > 0L) r.song.durationSec * 1000L else 600_000L
+            r.listenedMs.coerceIn(0L, maxR)
+        } ?: 0L) / 60_000L
         val recentCutoff = now - 30L * dayMs
         val stillInRotation = firstYearSong != null &&
             history.any { it.song.id == firstYearSong.id && it.playedAt >= recentCutoff }
 
-        // Listening age (estimate): older-leaning tags push age up, club/viral tags pull it down
         val oldTags = setOf("retro", "classical", "melody", "acoustic", "romantic")
         val youngTags = setOf("phonk", "edm", "swag", "mass", "party", "workout", "kuthu")
         val oldShare = history.count { r -> r.song.tags.any { it in oldTags } }.toFloat() / totalPlays
@@ -207,7 +213,7 @@ class WrappedStore(context: Context) {
             year = year,
             generatedAtMs = now,
             expiresAtMs = expiresAt,
-            totalMinutes = (totalMs / 60_000L).coerceAtLeast(if (rankedSongs.isNotEmpty()) 1L else 0L),
+            totalMinutes = totalMs / 60_000L,
             totalStreams = history.size,
             uniqueTracks = songObjMap.size,
             uniqueArtists = artistCounts.size,
