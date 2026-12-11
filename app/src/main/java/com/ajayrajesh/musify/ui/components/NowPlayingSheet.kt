@@ -2,7 +2,6 @@ package com.ajayrajesh.musify.ui.components
 
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -13,8 +12,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -131,6 +128,11 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
         animationSpec = tween(durationMillis = 320),
         label = "coverAlpha"
     )
+    val lyricsOverlayAlpha by animateFloatAsState(
+        targetValue = if (lyricsOnTop) 1f else 0f,
+        animationSpec = tween(durationMillis = 240),
+        label = "lyricsOverlayAlpha"
+    )
 
     Box(
         modifier = Modifier
@@ -190,17 +192,12 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
                         .background(MusifySurface)
                 )
 
-                AnimatedVisibility(
-                    visible = lyricsOnTop,
-                    enter = fadeIn(tween(240)),
-                    exit = fadeOut(tween(220)),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .zIndex(3f)
-                ) {
+                if (lyricsOverlayAlpha > 0.01f) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
+                            .zIndex(3f)
+                            .alpha(lyricsOverlayAlpha)
                             .clip(RoundedCornerShape(16.dp))
                             .background(Color.Black.copy(alpha = 0.48f))
                             .clickable { lyricsOnTop = false }
@@ -1034,22 +1031,4 @@ private fun UpNextQueueView(vm: MusifyViewModel, onSelect: () -> Unit, modifier:
             Row(
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                     .background(if (current) MusifyAccent.copy(0.24f) else Color.Transparent)
-                    .clickable { vm.playSong(item, state.queue, contextLabel = state.playingFromContext); onSelect() }
-                    .padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                AsyncImage(model = item.thumbnailUrl, contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)))
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(item.title, color = if (current) MusifyEmerald else Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(item.artist, color = MusifyTextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
-    }
-}
-
-fun formatTime(ms: Long): String {
-    val totalSec = (ms / 1000L).coerceAtLeast(0L)
-    return "%d:%02d".format(totalSec / 60L, totalSec % 60L)
-}
+                    .clickable { vm.play
