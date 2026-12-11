@@ -3,7 +3,6 @@ package com.ajayrajesh.musify.ui.components
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -19,10 +18,10 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -60,6 +60,7 @@ import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.ajayrajesh.musify.audio.MusifyAudioEnhancer
+import com.ajayrajesh.musify.model.LyricLine
 import com.ajayrajesh.musify.model.LyricsData
 import com.ajayrajesh.musify.model.RepeatModeState
 import com.ajayrajesh.musify.model.SpatialAudioMode
@@ -68,6 +69,7 @@ import com.ajayrajesh.musify.viewmodel.MusifyViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.sin
 import kotlin.math.tanh
@@ -82,7 +84,6 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val state by vm.playerState.collectAsState()
     val lyricsData by vm.lyrics.collectAsState()
-    val lyricsLoading by vm.isLoadingLyrics.collectAsState()
     val savedSongs by vm.likedSongs.collectAsState()
     val playlists by vm.playlists.collectAsState()
     val prefs by vm.settings.collectAsState()
@@ -119,19 +120,14 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
     val progress = (shownMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
 
     val coverBlurRadius by animateDpAsState(
-        targetValue = if (lyricsOnTop) 18.dp else 0.dp,
+        targetValue = if (lyricsOnTop) 22.dp else 0.dp,
         animationSpec = tween(durationMillis = 320),
         label = "coverBlur"
     )
     val coverAlpha by animateFloatAsState(
-        targetValue = if (lyricsOnTop) 0.42f else 1f,
+        targetValue = if (lyricsOnTop) 0.48f else 1f,
         animationSpec = tween(durationMillis = 320),
         label = "coverAlpha"
-    )
-    val lyricsOverlayAlpha by animateFloatAsState(
-        targetValue = if (lyricsOnTop) 1f else 0f,
-        animationSpec = tween(durationMillis = 240),
-        label = "lyricsOverlayAlpha"
     )
 
     Box(
@@ -160,19 +156,25 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
 
             Spacer(Modifier.height(8.dp))
 
-            // Stage: low-opacity lyrics scroll upward behind cover art (visible around top/bottom/sides);
-            // tapping visible lyrics or cover brings full lyrics to top & blurs cover art.
+            // Single synced lyrics layer: behind cover art by default (zIndex 0),
+            // moves directly in front of the blurred cover art (zIndex 2) on tap.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .clickable { lyricsOnTop = !lyricsOnTop },
+                    .clipToBounds()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { lyricsOnTop = !lyricsOnTop },
                 contentAlignment = Alignment.Center
             ) {
                 BackgroundUpwardLyricsLayer(
                     lyrics = lyricsData,
                     positionMs = shownMs,
-                    isPlaying = state.isPlaying && !state.isLoadingStream,
+                    totalDurationMs = totalMs,
+                    isPlaying = state.isPlaying && !state.isLoadingStream && !scrubbing,
+                    isInFront = lyricsOnTop,
                     modifier = Modifier
                         .fillMaxSize()
                         .zIndex(if (lyricsOnTop) 2f else 0f)
@@ -191,38 +193,6 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
                         .clip(RoundedCornerShape(14.dp))
                         .background(MusifySurface)
                 )
-
-                if (lyricsOverlayAlpha > 0.01f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .zIndex(3f)
-                            .alpha(lyricsOverlayAlpha)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color.Black.copy(alpha = 0.48f))
-                            .clickable { lyricsOnTop = false }
-                            .padding(horizontal = 18.dp, vertical = 14.dp)
-                    ) {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("LYRICS", color = MusifyEmerald, fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
-                                Text("Tap to show cover", color = Color.White.copy(0.68f), fontSize = 11.sp)
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            SyncedLyricsView(
-                                lyrics = lyricsData,
-                                isLoading = lyricsLoading,
-                                positionMs = shownMs,
-                                onSeek = { vm.seekTo(it) },
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                    }
-                }
             }
 
             Spacer(Modifier.height(14.dp))
@@ -523,15 +493,43 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
     }
 }
 
+private fun computeTargetLyricIndex(
+    synced: List<LyricLine>,
+    lineCount: Int,
+    posMs: Long,
+    totalDurationMs: Long
+): Float {
+    if (lineCount <= 0) return 0f
+    if (synced.isNotEmpty()) {
+        val firstTime = synced[0].timeMs
+        if (posMs < firstTime) {
+            val leadInMs = 2500L
+            val remain = firstTime - posMs
+            return if (remain >= leadInMs) -1.2f else -1.2f * (remain.toFloat() / leadInMs.toFloat())
+        }
+        val activeIdx = synced.indexOfLast { it.timeMs <= posMs }.coerceAtLeast(0)
+        val tStart = synced[activeIdx].timeMs
+        val tNext = synced.getOrNull(activeIdx + 1)?.timeMs ?: (tStart + 4500L)
+        val span = (tNext - tStart).coerceAtLeast(300L)
+        val frac = ((posMs - tStart).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+        return activeIdx.toFloat() + frac
+    }
+    if (lineCount == 1) return 0f
+    val progress = (posMs.toFloat() / totalDurationMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+    return progress * (lineCount - 1).toFloat()
+}
+
 /**
- * Low-opacity lyrics scrolling smoothly upward through the stage area (visible around
- * top, bottom, and sides while passing behind the cover image).
+ * Audio-synced lyrics gliding smoothly from below to above.
+ * Stays behind the cover image by default, and moves directly above the blurred cover image on tap.
  */
 @Composable
 private fun BackgroundUpwardLyricsLayer(
     lyrics: LyricsData?,
     positionMs: Long,
+    totalDurationMs: Long,
     isPlaying: Boolean,
+    isInFront: Boolean,
     modifier: Modifier = Modifier
 ) {
     val synced = remember(lyrics) {
@@ -547,50 +545,81 @@ private fun BackgroundUpwardLyricsLayer(
     }
     if (lines.isEmpty()) return
 
-    val scrollAnim = remember { Animatable(0f) }
-    LaunchedEffect(lines, isPlaying) {
-        if (!isPlaying) return@LaunchedEffect
-        while (true) {
-            scrollAnim.animateTo(
-                targetValue = scrollAnim.value + 1f,
-                animationSpec = tween(durationMillis = 3600, easing = LinearEasing)
-            )
+    var anchorPosMs by remember(lyrics) { mutableStateOf(positionMs) }
+    var anchorNanos by remember(lyrics) { mutableStateOf(System.nanoTime()) }
+    var displayIndex by remember(lyrics) {
+        mutableStateOf(computeTargetLyricIndex(synced, lines.size, positionMs, totalDurationMs))
+    }
+
+    LaunchedEffect(positionMs, lyrics) {
+        anchorPosMs = positionMs
+        anchorNanos = System.nanoTime()
+        if (!isPlaying) {
+            displayIndex = computeTargetLyricIndex(synced, lines.size, positionMs, totalDurationMs)
         }
     }
 
-    val activeIdx = if (synced.isNotEmpty()) {
-        synced.indexOfLast { it.timeMs <= positionMs + 300L }.coerceAtLeast(0)
-    } else {
-        (scrollAnim.value.toInt()) % lines.size
+    LaunchedEffect(lyrics, isPlaying, totalDurationMs) {
+        if (!isPlaying) {
+            displayIndex = computeTargetLyricIndex(synced, lines.size, anchorPosMs, totalDurationMs)
+            return@LaunchedEffect
+        }
+        while (true) {
+            withFrameNanos {
+                val elapsedMs = ((System.nanoTime() - anchorNanos) / 1_000_000L).coerceIn(0L, 900L)
+                val livePos = (anchorPosMs + elapsedMs).coerceIn(0L, totalDurationMs.coerceAtLeast(1L))
+                val target = computeTargetLyricIndex(synced, lines.size, livePos, totalDurationMs)
+                val diff = target - displayIndex
+                displayIndex = if (abs(diff) > 3.5f) target else displayIndex + diff * 0.14f
+            }
+        }
     }
 
-    BoxWithConstraints(modifier = modifier) {
+    val frontProgress by animateFloatAsState(
+        targetValue = if (isInFront) 1f else 0f,
+        animationSpec = tween(durationMillis = 280),
+        label = "lyricsFrontProgress"
+    )
+
+    BoxWithConstraints(
+        modifier = modifier,
+        contentAlignment = Alignment.Center
+    ) {
         val stageHeightDp = maxHeight.value.coerceAtLeast(1f)
-        val fractionOffset = scrollAnim.value - scrollAnim.value.toInt()
-        val lineStepDp = stageHeightDp / 5.5f
+        val lineStepDp = (stageHeightDp / 5.2f).coerceIn(54f, 84f)
+        val centerIdx = displayIndex.toInt()
+        val startIdx = (centerIdx - 4).coerceAtLeast(0)
+        val endIdx = (centerIdx + 5).coerceAtMost(lines.lastIndex)
 
-        for (slot in -1..6) {
-            val idx = (activeIdx + slot) % lines.size
-            val safeIdx = if (idx < 0) idx + lines.size else idx
-            val yDp = stageHeightDp - (slot + fractionOffset) * lineStepDp
-            val normPos = (yDp / stageHeightDp).coerceIn(0f, 1f)
-            val edgeFade = sin(normPos * PI).toFloat().coerceIn(0f, 1f)
-            val isCurrentLine = slot == 1 || slot == 2
-            val alphaVal = ((if (isCurrentLine) 0.36f else 0.22f) * edgeFade).coerceIn(0.04f, 0.42f)
+        for (i in startIdx..endIdx) {
+            val delta = i.toFloat() - displayIndex
+            val yOffsetDp = delta * lineStepDp
+            val distNorm = (abs(delta) / 3.4f).coerceIn(0f, 1f)
+            val edgeFade = (1f - distNorm * distNorm).coerceIn(0f, 1f)
+            val focus = (1f - abs(delta)).coerceIn(0f, 1f)
 
-            Text(
-                text = lines[safeIdx],
-                color = Color.White.copy(alpha = alphaVal),
-                fontSize = if (isCurrentLine) 17.sp else 14.sp,
-                fontWeight = if (isCurrentLine) FontWeight.ExtraBold else FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .offset(y = yDp.dp)
-                    .padding(horizontal = 8.dp)
-            )
+            val behindAlpha = 0.22f + 0.24f * focus
+            val frontAlpha = 0.44f + 0.56f * focus
+            val alphaVal = ((behindAlpha + (frontAlpha - behindAlpha) * frontProgress) * edgeFade)
+                .coerceIn(0f, 1f)
+
+            if (alphaVal > 0.015f) {
+                val fontSizeSp = 15f + 4f * focus
+                Text(
+                    text = lines[i],
+                    color = Color.White.copy(alpha = alphaVal),
+                    fontSize = fontSizeSp.sp,
+                    fontWeight = if (focus > 0.45f) FontWeight.ExtraBold else FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    lineHeight = (fontSizeSp + 6f).sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .offset(y = yOffsetDp.dp)
+                        .padding(horizontal = 10.dp)
+                )
+            }
         }
     }
 }
@@ -947,49 +976,6 @@ private fun MetadataLine(label: String, value: String) {
 }
 
 @Composable
-private fun SyncedLyricsView(
-    lyrics: LyricsData?,
-    isLoading: Boolean,
-    positionMs: Long,
-    onSeek: (Long) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val listState = rememberLazyListState()
-    Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        when {
-            isLoading -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                CircularProgressIndicator(color = Color.White)
-                Spacer(Modifier.height(10.dp))
-                Text("Loading lyrics...", color = Color.White.copy(0.7f))
-            }
-            lyrics == null -> Text("Lyrics not available for this track.", color = Color.White.copy(0.7f), fontSize = 15.sp)
-            lyrics.isInstrumental -> Text("Instrumental Track", color = MusifyEmerald, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            lyrics.syncedLines.isNotEmpty() -> {
-                val active = lyrics.syncedLines.indexOfLast { it.timeMs <= positionMs + 300L }
-                LaunchedEffect(active) {
-                    if (active >= 0) listState.animateScrollToItem((active - 2).coerceAtLeast(0))
-                }
-                LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxSize()) {
-                    itemsIndexed(lyrics.syncedLines) { i, line ->
-                        val focused = i == active
-                        Text(
-                            text = line.text,
-                            color = if (focused) Color.White else Color.White.copy(0.42f),
-                            fontSize = if (focused) 22.sp else 17.sp,
-                            fontWeight = if (focused) FontWeight.Black else FontWeight.SemiBold,
-                            modifier = Modifier.fillMaxWidth().clickable { onSeek(line.timeMs) }
-                        )
-                    }
-                }
-            }
-            else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
-                item { Text(lyrics.plainLyrics, color = Color.White.copy(0.92f), fontSize = 17.sp, lineHeight = 28.sp) }
-            }
-        }
-    }
-}
-
-@Composable
 private fun UpNextQueueView(vm: MusifyViewModel, onSelect: () -> Unit, modifier: Modifier = Modifier) {
     val state by vm.playerState.collectAsState()
     val aiUpcomingMode by vm.aiUpcomingMode.collectAsState()
@@ -1031,57 +1017,22 @@ private fun UpNextQueueView(vm: MusifyViewModel, onSelect: () -> Unit, modifier:
             Row(
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                     .background(if (current) MusifyAccent.copy(0.24f) else Color.Transparent)
-                    .clickable {
-                        vm.playSong(item, state.queue, contextLabel = state.playingFromContext)
-                        onSelect()
-                    }
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .clickable { vm.playSong(item, state.queue, contextLabel = state.playingFromContext); onSelect() }
+                    .padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                AsyncImage(
-                    model = item.thumbnailUrl,
-                    contentDescription = item.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MusifySurfaceElevated)
-                )
+                AsyncImage(model = item.thumbnailUrl, contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)))
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        item.title,
-                        color = if (current) MusifyEmerald else Color.White,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        item.artist,
-                        color = MusifyTextMuted,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (current) {
-                    Icon(Icons.Rounded.GraphicEq, null, tint = MusifyEmerald, modifier = Modifier.size(20.dp))
+                    Text(item.title, color = if (current) MusifyEmerald else Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(item.artist, color = MusifyTextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
     }
 }
 
-/** Formats milliseconds as m:ss (or h:mm:ss for tracks over an hour). Shared with SearchScreen. */
 fun formatTime(ms: Long): String {
     val totalSec = (ms / 1000L).coerceAtLeast(0L)
-    val h = totalSec / 3600L
-    val m = (totalSec % 3600L) / 60L
-    val sec = totalSec % 60L
-    return if (h > 0L) {
-        String.format(java.util.Locale.US, "%d:%02d:%02d", h, m, sec)
-    } else {
-        String.format(java.util.Locale.US, "%d:%02d", m, sec)
-    }
+    return "%d:%02d".format(totalSec / 60L, totalSec % 60L)
 }
