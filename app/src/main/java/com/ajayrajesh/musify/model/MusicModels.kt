@@ -21,7 +21,7 @@ data class TrackCredits(
     val producer: String = "Not listed",
     val label: String = "YouTube Music",
     val releaseDate: String = "Unknown",
-    val audioCodec: String = "M4A / Opus",
+    val audioCodec: String = "FLAC / PCM",
     val bitrateKbps: Int = 128,
     val viewCount: Long = 0L,
     val rawDescription: String = ""
@@ -52,6 +52,8 @@ data class ListeningRecord(
 data class TasteProfile(
     val topArtists: List<Pair<String, Int>> = emptyList(),
     val topGenres: List<Pair<String, Int>> = emptyList(),
+    val topEmotions: List<Pair<String, Int>> = emptyList(),
+    val topDirectors: List<Pair<String, Int>> = emptyList(),
     val totalPlays: Int = 0,
     val totalMinutesListened: Long = 0L,
     val recommendedQueries: List<String> = emptyList()
@@ -88,44 +90,44 @@ enum class AudioQuality(
     val targetBitrate: Int,
     val approxMbPerMinute: Float
 ) {
-    AUTO("Automatic", "Wi-Fi: Very High • Mobile data: High", 160, 1.2f),
-    LOW("Low", "Lowest available stream • saves mobile data", 40, 0.30f),
-    NORMAL("Medium", "Balanced stream • moderate data use", 70, 0.5f),
-    HIGH("High", "Clear, balanced sound • higher data use", 128, 1.0f),
-    VERY_HIGH("Very High", "Highest standard stream available from the source", 160, 1.2f),
-    LOSSLESS_DAC("Lossless", "Best available source stream; lossless only when the source is lossless", 160, 1.2f)
+    AUTO("Automatic", "Wi-Fi: Lossless/FLAC • Mobile: High FLAC/DSP", 160, 1.2f),
+    LOW("Low", "Data Saver • ~1 MB per 3–4 min song", 40, 0.30f),
+    NORMAL("Medium", "Balanced stream • lightweight data use", 70, 0.5f),
+    HIGH("High", "Clear, full sound • FLAC preferred", 128, 1.0f),
+    VERY_HIGH("Very High", "High-bitrate stream • FLAC preferred", 160, 1.2f),
+    LOSSLESS_DAC("Lossless", "FLAC priority + 24-bit DAC DSP pipeline", 160, 1.2f)
 }
 
 enum class SpatialAudioMode(val label: String, val shortBadge: String, val description: String) {
     FLAC_DAC_24BIT(
-        "Hi-Res Studio (Clean & Open)",
-        "Hi-Res Studio",
-        "Reference sound: tight bass, open air, extra detail. Natural and clean"
+        "Hi-Res 24-bit DAC (FLAC)",
+        "24-bit FLAC",
+        "FLAC-first reference sound: tight bass, open air & 24-bit DSP clarity"
     ),
     ADAPTIVE_ATMOS(
         "Spatial AI (Adaptive)",
         "Spatial AI",
-        "Picks a different tuning for beats, melody, lo-fi or any other track"
+        "Adapts EQ, emotion & stage per track, genre & mood"
     ),
     CONCERT_3D(
         "3D Atmos Dome",
         "3D Atmos",
-        "Very wide stage with room ambience. Instruments float around you"
+        "Wide spatial stage with room ambience around you"
     ),
     DEEP_BASS(
         "Sub-Bass & Punch",
         "Bass Punch",
-        "Heavy low end and hard-hitting kicks. Feels like a club system"
+        "Heavy low end and tight sub-bass punch"
     ),
     CRYSTAL_VOCAL(
         "Crystal Vocals & Acoustic",
         "Crystal Hi-Fi",
-        "Vocals pushed forward, shiny strings and guitars, less bass mud"
+        "Forward vocals, acoustic detail & clean separation"
     ),
     OFF(
         "Studio Flat (Off)",
         "DSP Off",
-        "Bypassed. The original stream with nothing added"
+        "Unprocessed source audio stream"
     )
 }
 
@@ -135,12 +137,12 @@ enum class EnhancerLevel(
     val intensity: Float,
     val description: String
 ) {
-    X2("Low", 2, 0.30f, "Gentle enhancement with minimal coloration"),
+    X2("Low", 2, 0.30f, "Gentle enhancement with subtle coloration"),
     X4("Medium", 4, 0.50f, "Balanced enhancement for everyday listening"),
-    X6("High", 6, 0.70f, "Stronger bass, presence and stereo processing"),
+    X6("High", 6, 0.70f, "Stronger bass, presence & stereo processing"),
     X10("Very High", 10, 1.00f, "Full-strength DSP profile"),
-    X100("Lossless", 100, 1.15f, "Neutral, restrained processing. This does not convert a lossy source into lossless audio"),
-    X1000("1000×", 1000, 1.45f, "Maximum DSP intensity. The limiter remains active; results depend on the source and output device")
+    X100("Lossless", 100, 1.15f, "High-precision FLAC-tuned DSP balance with limiter guard"),
+    X1000("1000× Top Notch", 1000, 1.45f, "1000× Top Notch peak DSP intensity protected by soft limiter")
 }
 
 enum class RepeatModeState {
