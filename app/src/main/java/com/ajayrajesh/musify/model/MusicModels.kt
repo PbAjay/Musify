@@ -89,11 +89,11 @@ enum class AudioQuality(
     val approxMbPerMinute: Float
 ) {
     AUTO("Automatic", "Wi-Fi: Very High • Mobile data: High", 160, 1.2f),
-    LOW("Low (Data Saver)", "~32–48 kbps • ~1 MB per 3–4 min song", 40, 0.30f),
-    NORMAL("Normal", "~70 kbps Opus • Clear & light • 0.5 MB/min", 70, 0.5f),
-    HIGH("High", "128 kbps • Full, balanced sound • 1 MB/min", 128, 1.0f),
-    VERY_HIGH("Very High", "~160 kbps Opus • Best YouTube stream • 1.2 MB/min", 160, 1.2f),
-    LOSSLESS_DAC("Hi-Res 24-bit DAC", "Best stream + studio DSP restores highs & dynamics • 1.2 MB/min", 160, 1.2f)
+    LOW("Low", "Lowest available stream • saves mobile data", 40, 0.30f),
+    NORMAL("Medium", "Balanced stream • moderate data use", 70, 0.5f),
+    HIGH("High", "Clear, balanced sound • higher data use", 128, 1.0f),
+    VERY_HIGH("Very High", "Highest standard stream available from the source", 160, 1.2f),
+    LOSSLESS_DAC("Lossless", "Best available source stream; lossless only when the source is lossless", 160, 1.2f)
 }
 
 enum class SpatialAudioMode(val label: String, val shortBadge: String, val description: String) {
@@ -135,11 +135,12 @@ enum class EnhancerLevel(
     val intensity: Float,
     val description: String
 ) {
-    X2("2×", 2, 0.30f, "Subtle polish. Gentle lift while staying close to the original"),
-    X4("4×", 4, 0.50f, "Noticeable. Clearer highs and fuller bass"),
-    X6("6×", 6, 0.70f, "Rich. Strong character, great for everyday listening"),
-    X10("10×", 10, 1.00f, "Full profile. Every effect at its designed strength"),
-    X100("100×", 100, 1.45f, "PEAK MAXIMUM. Everything pushed to the limit with full 64-bit processing, 24-bit-class precision and the soft limiter on guard")
+    X2("Low", 2, 0.30f, "Gentle enhancement with minimal coloration"),
+    X4("Medium", 4, 0.50f, "Balanced enhancement for everyday listening"),
+    X6("High", 6, 0.70f, "Stronger bass, presence and stereo processing"),
+    X10("Very High", 10, 1.00f, "Full-strength DSP profile"),
+    X100("Lossless", 100, 1.15f, "Neutral, restrained processing. This does not convert a lossy source into lossless audio"),
+    X1000("1000×", 1000, 1.45f, "Maximum DSP intensity. The limiter remains active; results depend on the source and output device")
 }
 
 enum class RepeatModeState {
