@@ -187,8 +187,7 @@ class TasteEngine {
             topArtists = topArtists,
             topGenres = topGenres,
             activeMood = activeMood,
-            stage = stage,
-            latestSong = history.firstOrNull()?.song
+            stage = stage
         )
 
         return TasteProfile(
@@ -219,7 +218,6 @@ class TasteEngine {
         val genreRankMap = profile.topGenres.associate { it.first.lowercase() to it.second }
         val likedIds = likedSongs.mapTo(mutableSetOf()) { it.id }
         val activeMood = currentTimeMood(nowMs)
-
         // history is newest-first: take(8) are the 8 most recently played songs
         val recentPlayedIds = history.take(8).mapTo(mutableSetOf()) { it.song.id }
         val heavilySkippedArtists = history
@@ -231,6 +229,9 @@ class TasteEngine {
 
         val currentSignals = currentSong?.let { extractRichSignals(it).map(String::lowercase).toSet() }.orEmpty()
         val currentArtist = currentSong?.let { primaryArtist(it.artist).lowercase() }.orEmpty()
+        val recentArtistCounts = history.take(18)
+            .groupingBy { primaryArtist(it.song.artist).lowercase() }
+            .eachCount()
 
         return candidates
             .distinctBy { it.id }
@@ -247,12 +248,12 @@ class TasteEngine {
                     if (sig in activeMood.preferredTags) score += 5.0
                 }
 
-                // Encourage variety: reward similar vibe without trapping in one artist
-                if (currentArtist.isNotBlank() && candArtistLower != currentArtist && candSignals.any { it in currentSignals }) {
-                    score += 7.5
-                } else if (currentArtist.isNotBlank() && candArtistLower == currentArtist) {
-                    score += 3.0
+                // Match the musical character, but deliberately rotate artists.
+                if (currentArtist.isNotBlank() && candArtistLower == currentArtist) score -= 16.0
+                if (candArtistLower.isNotBlank()) {
+                    score -= (recentArtistCounts[candArtistLower] ?: 0) * 5.0
                 }
+                if (candArtistLower != currentArtist && candSignals.any { it in currentSignals }) score += 7.5
 
                 if (candidate.id in likedIds) score += 8.0
                 if (candidate.id in recentPlayedIds) score -= 30.0
@@ -296,17 +297,17 @@ class TasteEngine {
         val g2 = genres.getOrNull(1)
 
         // Mix 1: Multi-artist Live Session Blend (updates right after the song you just played)
-        val blendNames = listOfNotNull(latestArtist, a1, a2, a3).distinct().take(3)
+        val blendNames = listOfNotNull(a1, a2, a3, latestArtist).distinct().take(3)
         if (blendNames.isNotEmpty()) {
             val subtitleLead = if (latestSong != null) "Inspired by \"${latestSong.title}\"" else stage.label
-            val queryArtists = blendNames.joinToString(" ")
-            val vibeSuffix = g1 ?: "hit songs"
+            val queryArtists = if (blendNames.size >= 2) blendNames.take(2).joinToString(" ") else ""
+            val vibeSuffix = listOfNotNull(g1, g2).joinToString(" ").ifBlank { "multi artist hits" }
             mixes.add(
                 MixPreset(
                     id = "ai_live_blend_${history.size}",
                     title = "AI Live Blend • ${blendNames.take(2).joinToString(" & ")}",
                     subtitle = "$subtitleLead • Multi-artist mix",
-                    query = "$queryArtists $vibeSuffix mix",
+                    query = "$vibeSuffix multi artist mix $queryArtists".trim(),
                     category = "Today's AI",
                     accentHex = 0xFF7C4DFF,
                     secondaryHex = 0xFF1E1438
@@ -339,8 +340,8 @@ class TasteEngine {
 
         // Mix 3: Time-of-Day Mood + Diverse Artists (never single-singer)
         val moodArtists = listOfNotNull(a1, a3, latestArtist).distinct().take(2)
-        val moodQuery = if (moodArtists.isNotEmpty()) {
-            "${moodArtists.joinToString(" ")} ${mood.label.lowercase()} songs"
+        val moodQuery = if (moodArtists.size >= 2) {
+            "${moodArtists.joinToString(" ")} ${mood.label.lowercase()} multi artist mix"
         } else {
             mood.defaultQuery
         }
@@ -436,7 +437,6 @@ class TasteEngine {
             songMap[song.id] = song
             songScore[song.id] = (songScore[song.id] ?: 0.0) + 6.5
         }
-
         return songScore.entries
             .filter { it.value > 0.0 }
             .sortedByDescending { it.value }
@@ -448,8 +448,7 @@ class TasteEngine {
         topArtists: List<Pair<String, Int>>,
         topGenres: List<Pair<String, Int>>,
         activeMood: TimeMood,
-        stage: LearningStage,
-        latestSong: Song?
+        stage: LearningStage
     ): List<String> = buildList {
         val a1 = topArtists.getOrNull(0)?.first
         val a2 = topArtists.getOrNull(1)?.first
@@ -457,15 +456,11 @@ class TasteEngine {
         val g1 = topGenres.getOrNull(0)?.first
         val g2 = topGenres.getOrNull(1)?.first
 
-        if (latestSong != null) {
-            val cleanLatest = latestSong.title.substringBefore("(").substringBefore("[").trim()
-            if (cleanLatest.length in 3..35) {
-                add("$cleanLatest ${primaryArtist(latestSong.artist)} similar songs")
-            }
-        }
+        // Do not let the latest track dominate every mix. Similarity is derived from
+        // learned style signals below; artist names are supporting hints, not the query anchor.
         if (a1 != null && a2 != null) add("$a1 $a2 ${g1.orEmpty()} mix".trim())
-        if (a1 != null && g1 != null) add("$a1 $g1 songs")
         if (g1 != null) add("$g1 trending songs 2026")
+        if (g1 != null && g2 != null) add("$g1 $g2 multi artist mix")
         if (a2 != null && a3 != null) add("$a2 $a3 hit songs")
         else if (g2 != null) add("$g2 hits songs")
 
@@ -489,7 +484,7 @@ class TasteEngine {
         }
 
         val haystack = "${song.title} ${song.artist} ${song.album}".lowercase()
-        val keywordMap = mapOf(
+        val keywordMap = listOf(
             "malayalam" to "malayalam",
             "tamil" to "tamil",
             "hindi" to "hindi",
@@ -521,7 +516,27 @@ class TasteEngine {
             "devotional" to "devotional",
             "party" to "party",
             "workout" to "workout",
-            "gym" to "workout"
+            "gym" to "workout",
+            "energetic" to "high energy",
+            "high energy" to "high energy",
+            "fast beat" to "high energy",
+            "dance" to "dance",
+            "party" to "dance",
+            "emotional" to "emotional",
+            "heartbreak" to "emotional",
+            "cinematic" to "cinematic",
+            "score" to "cinematic",
+            "bgm" to "cinematic",
+            "peaceful" to "calm",
+            "ambient" to "calm",
+            "relax" to "calm",
+            "motivational" to "motivational",
+            "inspiring" to "motivational",
+            "indie" to "indie",
+            "folk" to "folk",
+            "jazz" to "jazz",
+            "rock" to "rock",
+            "r&b" to "r&b"
         )
 
         for ((needle, tag) in keywordMap) {
