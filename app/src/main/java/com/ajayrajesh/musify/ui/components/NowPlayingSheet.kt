@@ -1,17 +1,20 @@
-
 package com.ajayrajesh.musify.ui.components
 
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -33,6 +36,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -48,9 +53,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
@@ -69,7 +76,7 @@ import kotlin.math.sin
 import kotlin.math.tanh
 
 private enum class NowPlayingModal {
-    NONE, MENU, LYRICS, QUEUE, CREDITS, TIMER, PLAYLIST_PICKER, DAC_DSP
+    NONE, MENU, QUEUE, CREDITS, TIMER, PLAYLIST_PICKER, DAC_DSP
 }
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
@@ -90,7 +97,6 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
         MusifyAudioEnhancer.getOutputDeviceLabel(ctx)
     }
 
-    // Extract dynamic theme color from the current track's album artwork
     var extractedColor by remember { mutableStateOf(MusifyAccent) }
     LaunchedEffect(track.id, track.thumbnailUrl) {
         val color = extractArtworkThemeColor(ctx, track.thumbnailUrl)
@@ -107,6 +113,7 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
     val bgMid = remember(themeAccent) { lerp(Color(0xFF0B0812), themeAccent, 0.14f) }
 
     var modal by remember { mutableStateOf(NowPlayingModal.NONE) }
+    var lyricsOnTop by remember(track.id) { mutableStateOf(false) }
     var scrubbing by remember { mutableStateOf(false) }
     var scrubMs by remember { mutableStateOf(0f) }
 
@@ -114,17 +121,16 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
     val shownMs = if (scrubbing) scrubMs.toLong() else state.positionMs
     val progress = (shownMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
 
-    val previewLine = remember(lyricsData, state.positionMs) {
-        val data = lyricsData ?: return@remember null
-        when {
-            data.isInstrumental -> "Instrumental track"
-            data.syncedLines.isNotEmpty() -> {
-                val active = data.syncedLines.indexOfLast { it.timeMs <= state.positionMs + 300L }
-                data.syncedLines[active.coerceAtLeast(0)].text
-            }
-            else -> data.plainLyrics.lines().firstOrNull { it.isNotBlank() }
-        }
-    }
+    val coverBlurRadius by animateDpAsState(
+        targetValue = if (lyricsOnTop) 18.dp else 0.dp,
+        animationSpec = tween(durationMillis = 320),
+        label = "coverBlur"
+    )
+    val coverAlpha by animateFloatAsState(
+        targetValue = if (lyricsOnTop) 0.42f else 1f,
+        animationSpec = tween(durationMillis = 320),
+        label = "coverAlpha"
+    )
 
     Box(
         modifier = Modifier
@@ -134,7 +140,7 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
             .navigationBarsPadding()
     ) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 6.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -150,18 +156,79 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
 
-            Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+            // Stage: low-opacity lyrics scroll upward behind cover art (visible around top/bottom/sides);
+            // tapping visible lyrics or cover brings full lyrics to top & blurs cover art.
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clickable { lyricsOnTop = !lyricsOnTop },
+                contentAlignment = Alignment.Center
+            ) {
+                BackgroundUpwardLyricsLayer(
+                    lyrics = lyricsData,
+                    positionMs = shownMs,
+                    isPlaying = state.isPlaying && !state.isLoadingStream,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(if (lyricsOnTop) 2f else 0f)
+                )
+
                 AsyncImage(
                     model = track.thumbnailUrl,
                     contentDescription = track.title,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth(0.94f).aspectRatio(1f).clip(RoundedCornerShape(14.dp)).background(MusifySurface)
+                    modifier = Modifier
+                        .fillMaxWidth(0.84f)
+                        .aspectRatio(1f)
+                        .zIndex(1f)
+                        .alpha(coverAlpha)
+                        .blur(coverBlurRadius)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MusifySurface)
                 )
+
+                AnimatedVisibility(
+                    visible = lyricsOnTop,
+                    enter = fadeIn(tween(240)),
+                    exit = fadeOut(tween(220)),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(3f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color.Black.copy(alpha = 0.48f))
+                            .clickable { lyricsOnTop = false }
+                            .padding(horizontal = 18.dp, vertical = 14.dp)
+                    ) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("LYRICS", color = MusifyEmerald, fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+                                Text("Tap to show cover", color = Color.White.copy(0.68f), fontSize = 11.sp)
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            SyncedLyricsView(
+                                lyrics = lyricsData,
+                                isLoading = lyricsLoading,
+                                positionMs = shownMs,
+                                onSeek = { vm.seekTo(it) },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                }
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
 
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -179,7 +246,7 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
 
             AnimatedWaveSeekBar(
                 progress = progress,
@@ -250,7 +317,7 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
             Spacer(Modifier.height(10.dp))
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -284,26 +351,6 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
                     }
                 }
             }
-
-            Spacer(Modifier.height(6.dp))
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(themeAccent.copy(alpha = 0.28f))
-                    .clickable { modal = NowPlayingModal.LYRICS }
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-            ) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Lyrics preview", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
-                    Text("EXPAND", color = Color.White.copy(0.72f), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
-                }
-                if (previewLine != null) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(previewLine, color = Color.White.copy(0.92f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
         }
     }
 
@@ -325,7 +372,7 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
                 HorizontalDivider(color = Color.White.copy(0.1f))
                 Spacer(Modifier.height(6.dp))
                 SheetActionRow(Icons.Rounded.PlaylistAdd, "Add to playlist", "Save into a personal playlist") { modal = NowPlayingModal.PLAYLIST_PICKER }
-                SheetActionRow(Icons.Rounded.GraphicEq, "Hi-Res 24-bit DAC & DSP", "Active: ${prefs.spatialAudioMode.label}") { modal = NowPlayingModal.DAC_DSP }
+                SheetActionRow(Icons.Rounded.GraphicEq, "Media Quality, FLAC & DSP", "Active: ${prefs.spatialAudioMode.label}") { modal = NowPlayingModal.DAC_DSP }
                 SheetActionRow(
                     if (state.repeatMode == RepeatModeState.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                     "Repeat: ${state.repeatMode.name}",
@@ -336,21 +383,6 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
                 SheetActionRow(Icons.Rounded.Timer, "Sleep timer", "Auto-pause playback") { modal = NowPlayingModal.TIMER }
                 SheetActionRow(Icons.Rounded.Info, "Song credits & audio info", "Composer, lyricist, codec & bitrate") { modal = NowPlayingModal.CREDITS }
                 Spacer(Modifier.height(14.dp))
-            }
-        }
-    }
-
-    if (modal == NowPlayingModal.LYRICS) {
-        ModalBottomSheet(
-            onDismissRequest = { modal = NowPlayingModal.NONE },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = lerp(Color(0xFF120B1F), themeAccent, 0.20f)
-        ) {
-            Column(modifier = Modifier.fillMaxWidth().height(520.dp).navigationBarsPadding().padding(horizontal = 20.dp)) {
-                Text(track.title, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(track.artist, color = Color.White.copy(0.7f), fontSize = 13.sp)
-                Spacer(Modifier.height(14.dp))
-                SyncedLyricsView(lyricsData, lyricsLoading, state.positionMs, onSeek = { vm.seekTo(it) }, modifier = Modifier.fillMaxSize())
             }
         }
     }
@@ -417,7 +449,7 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
                     MetadataLine("Label", c?.label ?: "YouTube Music")
                     MetadataLine("Released", c?.releaseDate ?: "Unknown")
                     HorizontalDivider(color = Color.White.copy(0.1f))
-                    MetadataLine("Audio Pipeline", "${c?.audioCodec ?: "Opus/M4A"} • ${c?.bitrateKbps ?: 160} kbps → 24-bit Float PCM (${prefs.spatialAudioMode.shortBadge})")
+                    MetadataLine("Audio Pipeline", "${c?.audioCodec ?: "FLAC"} • ${c?.bitrateKbps ?: 160} kbps • ${prefs.spatialAudioMode.shortBadge}")
                 }
             },
             confirmButton = { TextButton(onClick = { modal = NowPlayingModal.NONE }) { Text("Close", color = MusifyAccent) } }
@@ -495,9 +527,74 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
 }
 
 /**
- * One hill of a wave layer. Its width is absolute (dp), like the system player, while its position
- * is a fraction of the played part, so it wanders back and forth along the bar as the song plays.
+ * Low-opacity lyrics scrolling smoothly upward through the stage area (visible around
+ * top, bottom, and sides while passing behind the cover image).
  */
+@Composable
+private fun BackgroundUpwardLyricsLayer(
+    lyrics: LyricsData?,
+    positionMs: Long,
+    isPlaying: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val lines = remember(lyrics) {
+        when {
+            lyrics == null -> emptyList()
+            lyrics.isInstrumental -> listOf("♪ Instrumental ♪")
+            lyrics.syncedLines.isNotEmpty() -> lyrics.syncedLines.map { it.text }.filter { it.isNotBlank() }
+            else -> lyrics.plainLyrics.lines().map { it.trim() }.filter { it.isNotBlank() }
+        }
+    }
+    if (lines.isEmpty()) return
+
+    val scrollAnim = remember { Animatable(0f) }
+    LaunchedEffect(lines, isPlaying) {
+        if (!isPlaying) return@LaunchedEffect
+        while (true) {
+            scrollAnim.animateTo(
+                targetValue = scrollAnim.value + 1f,
+                animationSpec = tween(durationMillis = 3600, easing = LinearEasing)
+            )
+        }
+    }
+
+    val activeIdx = if (lyrics?.syncedLines?.isNotEmpty() == true) {
+        lyrics.syncedLines.indexOfLast { it.timeMs <= positionMs + 300L }.coerceAtLeast(0)
+    } else {
+        (scrollAnim.value.toInt()) % lines.size
+    }
+
+    BoxWithConstraints(modifier = modifier) {
+        val stageHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+        val fractionOffset = scrollAnim.value - scrollAnim.value.toInt()
+        val lineStepPx = stageHeightPx / 5.5f
+
+        for (slot in -1..6) {
+            val idx = (activeIdx + slot) % lines.size
+            val safeIdx = if (idx < 0) idx + lines.size else idx
+            val yPx = stageHeightPx - (slot + fractionOffset) * lineStepPx
+            val normPos = (yPx / stageHeightPx).coerceIn(0f, 1f)
+            val edgeFade = sin(normPos * PI).toFloat().coerceIn(0f, 1f)
+            val isCurrentLine = slot == 1 || slot == 2
+            val alphaVal = ((if (isCurrentLine) 0.36f else 0.22f) * edgeFade).coerceIn(0.04f, 0.42f)
+
+            Text(
+                text = lines[safeIdx],
+                color = Color.White.copy(alpha = alphaVal),
+                fontSize = if (isCurrentLine) 17.sp else 14.sp,
+                fontWeight = if (isCurrentLine) FontWeight.ExtraBold else FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .offset(y = (yPx / density).dp)
+                    .padding(horizontal = 8.dp)
+            )
+        }
+    }
+}
+
 private class WaveBump(
     val center: Float,
     val wander: Float,
@@ -510,13 +607,8 @@ private class WaveBump(
 )
 
 private class WaveLayerSpec(val bumps: List<WaveBump>)
-
-// Overall flow speed multiplier (1.0 matches the system player; raise for faster, lower for slower)
 private const val WaveFlowSpeed = 1.0f
 
-// Draw order, back to front: dark shade, vivid main, accent glow, pale highlight.
-// The vivid main layer has one big hill (about 65dp wide) that sweeps along the bar and pulses
-// between tall and low, with small side hills filling in while it is low.
 private val WaveLayers = listOf(
     WaveLayerSpec(
         listOf(
@@ -553,7 +645,6 @@ private class WavePalette(
     val line: Color
 )
 
-/** Same hue family as [base] (optionally rotated), with absolute saturation and brightness. */
 private fun tone(base: Color, hueShift: Float, sat: Float, value: Float): Color {
     val hsv = FloatArray(3)
     android.graphics.Color.colorToHSV(base.toArgb(), hsv)
@@ -563,7 +654,6 @@ private fun tone(base: Color, hueShift: Float, sat: Float, value: Float): Color 
     return Color(android.graphics.Color.HSVToColor(hsv))
 }
 
-// Four clearly different tones so every layer is easy to tell apart
 private fun buildWavePalette(accent: Color): WavePalette = WavePalette(
     shadow = tone(accent, -6f, 0.90f, 0.52f).copy(alpha = 0.96f),
     deep = tone(accent, 0f, 0.85f, 1.00f).copy(alpha = 0.96f),
@@ -593,13 +683,11 @@ private fun DrawScope.drawWaveLayer(
     val widthDp = playedWidth / dp
     val t = time * WaveFlowSpeed
 
-    // Waves ease in during the first part of a song; flat zones between hills, like the reference
     val growIn = smoothStep((widthDp - 10f) / 90f)
     val leftFade = 12f * dp
     val rightFade = 16f * dp
     val steps = (playedWidth / (2f * dp)).toInt().coerceIn(8, 320)
 
-    // Where each hill is right now (px from the start of the bar), how wide, and how tall (0..1)
     val n = layer.bumps.size
     val centers = FloatArray(n)
     val sigmas = FloatArray(n)
@@ -621,7 +709,6 @@ private fun DrawScope.drawWaveLayer(
             val d = dist - centers[k]
             raw += amps[k] * exp(-(d * d) / (2f * sigmas[k] * sigmas[k]))
         }
-        // Soft cap so overlapping hills never get taller than the bar allows
         val shaped = if (raw < 0.8f) raw else 0.8f + 0.2f * tanh((raw - 0.8f) / 0.2f)
         val envelope = smoothStep(dist / leftFade) * smoothStep((playedWidth - dist) / rightFade)
         path.lineTo(trackStart + dist, baseY - shaped * envelope * growIn * maxHeight)
@@ -639,12 +726,6 @@ private fun DrawScope.drawWaveLayer(
     )
 }
 
-/**
- * Layered flowing wave seek bar modelled on the system media player. Four wave layers (dark, vivid,
- * accent, pale) made of wide rounded hills sweep and pulse along the played part on a continuous frame
- * clock, so the motion never restarts or jumps. All colors come from the dominant artwork color. The
- * thumb glides between position updates, and the waves flatten smoothly on pause.
- */
 @Composable
 private fun AnimatedWaveSeekBar(
     progress: Float,
@@ -654,36 +735,21 @@ private fun AnimatedWaveSeekBar(
     onScrubFinished: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // Continuous clock (seconds); only advances while playing, so pausing freezes the shape
-    var timeSec by remember { mutableStateOf(0f) }
-    LaunchedEffect(isPlaying) {
-        if (isPlaying) {
-            var last = withFrameNanos { it }
-            while (true) {
-                val now = withFrameNanos { it }
-                timeSec += ((now - last) / 1_000_000_000f).coerceAtMost(0.05f)
-                last = now
-            }
-        }
-    }
-
+    val infinite = rememberInfiniteTransition(label = "waveSeek")
+    val phase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1900, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "wavePhase"
+    )
     val activeAmp by animateFloatAsState(
         targetValue = if (isPlaying) 1f else 0f,
-        animationSpec = tween(durationMillis = 450),
+        animationSpec = tween(durationMillis = 380),
         label = "waveAmplitude"
     )
-
-    // Thumb glides linearly between the ~500ms position updates instead of stepping
-    var dragging by remember { mutableStateOf(false) }
-    val shownProgress = remember { Animatable(progress.coerceIn(0f, 1f)) }
-    LaunchedEffect(progress, dragging) {
-        val target = progress.coerceIn(0f, 1f)
-        if (dragging) shownProgress.snapTo(target)
-        else shownProgress.animateTo(target, tween(durationMillis = 520, easing = LinearEasing))
-    }
-
-    val palette = remember(accentColor) { buildWavePalette(accentColor) }
-    val wavePath = remember { Path() }
 
     var lastDragFraction by remember { mutableStateOf(progress) }
     val latestOnScrub by rememberUpdatedState(onScrub)
@@ -705,18 +771,11 @@ private fun AnimatedWaveSeekBar(
                         val pad = 10.dp.toPx()
                         val usable = (size.width - pad * 2f).coerceAtLeast(1f)
                         val frac = ((offset.x - pad) / usable).coerceIn(0f, 1f)
-                        dragging = true
                         lastDragFraction = frac
                         latestOnScrub(frac)
                     },
-                    onDragEnd = {
-                        latestOnFinished(lastDragFraction)
-                        dragging = false
-                    },
-                    onDragCancel = {
-                        latestOnFinished(lastDragFraction)
-                        dragging = false
-                    },
+                    onDragEnd = { latestOnFinished(lastDragFraction) },
+                    onDragCancel = { latestOnFinished(lastDragFraction) },
                     onHorizontalDrag = { change, _ ->
                         change.consume()
                         val pad = 10.dp.toPx()
@@ -733,34 +792,38 @@ private fun AnimatedWaveSeekBar(
         val trackEnd = (size.width - pad).coerceAtLeast(trackStart + 1f)
         val trackWidth = trackEnd - trackStart
         val centerY = size.height / 2f
-        val thumbX = trackStart + trackWidth * shownProgress.value.coerceIn(0f, 1f)
+        val thumbX = trackStart + trackWidth * progress.coerceIn(0f, 1f)
         val strokePx = 4.dp.toPx()
-        val maxWaveHeight = 21.dp.toPx() * activeAmp
-        val time = timeSec
+        val maxWaveHeight = 14.dp.toPx() * activeAmp
 
-        // Inactive track
         drawLine(
-            color = Color.White.copy(alpha = 0.30f),
+            color = Color.White.copy(alpha = 0.22f),
             start = Offset(trackStart, centerY),
             end = Offset(trackEnd, centerY),
             strokeWidth = strokePx,
             cap = StrokeCap.Round
         )
 
-        if (thumbX - trackStart > 2f) {
-            val baseY = centerY - strokePx * 0.3f
-            drawWaveLayer(wavePath, WaveLayers[0], palette.shadow, time, trackStart, thumbX, baseY, maxWaveHeight)
-            drawWaveLayer(wavePath, WaveLayers[1], palette.deep, time, trackStart, thumbX, baseY, maxWaveHeight)
-            drawWaveLayer(wavePath, WaveLayers[2], palette.glow, time, trackStart, thumbX, baseY, maxWaveHeight)
-            drawWaveLayer(wavePath, WaveLayers[3], palette.light, time, trackStart, thumbX, baseY, maxWaveHeight)
+        val playedWidth = (thumbX - trackStart).coerceAtLeast(0f)
+        if (playedWidth > 2f) {
+            val palette = buildWavePalette(accentColor)
+            val path = Path()
+            val layerColors = listOf(palette.shadow, palette.deep, palette.glow, palette.light)
+            for (i in WaveLayers.indices) {
+                drawWaveLayer(
+                    path = path,
+                    layer = WaveLayers[i],
+                    color = layerColors[i],
+                    time = phase,
+                    trackStart = trackStart,
+                    thumbX = thumbX,
+                    baseY = centerY,
+                    maxHeight = maxWaveHeight
+                )
+            }
 
-            // Crisp active base line
             drawLine(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(palette.deep, palette.line),
-                    startX = trackStart,
-                    endX = thumbX
-                ),
+                color = palette.line,
                 start = Offset(trackStart, centerY),
                 end = Offset(thumbX, centerY),
                 strokeWidth = strokePx,
@@ -768,15 +831,14 @@ private fun AnimatedWaveSeekBar(
             )
         }
 
-        // Soft halo + white ring + theme-colored center thumb
         val thumbRadius = 7.dp.toPx()
         drawCircle(
-            color = palette.line.copy(alpha = 0.38f),
+            color = accentColor.copy(alpha = 0.35f),
             radius = thumbRadius + 4.dp.toPx(),
             center = Offset(thumbX, centerY)
         )
         drawCircle(
-            color = palette.line,
+            color = accentColor,
             radius = thumbRadius,
             center = Offset(thumbX, centerY)
         )
@@ -806,82 +868,55 @@ private suspend fun extractArtworkThemeColor(context: android.content.Context, u
     }
 }
 
-/**
- * Picks the artwork's dominant hue (by area, like the system media player) instead of the single
- * most saturated pixel, so the theme matches what the cover actually looks like.
- */
 private fun pickVibrantAccentColor(bitmap: Bitmap): Color {
-    val bins = 24
-    val weights = FloatArray(bins)
     val hsv = FloatArray(3)
-    val stepX = (bitmap.width / 32).coerceAtLeast(1)
-    val stepY = (bitmap.height / 32).coerceAtLeast(1)
+    var bestColorInt = 0
+    var bestScore = -1f
+    var rSum = 0L
+    var gSum = 0L
+    var bSum = 0L
+    var count = 0L
+
+    val stepX = (bitmap.width / 24).coerceAtLeast(1)
+    val stepY = (bitmap.height / 24).coerceAtLeast(1)
 
     var y = 0
     while (y < bitmap.height) {
         var x = 0
         while (x < bitmap.width) {
             val px = bitmap.getPixel(x, y)
-            if (android.graphics.Color.alpha(px) > 180) {
+            val alpha = android.graphics.Color.alpha(px)
+            if (alpha > 180) {
                 android.graphics.Color.colorToHSV(px, hsv)
-                if (hsv[1] >= 0.22f && hsv[2] in 0.18f..0.98f) {
-                    val bin = ((hsv[0] / 360f) * bins).toInt().coerceIn(0, bins - 1)
-                    weights[bin] += 1f + hsv[1] * 0.5f
-                }
-            }
-            x += stepX
-        }
-        y += stepY
-    }
-
-    var bestBin = -1
-    var bestScore = 0f
-    for (i in 0 until bins) {
-        val score = weights[i] + 0.5f * (weights[(i - 1 + bins) % bins] + weights[(i + 1) % bins])
-        if (score > bestScore) {
-            bestScore = score
-            bestBin = i
-        }
-    }
-    if (bestBin < 0) return MusifyAccent
-
-    // Average the pixels that belong to the winning hue (winning bin and its neighbours)
-    var sumSin = 0.0
-    var sumCos = 0.0
-    var sumS = 0f
-    var sumV = 0f
-    var n = 0
-    y = 0
-    while (y < bitmap.height) {
-        var x = 0
-        while (x < bitmap.width) {
-            val px = bitmap.getPixel(x, y)
-            if (android.graphics.Color.alpha(px) > 180) {
-                android.graphics.Color.colorToHSV(px, hsv)
-                if (hsv[1] >= 0.22f && hsv[2] in 0.18f..0.98f) {
-                    val bin = ((hsv[0] / 360f) * bins).toInt().coerceIn(0, bins - 1)
-                    val diff = kotlin.math.abs(((bin - bestBin + bins + bins / 2) % bins) - bins / 2)
-                    if (diff <= 1) {
-                        val rad = Math.toRadians(hsv[0].toDouble())
-                        sumSin += kotlin.math.sin(rad)
-                        sumCos += kotlin.math.cos(rad)
-                        sumS += hsv[1]
-                        sumV += hsv[2]
-                        n++
+                val sat = hsv[1]
+                val value = hsv[2]
+                if (value in 0.25f..0.96f && sat >= 0.28f) {
+                    val score = sat * 2.1f + (1f - kotlin.math.abs(value - 0.68f))
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestColorInt = px
                     }
+                    rSum += android.graphics.Color.red(px)
+                    gSum += android.graphics.Color.green(px)
+                    bSum += android.graphics.Color.blue(px)
+                    count++
                 }
             }
             x += stepX
         }
         y += stepY
     }
-    if (n == 0) return MusifyAccent
 
-    var hue = Math.toDegrees(kotlin.math.atan2(sumSin, sumCos)).toFloat()
-    if (hue < 0f) hue += 360f
-    val sat = (sumS / n).coerceIn(0.55f, 0.92f)
-    val value = (sumV / n).coerceIn(0.62f, 0.94f)
-    return Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, value)))
+    return when {
+        bestScore > 0f -> {
+            android.graphics.Color.colorToHSV(bestColorInt, hsv)
+            hsv[1] = hsv[1].coerceIn(0.55f, 0.92f)
+            hsv[2] = hsv[2].coerceIn(0.62f, 0.94f)
+            Color(android.graphics.Color.HSVToColor(hsv))
+        }
+        count > 0L -> Color((rSum / count).toInt(), (gSum / count).toInt(), (bSum / count).toInt())
+        else -> MusifyAccent
+    }
 }
 
 @Composable
