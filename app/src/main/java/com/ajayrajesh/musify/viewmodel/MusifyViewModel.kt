@@ -82,7 +82,6 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private val _isLoadingStation = MutableStateFlow(false)
     val isLoadingStation: StateFlow<Boolean> = _isLoadingStation.asStateFlow()
 
-    // Toggle between Normal upcoming queue vs AI Personalized upcoming queue
     private val _aiUpcomingMode = MutableStateFlow(true)
     val aiUpcomingMode: StateFlow<Boolean> = _aiUpcomingMode.asStateFlow()
 
@@ -373,15 +372,11 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /**
-     * Continuously expands the queue in the background whenever fewer than 6 upcoming songs
-     * remain, so playback never runs dry until the user stops or pauses.
-     */
     private fun ensureEndlessQueue(anchorSong: Song, currentQueue: List<Song>) {
         if (isExpandingQueue || !_settings.value.autoQueueRecommendations) return
         val state = _playerState.value
         val remaining = (currentQueue.size - 1 - state.currentIndex).coerceAtLeast(0)
-        if (remaining >= 6) return
+        if (remaining >= 12) return
 
         isExpandingQueue = true
         queueExpandJob?.cancel()
@@ -389,10 +384,10 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val existingIds = _playerState.value.queue.mapTo(mutableSetOf()) { it.id }
                 val queries = buildList {
+                    _tasteProfile.value.recommendedQueries.take(4).forEach { add(it) }
                     val artist = anchorSong.artist.substringBefore(",").substringBefore("&").trim()
-                    if (artist.isNotBlank()) add("$artist hit songs")
-                    _tasteProfile.value.recommendedQueries.take(3).forEach { add(it) }
-                    add("Trending Hit Songs Official Audio")
+                    if (artist.isNotBlank()) add("$artist similar songs mix")
+                    add("Top Hit Songs Playlist Mix")
                 }.distinct()
 
                 val freshTracks = mutableListOf<Song>()
@@ -404,7 +399,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                             existingIds.add(s.id)
                         }
                     }
-                    if (freshTracks.size >= 18) break
+                    if (freshTracks.size >= 30) break
                 }
 
                 if (freshTracks.isNotEmpty()) {
@@ -535,10 +530,6 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /**
-     * Switches between AI Personalized Upcoming and Normal Upcoming so the user sees a clear
-     * difference in both upcoming track order and personal recommendations.
-     */
     fun toggleAiUpcomingMode() {
         val nextMode = !_aiUpcomingMode.value
         _aiUpcomingMode.value = nextMode
@@ -1032,7 +1023,6 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         refreshWrappedSnapshot()
     }
 
-    /** Updates Today's AI mixes right after every played song without forcing full Home reloads. */
     private fun refreshLiveMixesOnly() {
         if (!_settings.value.personalAiEnabled) return
         _personalMixes.value = tasteEngine.buildPersonalMixes(
@@ -1103,6 +1093,37 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         _playlists.value = updated
         storage.savePlaylists(updated)
         _snackbarMessage.value = "Added '${song.title}' to playlist"
+    }
+
+    fun addSongToQueue(song: Song, playNext: Boolean = false) {
+        val currentState = _playerState.value
+        val currentQueue = currentState.queue
+        if (currentQueue.isEmpty()) {
+            playSong(song, listOf(song), contextLabel = "Queue")
+            _snackbarMessage.value = "Playing '${song.title}'"
+            return
+        }
+
+        val filtered = currentQueue.filterNot { it.id == song.id }
+        val insertAt = if (playNext) {
+            (currentState.currentIndex + 1).coerceIn(0, filtered.size)
+        } else {
+            filtered.size
+        }
+        val updated = filtered.toMutableList().apply { add(insertAt, song) }
+        val adjustedIndex = if (insertAt <= currentState.currentIndex) {
+            currentState.currentIndex + 1
+        } else {
+            currentState.currentIndex
+        }
+        _playerState.update {
+            it.copy(queue = updated, currentIndex = adjustedIndex)
+        }
+        _snackbarMessage.value = if (playNext) {
+            "Will play '${song.title}' next"
+        } else {
+            "Added '${song.title}' to queue"
+        }
     }
 
     fun setSleepTimerMinutes(minutes: Int) {
