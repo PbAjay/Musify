@@ -1031,4 +1031,57 @@ private fun UpNextQueueView(vm: MusifyViewModel, onSelect: () -> Unit, modifier:
             Row(
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                     .background(if (current) MusifyAccent.copy(0.24f) else Color.Transparent)
-                    .clickable { vm.play
+                    .clickable {
+                        vm.playSong(item, state.queue, contextLabel = state.playingFromContext)
+                        onSelect()
+                    }
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AsyncImage(
+                    model = item.thumbnailUrl,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MusifySurfaceElevated)
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        item.title,
+                        color = if (current) MusifyEmerald else Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        item.artist,
+                        color = MusifyTextMuted,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (current) {
+                    Icon(Icons.Rounded.GraphicEq, null, tint = MusifyEmerald, modifier = Modifier.size(20.dp))
+                }
+            }
+        }
+    }
+}
+
+/** Formats milliseconds as m:ss (or h:mm:ss for tracks over an hour). Shared with SearchScreen. */
+fun formatTime(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val h = totalSec / 3600L
+    val m = (totalSec % 3600L) / 60L
+    val sec = totalSec % 60L
+    return if (h > 0L) {
+        String.format(java.util.Locale.US, "%d:%02d:%02d", h, m, sec)
+    } else {
+        String.format(java.util.Locale.US, "%d:%02d", m, sec)
+    }
+}
