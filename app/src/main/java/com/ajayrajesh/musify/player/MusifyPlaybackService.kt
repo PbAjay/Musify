@@ -8,12 +8,12 @@ import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
-import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -61,8 +61,6 @@ class MusifyPlaybackService : MediaSessionService() {
                 enableFloatOutput: Boolean,
                 enableAudioTrackPlaybackParams: Boolean
             ): AudioSink {
-                // Float output is off on purpose: ExoPlayer skips custom processors on its float path.
-                // The Musify DSP runs in 64-bit math and writes dithered 16-bit PCM.
                 return DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(false)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
@@ -71,9 +69,8 @@ class MusifyPlaybackService : MediaSessionService() {
             }
         }
 
-        // Start playing after 0.3s of buffered audio instead of ExoPlayer's default 2.5s.
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 60_000, 300, 1_500)
+            .setBufferDurationsMs(15_000, 60_000, 250, 1_200)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
@@ -91,6 +88,14 @@ class MusifyPlaybackService : MediaSessionService() {
         rawPlayer.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 MusifyAudioEnhancer.attachToSession(this@MusifyPlaybackService, audioSessionId)
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                forceRefreshNotification()
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                forceRefreshNotification()
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -126,19 +131,23 @@ class MusifyPlaybackService : MediaSessionService() {
             override fun hasPreviousMediaItem(): Boolean = true
 
             override fun seekToNext() {
-                MusifyPlaybackBridge.onSkipNext?.invoke()
+                mainHandler.post { MusifyPlaybackBridge.onSkipNext?.invoke() }
+                forceRefreshNotification()
             }
 
             override fun seekToNextMediaItem() {
-                MusifyPlaybackBridge.onSkipNext?.invoke()
+                mainHandler.post { MusifyPlaybackBridge.onSkipNext?.invoke() }
+                forceRefreshNotification()
             }
 
             override fun seekToPrevious() {
-                MusifyPlaybackBridge.onSkipPrevious?.invoke()
+                mainHandler.post { MusifyPlaybackBridge.onSkipPrevious?.invoke() }
+                forceRefreshNotification()
             }
 
             override fun seekToPreviousMediaItem() {
-                MusifyPlaybackBridge.onSkipPrevious?.invoke()
+                mainHandler.post { MusifyPlaybackBridge.onSkipPrevious?.invoke() }
+                forceRefreshNotification()
             }
         }
 
@@ -173,11 +182,13 @@ class MusifyPlaybackService : MediaSessionService() {
                 customCommand: SessionCommand,
                 args: Bundle
             ): ListenableFuture<SessionResult> {
-                when (customCommand.customAction) {
-                    ACTION_TOGGLE_LIKE -> MusifyPlaybackBridge.onToggleLikeCurrent?.invoke()
-                    ACTION_TOGGLE_SHUFFLE -> MusifyPlaybackBridge.onToggleShuffle?.invoke()
+                mainHandler.post {
+                    when (customCommand.customAction) {
+                        ACTION_TOGGLE_LIKE -> MusifyPlaybackBridge.onToggleLikeCurrent?.invoke()
+                        ACTION_TOGGLE_SHUFFLE -> MusifyPlaybackBridge.onToggleShuffle?.invoke()
+                    }
+                    refreshCustomButtons()
                 }
-                refreshCustomButtons()
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
         }
@@ -197,8 +208,10 @@ class MusifyPlaybackService : MediaSessionService() {
     }
 
     private fun forceRefreshNotification() {
-        mediaSession?.let { session ->
-            runCatching { onUpdateNotification(session, true) }
+        mainHandler.post {
+            mediaSession?.let { session ->
+                runCatching { onUpdateNotification(session, true) }
+            }
         }
     }
 
@@ -225,7 +238,9 @@ class MusifyPlaybackService : MediaSessionService() {
 
     private fun refreshCustomButtons() {
         mediaSession?.setCustomLayout(buildCustomButtons())
-        forceRefreshNotification()
+        mediaSession?.let { session ->
+            runCatching { onUpdateNotification(session, true) }
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
