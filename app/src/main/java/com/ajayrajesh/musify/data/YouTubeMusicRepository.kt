@@ -232,10 +232,11 @@ class YouTubeMusicRepository {
     }
 
     private fun pruneCache() {
-        if (bundleCache.size <= MAX_CACHED_BUNDLES) return
+        val excess = bundleCache.size - MAX_CACHED_BUNDLES
+        if (excess <= 0) return
         bundleCache.entries
             .sortedBy { it.value.fetchedAt }
-            .take(bundleCache.size - MAX_CACHED_BUNDLES)
+            .take(excess)
             .forEach { bundleCache.remove(it.key) }
     }
 
@@ -303,9 +304,16 @@ class YouTubeMusicRepository {
             }
             AudioQuality.NORMAL -> closestTo(streams, 70)
             AudioQuality.HIGH, AudioQuality.AUTO -> closestTo(streams, 128)
-            AudioQuality.VERY_HIGH, AudioQuality.LOSSLESS_DAC -> streams.maxWithOrNull(
+            AudioQuality.VERY_HIGH -> streams.maxWithOrNull(
                 compareBy<AudioStream> { bitrateOf(it) }.thenBy { if (isOpus(it)) 1 else 0 }
             )
+            AudioQuality.LOSSLESS_DAC -> {
+                // Prefer a genuine FLAC stream if the provider exposes one; otherwise prefer
+                // the best non-Opus source. Never transcode Opus and call it lossless.
+                streams.firstOrNull { it.format?.name?.contains("FLAC", ignoreCase = true) == true }
+                    ?: streams.filterNot { isOpus(it) }.maxByOrNull { bitrateOf(it) }
+                    ?: streams.maxByOrNull { bitrateOf(it) }
+            }
         }
     }
 
