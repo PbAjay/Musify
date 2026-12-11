@@ -537,11 +537,14 @@ private fun BackgroundUpwardLyricsLayer(
     isPlaying: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val lines = remember(lyrics) {
+    val synced = remember(lyrics) {
+        lyrics?.syncedLines?.filter { it.text.isNotBlank() }.orEmpty()
+    }
+    val lines = remember(lyrics, synced) {
         when {
             lyrics == null -> emptyList()
             lyrics.isInstrumental -> listOf("♪ Instrumental ♪")
-            lyrics.syncedLines.isNotEmpty() -> lyrics.syncedLines.map { it.text }.filter { it.isNotBlank() }
+            synced.isNotEmpty() -> synced.map { it.text }
             else -> lyrics.plainLyrics.lines().map { it.trim() }.filter { it.isNotBlank() }
         }
     }
@@ -558,22 +561,22 @@ private fun BackgroundUpwardLyricsLayer(
         }
     }
 
-    val activeIdx = if (lyrics?.syncedLines?.isNotEmpty() == true) {
-        lyrics.syncedLines.indexOfLast { it.timeMs <= positionMs + 300L }.coerceAtLeast(0)
+    val activeIdx = if (synced.isNotEmpty()) {
+        synced.indexOfLast { it.timeMs <= positionMs + 300L }.coerceAtLeast(0)
     } else {
         (scrollAnim.value.toInt()) % lines.size
     }
 
     BoxWithConstraints(modifier = modifier) {
-        val stageHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+        val stageHeightDp = maxHeight.value.coerceAtLeast(1f)
         val fractionOffset = scrollAnim.value - scrollAnim.value.toInt()
-        val lineStepPx = stageHeightPx / 5.5f
+        val lineStepDp = stageHeightDp / 5.5f
 
         for (slot in -1..6) {
             val idx = (activeIdx + slot) % lines.size
             val safeIdx = if (idx < 0) idx + lines.size else idx
-            val yPx = stageHeightPx - (slot + fractionOffset) * lineStepPx
-            val normPos = (yPx / stageHeightPx).coerceIn(0f, 1f)
+            val yDp = stageHeightDp - (slot + fractionOffset) * lineStepDp
+            val normPos = (yDp / stageHeightDp).coerceIn(0f, 1f)
             val edgeFade = sin(normPos * PI).toFloat().coerceIn(0f, 1f)
             val isCurrentLine = slot == 1 || slot == 2
             val alphaVal = ((if (isCurrentLine) 0.36f else 0.22f) * edgeFade).coerceIn(0.04f, 0.42f)
@@ -588,7 +591,7 @@ private fun BackgroundUpwardLyricsLayer(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .offset(y = (yPx / density).dp)
+                    .offset(y = yDp.dp)
                     .padding(horizontal = 8.dp)
             )
         }
