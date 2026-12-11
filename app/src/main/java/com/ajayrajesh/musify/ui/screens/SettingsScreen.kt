@@ -11,7 +11,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,7 +36,6 @@ import java.util.Locale
 private enum class SettingsPage(val title: String) {
     ROOT("Settings"),
     ACCOUNT("Account & API"),
-    AUDIO_DAC("Hi-Res 24-bit DAC & DSP"),
     MEDIA_QUALITY("Media quality"),
     PLAYBACK("Playback"),
     DATA_USAGE("Data usage & saver"),
@@ -84,7 +82,6 @@ fun SettingsScreen(vm: MusifyViewModel) {
             when (page) {
                 SettingsPage.ROOT -> SettingsRootList(vm = vm, onOpenPage = { activePage = it })
                 SettingsPage.ACCOUNT -> AccountSettingsPage(vm = vm)
-                SettingsPage.AUDIO_DAC -> AudioDacSettingsPage(vm = vm)
                 SettingsPage.MEDIA_QUALITY -> MediaQualitySettingsPage(vm = vm)
                 SettingsPage.PLAYBACK -> PlaybackSettingsPage(vm = vm)
                 SettingsPage.DATA_USAGE -> DataUsageSettingsPage(vm = vm)
@@ -117,7 +114,7 @@ private fun SettingsRootList(
             QuickSettingCard(
                 icon = Icons.Rounded.DataSaverOn,
                 title = "Data Saver mode",
-                subtitle = if (settings.dataSaverMode) "On" else "Off",
+                subtitle = if (settings.dataSaverMode) "On (~1 MB/song)" else "Off",
                 active = settings.dataSaverMode,
                 modifier = Modifier.weight(1f),
                 onClick = { vm.updateSettings(dataSaverMode = !settings.dataSaverMode) }
@@ -141,15 +138,9 @@ private fun SettingsRootList(
             onClick = { onOpenPage(SettingsPage.ACCOUNT) }
         )
         SettingsTopicRow(
-            icon = Icons.Rounded.Headphones,
-            title = "Hi-Res 24-bit DAC & Spatial Audio",
-            subtitle = settings.spatialAudioMode.label,
-            onClick = { onOpenPage(SettingsPage.AUDIO_DAC) }
-        )
-        SettingsTopicRow(
             icon = Icons.Rounded.GraphicEq,
             title = "Media quality",
-            subtitle = "Wi-Fi: ${settings.wifiQuality.label} • Cellular: ${settings.cellularQuality.label}",
+            subtitle = "${settings.spatialAudioMode.shortBadge} • ${settings.enhancerLevel.label} • Wi-Fi: ${settings.wifiQuality.label}",
             onClick = { onOpenPage(SettingsPage.MEDIA_QUALITY) }
         )
         SettingsTopicRow(
@@ -246,9 +237,10 @@ private fun SettingsTopicRow(
 }
 
 @Composable
-private fun AudioDacSettingsPage(vm: MusifyViewModel) {
+private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
     val context = LocalContext.current
     val settings by vm.settings.collectAsState()
+    val playerState by vm.playerState.collectAsState()
     val outputDevice = remember(settings.spatialAudioMode) {
         MusifyAudioEnhancer.getOutputDeviceLabel(context)
     }
@@ -258,7 +250,7 @@ private fun AudioDacSettingsPage(vm: MusifyViewModel) {
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Column(
             modifier = Modifier
@@ -266,23 +258,38 @@ private fun AudioDacSettingsPage(vm: MusifyViewModel) {
                 .clip(RoundedCornerShape(16.dp))
                 .background(MusifySurface)
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text("Active Audio Pipeline", color = MusifyEmerald, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            Text("64-bit DSP • 24-bit-class precision • $outputDevice", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+            Text("Playing right now • $outputDevice", color = MusifyEmerald, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            val credits = playerState.currentCredits
             Text(
-                "Real-time 10-band EQ, bass harmonics, harmonic exciter, stereo width, compressor and soft limiter, processed in 64-bit float and dithered on output.",
-                color = MusifyTextMuted,
-                fontSize = 12.sp
+                if (credits != null) "${credits.audioCodec} • ${credits.bitrateKbps} kbps • ${settings.enhancerLevel.label}" else "FLAC / 24-bit DSP Ready",
+                color = Color.White,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.ExtraBold
             )
             Text(
                 MusifyAudioEnhancer.describeActiveChain(),
-                color = MusifyEmerald,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold
+                color = MusifyTextMuted,
+                fontSize = 12.sp
             )
         }
 
+        QualitySelectionCard(
+            title = "Wi-Fi streaming quality",
+            description = "Choose audio quality when connected to Wi-Fi.",
+            selected = settings.wifiQuality,
+            onSelect = { vm.updateSettings(wifiQuality = it) }
+        )
+
+        QualitySelectionCard(
+            title = "Cellular streaming quality",
+            description = "Choose audio quality when using mobile data.",
+            selected = settings.cellularQuality,
+            onSelect = { vm.updateSettings(cellularQuality = it) }
+        )
+
+        // Enhancer intensity selector inside Media Quality
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -292,38 +299,37 @@ private fun AudioDacSettingsPage(vm: MusifyViewModel) {
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text("Audio Enhancer Level", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                EnhancerLevel.entries.forEach { level ->
-                    val selected = settings.enhancerLevel == level
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (selected) MusifyEmerald else Color.White.copy(alpha = 0.07f))
-                            .clickable { vm.setEnhancerLevel(level) }
-                            .padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
+            EnhancerLevel.entries.forEach { level ->
+                val selected = settings.enhancerLevel == level
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (selected) MusifyAccent.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.04f))
+                        .clickable { vm.setEnhancerLevel(level) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(
+                        selected = selected,
+                        onClick = { vm.setEnhancerLevel(level) },
+                        colors = RadioButtonDefaults.colors(selectedColor = MusifyEmerald)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             level.label,
-                            color = if (selected) Color.Black else Color.White,
+                            color = if (selected) MusifyEmerald else Color.White,
                             fontSize = 14.sp,
-                            fontWeight = FontWeight.ExtraBold
+                            fontWeight = FontWeight.Bold
                         )
+                        Text(level.description, color = MusifyTextMuted, fontSize = 11.sp)
                     }
                 }
             }
-            Text(settings.enhancerLevel.description, color = MusifyTextMuted, fontSize = 12.sp)
-            Text(
-                "Tip: switch between profiles while a song plays. Each one changes the sound instantly.",
-                color = MusifyTextMuted,
-                fontSize = 11.sp
-            )
         }
 
+        // Hi-Res 24-bit DAC & Spatial Audio inside Media Quality
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -332,7 +338,7 @@ private fun AudioDacSettingsPage(vm: MusifyViewModel) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text("Audio Enhancement Profile", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text("Hi-Res 24-bit DAC & Spatial Audio", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             SpatialAudioMode.entries.forEach { mode ->
                 Row(
                     modifier = Modifier
@@ -354,58 +360,6 @@ private fun AudioDacSettingsPage(vm: MusifyViewModel) {
                 }
             }
         }
-        Spacer(Modifier.height(24.dp))
-    }
-}
-
-@Composable
-private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
-    val settings by vm.settings.collectAsState()
-    val playerState by vm.playerState.collectAsState()
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(MusifySurface)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text("Playing right now", color = MusifyEmerald, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            val credits = playerState.currentCredits
-            Text(
-                if (credits != null) "${credits.audioCodec} • ${credits.bitrateKbps} kbps" else "Nothing playing yet",
-                color = Color.White,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.ExtraBold
-            )
-            Text(
-                "Change a quality below while a song plays: it switches instantly and keeps your position, so you can hear the difference.",
-                color = MusifyTextMuted,
-                fontSize = 12.sp
-            )
-        }
-
-        QualitySelectionCard(
-            title = "Wi-Fi streaming quality",
-            description = "Choose audio quality when connected to Wi-Fi.",
-            selected = settings.wifiQuality,
-            onSelect = { vm.updateSettings(wifiQuality = it) }
-        )
-
-        QualitySelectionCard(
-            title = "Cellular streaming quality",
-            description = "Choose audio quality when using mobile data.",
-            selected = settings.cellularQuality,
-            onSelect = { vm.updateSettings(cellularQuality = it) }
-        )
 
         Column(
             modifier = Modifier
@@ -515,7 +469,7 @@ private fun PlaybackSettingsPage(vm: MusifyViewModel) {
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
             SettingsSwitchRow(
                 title = "Autoplay similar songs",
-                subtitle = "Automatically queue matching tracks when your queue ends",
+                subtitle = "Automatically queue matching tracks continuously",
                 checked = settings.autoQueueRecommendations,
                 onCheckedChange = { vm.updateSettings(autoQueue = it) }
             )
@@ -607,7 +561,7 @@ private fun DataUsageSettingsPage(vm: MusifyViewModel) {
         ) {
             SettingsSwitchRow(
                 title = "Data Saver mode",
-                subtitle = "Locks streaming to Low bitrate (24–48 kbps) to save mobile data",
+                subtitle = "~1 MB per 3–4 min song & pauses background prefetch",
                 checked = settings.dataSaverMode,
                 onCheckedChange = { vm.updateSettings(dataSaverMode = it) }
             )
@@ -651,7 +605,7 @@ private fun AiPrivacySettingsPage(vm: MusifyViewModel) {
         ) {
             SettingsSwitchRow(
                 title = "Personal AI Recommendations",
-                subtitle = "Learn favorite artists & build AI mixes on your Home screen",
+                subtitle = "Analyze type, genre, emotion & directors for live AI mixes",
                 checked = settings.personalAiEnabled,
                 onCheckedChange = { vm.updateSettings(personalAiEnabled = it) }
             )
@@ -756,6 +710,11 @@ private fun AboutSettingsPage(vm: MusifyViewModel) {
             Text("Musify", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Black)
             Text("By Ajay Rajesh", color = MusifyMagenta, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Text("Version ${BuildConfig.VERSION_NAME}", color = MusifyTextMuted, fontSize = 13.sp)
+            Text(
+                "Direct GitHub APK release. If Google Play Protect warns on sideloaded updates, tap More details -> Install anyway.",
+                color = MusifyTextMuted,
+                fontSize = 11.sp
+            )
             Spacer(Modifier.height(6.dp))
             Button(
                 onClick = { vm.checkForAppUpdates(silent = false) },
