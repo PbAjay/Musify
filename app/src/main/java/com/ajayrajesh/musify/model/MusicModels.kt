@@ -137,12 +137,10 @@ enum class EnhancerLevel(
     val intensity: Float,
     val description: String
 ) {
-    X2("Low", 2, 0.30f, "Gentle enhancement with subtle coloration"),
-    X4("Medium", 4, 0.50f, "Balanced enhancement for everyday listening"),
-    X6("High", 6, 0.70f, "Stronger bass, presence & stereo processing"),
-    X10("Very High", 10, 1.00f, "Full-strength DSP profile"),
-    X100("Lossless", 100, 1.15f, "High-precision FLAC-tuned DSP balance with limiter guard"),
-    X1000("1000× Top Notch", 1000, 1.45f, "1000× Top Notch peak DSP intensity protected by soft limiter")
+    X1("1× • Low", 1, 0.35f, "Light enhancement with subtle clarity & bass"),
+    X10("10× • Medium", 10, 0.70f, "Balanced enhancement for everyday listening"),
+    X100("100× • High", 100, 1.05f, "Stronger bass, crisp highs & wide stereo punch"),
+    X1000("1000× • Lossless", 1000, 1.45f, "Top Notch FLAC-tuned DSP with soft limiter guard")
 }
 
 enum class RepeatModeState {
