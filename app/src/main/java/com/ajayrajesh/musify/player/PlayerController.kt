@@ -53,13 +53,12 @@ class PlayerController(
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             val mc = controller
+            val activeId = mc?.currentMediaItem?.mediaId ?: currentTrackId
             val isRealTrackEnd = playbackState == Player.STATE_ENDED &&
                 !isSwitchingTrack &&
                 !hasReportedEndedForTrack &&
                 mc != null &&
-                mc.mediaItemCount > 0 &&
-                mc.currentMediaItem?.mediaId == currentTrackId &&
-                mc.duration > 0L
+                activeId == currentTrackId
 
             if (isRealTrackEnd) {
                 hasReportedEndedForTrack = true
@@ -79,17 +78,16 @@ class PlayerController(
                     val mc = future.get()
                     controller = mc
                     mc.addListener(listener)
+                    if (mc.playbackState == Player.STATE_ENDED && !hasReportedEndedForTrack && currentTrackId != null) {
+                        hasReportedEndedForTrack = true
+                        onPlaybackStateChanged(false, true)
+                    }
                 }
             },
             ContextCompat.getMainExecutor(context)
         )
     }
 
-    /**
-     * Starts playback immediately. The media item is never swapped again after playback starts
-     * (swapping it to attach cover art used to restart the buffer and caused a stall).
-     * Cover art comes from the cache when it was prefetched, otherwise from artworkUri.
-     */
     fun playAudioStream(song: Song, streamUrl: String, artworkSourceUrl: String = song.thumbnailUrl) {
         val mc = controller ?: return
         artworkJob?.cancel()
@@ -101,8 +99,6 @@ class PlayerController(
         val cachedArt = artworkCache.get(artworkSourceUrl) ?: artworkCache.get(song.thumbnailUrl)
         val item = buildMediaItem(song, streamUrl, artworkBytes = cachedArt)
 
-        // Replace item atomically with resetPosition = true (never call clearMediaItems(),
-        // which triggers STATE_ENDED and causes a chain-skip through the whole queue).
         mc.setMediaItem(item, true)
         mc.prepare()
         mc.play()
@@ -110,7 +106,6 @@ class PlayerController(
         MusifyPlaybackBridge.notifyMetadataChanged()
     }
 
-    /** Swaps the stream of the current song (e.g. new quality) and continues from the same position. */
     fun replaceCurrentStream(song: Song, streamUrl: String, positionMs: Long, resumePlaying: Boolean) {
         val mc = controller ?: return
         isSwitchingTrack = true
@@ -124,7 +119,6 @@ class PlayerController(
         MusifyPlaybackBridge.notifyMetadataChanged()
     }
 
-    /** Downloads small cover art in the background so it is ready the moment the song starts. */
     fun prefetchArtwork(url: String) {
         if (url.isBlank() || artworkCache.get(url) != null) return
         artworkJob?.cancel()
