@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,22 +24,35 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,6 +93,7 @@ private data class BrowseGenreTile(
     val end: Color
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(
     vm: MusifyViewModel,
@@ -89,8 +104,13 @@ fun SearchScreen(
     val isSearching by vm.isSearching.collectAsState()
     val recentSearches by vm.recentSearches.collectAsState()
     val likedSongs by vm.likedSongs.collectAsState()
+    val playlists by vm.playlists.collectAsState()
+    val tasteProfile by vm.tasteProfile.collectAsState()
     val mixCoverMap by vm.mixCoverMap.collectAsState()
     val focusManager = LocalFocusManager.current
+
+    var menuSong by remember { mutableStateOf<Song?>(null) }
+    var playlistPickerSong by remember { mutableStateOf<Song?>(null) }
 
     val discoverCards = listOf(
         DiscoverHashtag("#mollywood", "Malayalam new movie hit songs 2026", "mal2026", Color(0xFF1E3A8A), Color(0xFF0F172A)),
@@ -115,6 +135,28 @@ fun SearchScreen(
         BrowseGenreTile("Workout Phonk", "Gym workout phonk bass music", "gym_phonk", Color(0xFFB91C1C), Color(0xFF1F2937)),
         BrowseGenreTile("Melodies", "Malayalam Tamil romantic melody hits", "mal_melody", Color(0xFF059669), Color(0xFF065F46))
     )
+
+    val liveRecommendations = remember(query, recentSearches, tasteProfile) {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) {
+            emptyList()
+        } else {
+            val pool = buildList {
+                add("$trimmed songs")
+                add("$trimmed melody")
+                add("$trimmed remix")
+                add("$trimmed lo-fi")
+                recentSearches.filter { it.contains(trimmed, ignoreCase = true) }.forEach { add(it) }
+                tasteProfile.topArtists.map { it.first }
+                    .filter { it.contains(trimmed, ignoreCase = true) }
+                    .forEach { add("$it hit songs") }
+                tasteProfile.topGenres.map { it.first }
+                    .filter { it.contains(trimmed, ignoreCase = true) }
+                    .forEach { add("$it mix") }
+            }
+            pool.distinct().take(6)
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -179,7 +221,51 @@ fun SearchScreen(
             modifier = Modifier.fillMaxWidth()
         )
 
-        Spacer(modifier = Modifier.height(14.dp))
+        // Instant recommendations while user types
+        if (query.isNotBlank() && liveRecommendations.isNotEmpty() && !isSearching) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MusifySurface)
+                    .padding(vertical = 6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MusifyEmerald, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Recommended searches", color = MusifyEmerald, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+                liveRecommendations.forEach { suggestion ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                focusManager.clearFocus()
+                                vm.executeSearch(suggestion)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Search, contentDescription = null, tint = MusifyTextMuted, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = suggestion,
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
 
         when {
             isSearching -> {
@@ -223,6 +309,7 @@ fun SearchScreen(
                             song = song,
                             isLiked = liked,
                             onLikeClick = { vm.toggleLike(song) },
+                            onMoreClick = { menuSong = song },
                             onClick = {
                                 vm.playSong(song, results, contextLabel = "\"$query\" in Search")
                                 onOpenPlayer()
@@ -410,6 +497,133 @@ fun SearchScreen(
             }
         }
     }
+
+    val targetSong = menuSong
+    if (targetSong != null) {
+        val isLiked = likedSongs.any { it.id == targetSong.id }
+        ModalBottomSheet(
+            onDismissRequest = { menuSong = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MusifySurface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 10.dp)) {
+                    AsyncImage(
+                        model = targetSong.thumbnailUrl,
+                        contentDescription = targetSong.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).background(MusifySurfaceElevated)
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(targetSong.title, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(targetSong.artist, color = MusifyTextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            vm.toggleLike(targetSong)
+                            menuSong = null
+                        }
+                        .padding(vertical = 12.dp, horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = null,
+                        tint = if (isLiked) MusifyEmerald else Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.width(14.dp))
+                    Text(
+                        if (isLiked) "Remove from Liked Songs" else "Like song",
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            playlistPickerSong = targetSong
+                            menuSong = null
+                        }
+                        .padding(vertical = 12.dp, horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.PlaylistAdd, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(14.dp))
+                    Text("Add to playlist", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            vm.addSongToQueue(targetSong, playNext = false)
+                            menuSong = null
+                        }
+                        .padding(vertical = 12.dp, horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.QueueMusic, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(14.dp))
+                    Text("Add to queue", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+    }
+
+    val pickerSong = playlistPickerSong
+    if (pickerSong != null) {
+        AlertDialog(
+            onDismissRequest = { playlistPickerSong = null },
+            containerColor = MusifySurface,
+            title = { Text("Add to Playlist", color = Color.White, fontWeight = FontWeight.Bold) },
+            text = {
+                if (playlists.isEmpty()) {
+                    Text("No playlists yet. Create one in Library first.", color = MusifyTextMuted)
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        playlists.forEach { pl ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        vm.addSongToPlaylist(pl.id, pickerSong)
+                                        playlistPickerSong = null
+                                    }
+                                    .padding(10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(pl.name, color = Color.White, fontWeight = FontWeight.Medium)
+                                Text("${pl.songs.size} songs", color = MusifyTextMuted, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { playlistPickerSong = null }) {
+                    Text("Close", color = MusifyAccent)
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -417,6 +631,7 @@ fun SongResultRow(
     song: Song,
     isLiked: Boolean,
     onLikeClick: () -> Unit,
+    onMoreClick: () -> Unit = {},
     onClick: () -> Unit
 ) {
     Row(
@@ -474,6 +689,13 @@ fun SongResultRow(
                 imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                 contentDescription = "Like",
                 tint = if (isLiked) MusifyEmerald else MusifyTextMuted
+            )
+        }
+        IconButton(onClick = onMoreClick) {
+            Icon(
+                imageVector = Icons.Rounded.MoreVert,
+                contentDescription = "More options",
+                tint = MusifyTextMuted
             )
         }
     }
