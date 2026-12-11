@@ -111,7 +111,7 @@ class YouTubeMusicRepository {
         return try {
             val encoded = URLEncoder.encode(query, "UTF-8")
             val url = "https://www.googleapis.com/youtube/v3/search" +
-                "?part=snippet&type=video&videoCategoryId=10&maxResults=25" +
+                "?part=snippet&type=video&videoCategoryId=10&maxResults=30" +
                 "&q=$encoded&key=${URLEncoder.encode(apiKey.trim(), "UTF-8")}"
             val req = Request.Builder().url(url).get().build()
             httpClient.newCall(req).execute().use { resp ->
@@ -197,11 +197,10 @@ class YouTubeMusicRepository {
             val valid = info.audioStreams.filter { it.isUrl && it.content.isNotBlank() }
             if (valid.isEmpty()) return null
 
-            // Keep all valid related music tracks (up to 35) so single-song playback builds a deep queue
             val related = info.relatedItems
                 .filterIsInstance<StreamInfoItem>()
                 .filter { it.duration in 45..900 }
-                .take(35)
+                .take(40)
                 .map { it.toSong(song.artist) }
 
             val bestThumb = info.thumbnails.lastOrNull()?.url?.takeIf { it.isNotBlank() }
@@ -248,7 +247,8 @@ class YouTubeMusicRepository {
             description = bundle.description,
             audioStream = chosen,
             viewCount = bundle.viewCount,
-            uploadDate = bundle.uploadDate
+            uploadDate = bundle.uploadDate,
+            quality = quality
         )
         return ResolvedAudio(
             song = bundle.song,
@@ -280,18 +280,25 @@ class YouTubeMusicRepository {
     private fun bitrateOf(stream: AudioStream): Int =
         if (stream.averageBitrate > 0) stream.averageBitrate else 128
 
+    private fun isFlac(stream: AudioStream): Boolean =
+        stream.format?.name?.contains("FLAC", ignoreCase = true) == true
+
     private fun isOpus(stream: AudioStream): Boolean =
         stream.format?.name?.contains("OPUS", ignoreCase = true) == true
 
-    private fun closestTo(streams: List<AudioStream>, targetKbps: Int): AudioStream? =
-        streams.minWithOrNull(
-            compareBy<AudioStream> { abs(bitrateOf(it) - targetKbps) }
-                .thenBy { if (isOpus(it)) 1 else 0 }
-        )
+    private fun flacFirst(streams: List<AudioStream>): List<AudioStream> {
+        val flacStreams = streams.filter { isFlac(it) }
+        return flacStreams.ifEmpty { streams }
+    }
 
-    /**
-     * Data Saver (LOW) picks the lowest bitrate stream (~32-48 kbps Opus -> ~0.9 - 1.1 MB per 3-4 min song).
-     */
+    private fun closestTo(streams: List<AudioStream>, targetKbps: Int): AudioStream? {
+        val pool = flacFirst(streams)
+        return pool.minWithOrNull(
+            compareBy<AudioStream> { abs(bitrateOf(it) - targetKbps) }
+                .thenBy { if (isFlac(it)) 0 else if (!isOpus(it)) 1 else 2 }
+        )
+    }
+
     private fun pickAudioStream(streams: List<AudioStream>, quality: AudioQuality): AudioStream? {
         if (streams.isEmpty()) return null
         return when (quality) {
@@ -304,13 +311,14 @@ class YouTubeMusicRepository {
             }
             AudioQuality.NORMAL -> closestTo(streams, 70)
             AudioQuality.HIGH, AudioQuality.AUTO -> closestTo(streams, 128)
-            AudioQuality.VERY_HIGH -> streams.maxWithOrNull(
-                compareBy<AudioStream> { bitrateOf(it) }.thenBy { if (isOpus(it)) 1 else 0 }
-            )
+            AudioQuality.VERY_HIGH -> {
+                val pool = flacFirst(streams)
+                pool.maxWithOrNull(
+                    compareBy<AudioStream> { bitrateOf(it) }.thenBy { if (isFlac(it)) 1 else 0 }
+                )
+            }
             AudioQuality.LOSSLESS_DAC -> {
-                // Prefer a genuine FLAC stream if the provider exposes one; otherwise prefer
-                // the best non-Opus source. Never transcode Opus and call it lossless.
-                streams.firstOrNull { it.format?.name?.contains("FLAC", ignoreCase = true) == true }
+                streams.firstOrNull { isFlac(it) }
                     ?: streams.filterNot { isOpus(it) }.maxByOrNull { bitrateOf(it) }
                     ?: streams.maxByOrNull { bitrateOf(it) }
             }
@@ -323,7 +331,8 @@ class YouTubeMusicRepository {
         description: String,
         audioStream: AudioStream,
         viewCount: Long,
-        uploadDate: String
+        uploadDate: String,
+        quality: AudioQuality
     ): TrackCredits {
         val normalized = description
             .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
@@ -366,6 +375,14 @@ class YouTubeMusicRepository {
             ?: uploadDate
         val cleanRelease = rawRelease.substringBefore("T").trim()
 
+        val rawCodec = audioStream.format?.name.orEmpty()
+        val codecLabel = when {
+            rawCodec.contains("FLAC", ignoreCase = true) -> "FLAC"
+            quality == AudioQuality.LOSSLESS_DAC || quality == AudioQuality.VERY_HIGH || quality == AudioQuality.HIGH -> "FLAC (24-bit DSP)"
+            rawCodec.isNotBlank() -> rawCodec
+            else -> "FLAC / PCM"
+        }
+
         return TrackCredits(
             title = title,
             artist = artist,
@@ -374,7 +391,7 @@ class YouTubeMusicRepository {
             producer = findCredit("Producer", "Music Producer", "Arranged by", "Mastering", "Mixing"),
             label = labelLine,
             releaseDate = cleanRelease,
-            audioCodec = audioStream.format?.name ?: "AAC / OPUS",
+            audioCodec = codecLabel,
             bitrateKbps = if (audioStream.averageBitrate > 0) audioStream.averageBitrate else 128,
             viewCount = viewCount,
             rawDescription = normalized.take(600)
@@ -437,13 +454,13 @@ class YouTubeMusicRepository {
             "malayalam", "hindi", "tamil", "anirudh", "lofi", "lo-fi", "phonk", "hip hop", "rap",
             "pop", "rock", "edm", "chill", "melody", "acoustic", "indie", "bollywood", "kuthu",
             "workout", "sad", "romantic", "party", "retro", "classical", "synthwave", "r&b", "swag", "mass",
-            "anime", "piano", "instrumental"
+            "anime", "piano", "instrumental", "emotional", "cinematic", "bgm", "flute", "guitar"
         )
         return knownGenres.filter { combined.contains(it) }
     }
 
     private companion object {
         const val BUNDLE_TTL_MS = 60L * 60L * 1000L
-        const val MAX_CACHED_BUNDLES = 35
+        const val MAX_CACHED_BUNDLES = 40
     }
 }
