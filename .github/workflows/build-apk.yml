@@ -19,6 +19,9 @@ jobs:
     timeout-minutes: 45
     env:
       APK_NAME: Musify-By-Ajay-Rajesh.apk
+      # Your repo uses the SHA-256 git object format. Without this, checkout
+      # creates a SHA-1 repo and fetch fails with "mismatched algorithms".
+      GIT_DEFAULT_HASH: sha256
 
     steps:
       - name: Checkout repository
@@ -33,10 +36,8 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Set up Gradle 8.10.2
+      - name: Set up Gradle (uses the project's wrapper, 8.10.2)
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.10.2'
 
       - name: Read version from app/build.gradle.kts
         id: version
@@ -88,7 +89,8 @@ jobs:
             echo "::warning::No release keystore configured. Building a debug APK (not published)."
             VARIANT=debug
           fi
-          gradle "assemble${VARIANT^}" --no-daemon --stacktrace
+          chmod +x ./gradlew
+          ./gradlew "assemble${VARIANT^}" --no-daemon --stacktrace
           mkdir -p release-output
           cp "app/build/outputs/apk/${VARIANT}/app-${VARIANT}.apk" "release-output/${APK_NAME}"
           echo "VARIANT=${VARIANT}" >> "$GITHUB_ENV"
@@ -142,7 +144,9 @@ jobs:
             echo "### Musify build"
             echo "- Version: \`${{ steps.version.outputs.tag }}\`"
             echo "- Variant: \`${VARIANT:-unknown}\`"
-            if [ "${{ steps.keystore.outputs.has_keystore }}" != "true" ]; then
+            if [ "${{ steps.keystore.outcome }}" != "success" ]; then
+              echo "- Build stopped before the keystore step. Check the failed step in the job log."
+            elif [ "${{ steps.keystore.outputs.has_keystore }}" != "true" ]; then
               echo "- Release **not** published: keystore secret missing. Debug APKs have a different signature and would break in-app updates."
             elif [ "${{ steps.existing.outputs.exists }}" = "true" ]; then
               echo "- Release **not** published: this version already exists. Bump versionCode and versionName."
