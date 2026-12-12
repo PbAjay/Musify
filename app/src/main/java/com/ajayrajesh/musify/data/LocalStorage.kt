@@ -13,6 +13,8 @@ import com.ajayrajesh.musify.model.SpatialAudioMode
 import com.ajayrajesh.musify.model.UserSettings
 import com.ajayrajesh.musify.security.MusifyVaultCrypto
 import com.google.gson.Gson
+import com.google.gson.GsonBuilder
+import com.google.gson.InstanceCreator
 import com.google.gson.JsonParser
 import com.google.gson.reflect.TypeToken
 
@@ -24,7 +26,40 @@ class LocalStorage(context: Context) {
 
     private val prefs = context.getSharedPreferences("musify_local_store_v1", Context.MODE_PRIVATE)
     private val lyricsPrefs = context.getSharedPreferences("musify_lyrics_vault_v1", Context.MODE_PRIVATE)
-    private val gson = Gson()
+
+    /**
+     * Gson cannot call Kotlin constructors that have required parameters, so it falls back to
+     * Unsafe allocation and silently leaves every field missing from old JSON as null (ignoring the
+     * Kotlin default values). A Song saved before `localUri` existed then crashed the app with an
+     * NPE the moment it was played. These creators hand Gson a fully-defaulted instance to fill in,
+     * so fields absent from old saves keep their Kotlin defaults.
+     */
+    private val gson: Gson = GsonBuilder()
+        .registerTypeAdapter(Song::class.java, InstanceCreator<Song> { blankSong() })
+        .registerTypeAdapter(
+            ListeningRecord::class.java,
+            InstanceCreator<ListeningRecord> { ListeningRecord(song = blankSong()) }
+        )
+        .registerTypeAdapter(
+            Playlist::class.java,
+            InstanceCreator<Playlist> { Playlist(name = "") }
+        )
+        .registerTypeAdapter(
+            DownloadedTrack::class.java,
+            InstanceCreator<DownloadedTrack> {
+                DownloadedTrack(
+                    song = blankSong(),
+                    quality = AudioQuality.HIGH,
+                    qualityLabel = "",
+                    audioCodec = "",
+                    bitrateKbps = 0,
+                    fileSizeBytes = 0L,
+                    mediaStoreUri = "",
+                    fileName = ""
+                )
+            }
+        )
+        .create()
 
     init {
         migratePlaintextEntriesIfNeeded()
@@ -243,6 +278,8 @@ class LocalStorage(context: Context) {
     }
 
     companion object {
+        private fun blankSong() = Song(id = "", title = "", artist = "")
+
         private const val KEY_LIKED = "liked_songs"
         private const val KEY_DOWNLOADS = "downloaded_tracks_v1"
         private const val KEY_PLAYLISTS = "playlists"
