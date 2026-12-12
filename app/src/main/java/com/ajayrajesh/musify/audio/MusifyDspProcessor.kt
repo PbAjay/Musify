@@ -12,14 +12,10 @@ import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.math.pow
+import kotlin.math.sqrt
 
-/**
- * Everything the real-time DSP needs to know. Built by [MusifyAudioEnhancer] from the selected
- * mode, enhancer level, output device, and stream bitrate.
- */
 class DspParams(
     val enabled: Boolean,
-    /** 10 gains in dB for 31, 62, 125, 250, 500, 1k, 2k, 4k, 8k, 16k Hz. */
     val eqDb: FloatArray,
     val preGainDb: Float,
     val bassAmount: Float,
@@ -37,7 +33,10 @@ class DspParams(
     val compReleaseMs: Float,
     val compMakeupDb: Float,
     val bitrateKbps: Int = 160,
-    val noiseShaping: Boolean = true
+    val noiseShaping: Boolean = true,
+    val fxReverbMix: Float = 0f,
+    val fxOrbital8D: Boolean = false,
+    val fxLofiWarmth: Float = 0f
 ) {
     companion object {
         val BYPASS = DspParams(
@@ -59,15 +58,14 @@ class DspParams(
             compReleaseMs = 100f,
             compMakeupDb = 0f,
             bitrateKbps = 160,
-            noiseShaping = true
+            noiseShaping = true,
+            fxReverbMix = 0f,
+            fxOrbital8D = false,
+            fxLofiWarmth = 0f
         )
     }
 }
 
-/**
- * Real-time 64-bit software DSP running inside ExoPlayer's audio pipeline.
- * Chains: Pre-EQ (DC block) -> 10-band EQ -> MusifyMasterRack (7 non-EQ stages) -> Noise-shaped PCM.
- */
 @OptIn(UnstableApi::class)
 class MusifyDspProcessor : BaseAudioProcessor() {
 
@@ -84,6 +82,17 @@ class MusifyDspProcessor : BaseAudioProcessor() {
     private val rack = MusifyMasterRack()
     private val frame = DoubleArray(2)
     private var preGain: Double = 1.0
+
+    // Real-time beat/energy telemetry for the UI visualizer (zero GC allocations)
+    @Volatile
+    var liveEnergy: Float = 0f
+        private set
+
+    @Volatile
+    var liveBassPulse: Float = 0f
+        private set
+
+    private var lowPassMeter = 0.0
 
     fun setParams(params: DspParams) {
         pendingParams.set(params)
@@ -118,8 +127,12 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         val out = replaceOutputBuffer(outSize).order(ByteOrder.LITTLE_ENDIAN)
         val inBuf = inputBuffer.order(ByteOrder.LITTLE_ENDIAN)
 
-        val targetWet = if (active.enabled) 1.0 else 0.0
-        val wetStep = 1.0 / (sampleRate * 0.025).coerceAtLeast(1.0) // 25ms click-free fade
+        val anyActive = active.enabled || active.fxReverbMix > 0.01f || active.fxOrbital8D || active.fxLofiWarmth > 0.01f
+        val targetWet = if (anyActive) 1.0 else 0.0
+        val wetStep = 1.0 / (sampleRate * 0.025).coerceAtLeast(1.0)
+
+        var sumSq = 0.0
+        var bassSq = 0.0
 
         for (i in 0 until frameCount) {
             val dryL = readSample(inBuf)
@@ -131,41 +144,58 @@ class MusifyDspProcessor : BaseAudioProcessor() {
                 wet = (wet - wetStep).coerceAtLeast(targetWet)
             }
 
+            val outL: Double
+            val outR: Double
+
             if (wet <= 0.0001) {
-                out.putShort(rack.quantize16Bit(dryL, false))
-                if (channels == 2) out.putShort(rack.quantize16Bit(dryR, true))
-                continue
+                outL = dryL
+                outR = dryR
+            } else {
+                frame[0] = dryL * preGain
+                frame[1] = dryR * preGain
+
+                rack.processPreEq(frame)
+
+                var l = frame[0]
+                var r = frame[1]
+                for (b in 0 until 10) {
+                    if (eqOn[b]) {
+                        l = eq[b].processL(l)
+                        r = eq[b].processR(r)
+                    }
+                }
+                frame[0] = l
+                frame[1] = r
+
+                rack.processPostEq(frame)
+
+                outL = dryL + (frame[0] - dryL) * wet
+                outR = dryR + (frame[1] - dryR) * wet
             }
 
-            frame[0] = dryL * preGain
-            frame[1] = dryR * preGain
+            val mono = (outL + outR) * 0.5
+            sumSq += mono * mono
+            lowPassMeter += (mono - lowPassMeter) * 0.035
+            bassSq += lowPassMeter * lowPassMeter
 
-            // 1. Pre-EQ cleanup (DC & sub-20Hz rumble)
-            rack.processPreEq(frame)
-
-            // 2. 10-band parametric EQ
-            var l = frame[0]
-            var r = frame[1]
-            for (b in 0 until 10) {
-                if (eqOn[b]) {
-                    l = eq[b].processL(l)
-                    r = eq[b].processR(r)
+            val flacConv = MusifyAudioEnhancer.flac22Bit441kHzConverter
+            if (flacConv.gateOpen) {
+                out.putShort(flacConv.to16Bit(flacConv.quantize22Bit(outL)))
+                if (channels == 2) {
+                    out.putShort(flacConv.to16Bit(flacConv.quantize22Bit(outR)))
+                }
+            } else {
+                out.putShort(rack.quantize16Bit(outL, false))
+                if (channels == 2) {
+                    out.putShort(rack.quantize16Bit(outR, true))
                 }
             }
-            frame[0] = l
-            frame[1] = r
-
-            // 3. Modular non-EQ enhancement rack
-            rack.processPostEq(frame)
-
-            val outL = dryL + (frame[0] - dryL) * wet
-            val outR = dryR + (frame[1] - dryR) * wet
-
-            out.putShort(rack.quantize16Bit(outL, false))
-            if (channels == 2) {
-                out.putShort(rack.quantize16Bit(outR, true))
-            }
         }
+
+        val rms = sqrt(sumSq / frameCount).toFloat().coerceIn(0f, 1f)
+        val bassRms = sqrt(bassSq / frameCount).toFloat().coerceIn(0f, 1f)
+        liveEnergy = liveEnergy * 0.65f + (rms * 2.2f).coerceIn(0f, 1f) * 0.35f
+        liveBassPulse = liveBassPulse * 0.60f + (bassRms * 2.8f).coerceIn(0f, 1f) * 0.40f
 
         out.flip()
     }
@@ -194,12 +224,16 @@ class MusifyDspProcessor : BaseAudioProcessor() {
     override fun onFlush() {
         for (b in 0 until 10) eq[b].reset()
         rack.reset()
+        liveEnergy = 0f
+        liveBassPulse = 0f
     }
 
     override fun onReset() {
         for (b in 0 until 10) eq[b].reset()
         rack.reset()
         wet = 0.0
+        liveEnergy = 0f
+        liveBassPulse = 0f
     }
 
     private companion object {
