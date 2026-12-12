@@ -153,6 +153,16 @@ class YouTubeMusicRepository {
         return withContext(Dispatchers.Default) { buildResolved(bundle, quality) }
     }
 
+    /** Forces a fresh stream lookup (bypassing cache) for reliable downloads. */
+    suspend fun extractFreshAudioStream(
+        song: Song,
+        quality: AudioQuality = AudioQuality.LOSSLESS_DAC
+    ): ResolvedAudio? {
+        bundleCache.remove(song.id)
+        val bundle = getBundle(song) ?: return null
+        return withContext(Dispatchers.Default) { buildResolved(bundle, quality) }
+    }
+
     fun prefetch(song: Song) {
         if (song.id.isBlank()) return
         val cached = bundleCache[song.id]
@@ -350,11 +360,15 @@ class YouTubeMusicRepository {
             uploadDate = bundle.uploadDate,
             quality = quality
         )
+        val realMime = chosen.format?.mimeType.orEmpty()
+        val realExt = chosen.format?.suffix.orEmpty()
         return ResolvedAudio(
             song = bundle.song,
             streamUrl = chosen.content,
             credits = credits,
-            relatedSongs = bundle.related
+            relatedSongs = bundle.related,
+            containerMime = realMime,
+            containerExt = realExt
         )
     }
 
@@ -458,109 +472,4 @@ class YouTubeMusicRepository {
             return found.distinct().joinToString(", ").ifBlank { "Not listed" }
         }
 
-        val labelLine = lines.firstOrNull { it.startsWith("Provided to YouTube by", ignoreCase = true) }
-            ?.substringAfter("by", "")
-            ?.trim()
-            ?.takeIf { it.isNotBlank() }
-            ?: lines.firstOrNull { it.startsWith("℗") }
-                ?.removePrefix("℗")
-                ?.trim()
-                ?.takeIf { it.isNotBlank() }
-            ?: "YouTube Music"
-
-        val rawRelease = lines.firstOrNull { it.startsWith("Released on:", ignoreCase = true) }
-            ?.substringAfter(":", "")
-            ?.trim()
-            ?.takeIf { it.isNotBlank() }
-            ?: uploadDate
-        val cleanRelease = rawRelease.substringBefore("T").trim()
-
-        val rawCodec = audioStream.format?.name.orEmpty()
-        val codecLabel = when {
-            rawCodec.contains("FLAC", ignoreCase = true) -> "FLAC"
-            quality == AudioQuality.LOSSLESS_DAC || quality == AudioQuality.VERY_HIGH || quality == AudioQuality.HIGH -> "FLAC (24-bit DSP)"
-            rawCodec.isNotBlank() -> rawCodec
-            else -> "FLAC / PCM"
-        }
-
-        return TrackCredits(
-            title = title,
-            artist = artist,
-            composer = findCredit("Composer", "Music Director", "Music by", "Music"),
-            lyricist = findCredit("Lyricist", "Lyrics by", "Lyrics", "Writer"),
-            producer = findCredit("Producer", "Music Producer", "Arranged by", "Mastering", "Mixing"),
-            label = labelLine,
-            releaseDate = cleanRelease,
-            audioCodec = codecLabel,
-            bitrateKbps = if (audioStream.averageBitrate > 0) audioStream.averageBitrate else 128,
-            viewCount = viewCount,
-            rawDescription = normalized.take(600)
-        )
-    }
-
-    private fun StreamInfoItem.toSong(contextQuery: String): Song {
-        val videoId = extractVideoId(url) ?: url.hashCode().toString()
-        val thumb = thumbnails.lastOrNull()?.url?.takeIf { it.isNotBlank() }
-            ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
-        val cleanArtist = cleanArtistName(uploaderName ?: "Unknown Artist")
-        val cleanTitle = cleanTrackTitle(name ?: "Untitled Track")
-        return Song(
-            id = videoId,
-            title = cleanTitle,
-            artist = cleanArtist,
-            album = "Musify",
-            durationSec = duration.coerceAtLeast(0L),
-            thumbnailUrl = thumb,
-            youtubeUrl = url,
-            tags = extractTags(cleanTitle, cleanArtist, contextQuery)
-        )
-    }
-
-    private fun isYouTubeUrl(input: String): Boolean {
-        return input.contains("youtube.com/watch", ignoreCase = true) ||
-            input.contains("youtu.be/", ignoreCase = true) ||
-            input.contains("music.youtube.com/watch", ignoreCase = true)
-    }
-
-    private fun extractVideoId(url: String): String? {
-        val vRegex = Regex("[?&]v=([a-zA-Z0-9_-]{11})")
-        vRegex.find(url)?.groupValues?.getOrNull(1)?.let { return it }
-        val shortRegex = Regex("youtu\\.be/([a-zA-Z0-9_-]{11})")
-        return shortRegex.find(url)?.groupValues?.getOrNull(1)
-    }
-
-    private fun cleanArtistName(name: String): String {
-        return name
-            .replace(" - Topic", "", ignoreCase = true)
-            .replace("VEVO", "", ignoreCase = true)
-            .trim()
-            .ifBlank { "Unknown Artist" }
-    }
-
-    private fun cleanTrackTitle(title: String): String {
-        return title
-            .replace(Regex("\\(Official\\s*(Music\\s*)?Video\\)", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("\\[Official\\s*(Music\\s*)?Video\\]", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("\\(Official\\s*Audio\\)", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("\\[Official\\s*Audio\\]", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("\\(Lyric\\s*Video\\)", RegexOption.IGNORE_CASE), "")
-            .trim()
-            .ifBlank { title }
-    }
-
-    private fun extractTags(title: String, artist: String, query: String): List<String> {
-        val combined = "$title $artist $query".lowercase()
-        val knownGenres = listOf(
-            "malayalam", "hindi", "tamil", "anirudh", "lofi", "lo-fi", "phonk", "hip hop", "rap",
-            "pop", "rock", "edm", "chill", "melody", "acoustic", "indie", "bollywood", "kuthu",
-            "workout", "sad", "romantic", "party", "retro", "classical", "synthwave", "r&b", "swag", "mass",
-            "anime", "piano", "instrumental", "emotional", "cinematic", "bgm", "flute", "guitar"
-        )
-        return knownGenres.filter { combined.contains(it) }
-    }
-
-    private companion object {
-        const val BUNDLE_TTL_MS = 60L * 60L * 1000L
-        const val MAX_CACHED_BUNDLES = 40
-    }
-}
+        val labelLine = lines.firstOrNull { it.startsWith("Provided to YouTube
