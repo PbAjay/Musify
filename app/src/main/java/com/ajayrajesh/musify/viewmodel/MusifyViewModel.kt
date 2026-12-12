@@ -8,9 +8,12 @@ import com.ajayrajesh.musify.audio.MusifyAudioEnhancer
 import com.ajayrajesh.musify.data.DataUsageTracker
 import com.ajayrajesh.musify.data.LocalStorage
 import com.ajayrajesh.musify.data.LyricsRepository
+import com.ajayrajesh.musify.data.SongAudioDownloader
 import com.ajayrajesh.musify.data.YouTubeMusicRepository
 import com.ajayrajesh.musify.model.AudioQuality
 import com.ajayrajesh.musify.model.DataUsageSnapshot
+import com.ajayrajesh.musify.model.DownloadedTrack
+import com.ajayrajesh.musify.model.TrackCredits
 import com.ajayrajesh.musify.model.EnhancerLevel
 import com.ajayrajesh.musify.model.HomeSection
 import com.ajayrajesh.musify.model.ListeningRecord
@@ -33,6 +36,7 @@ import com.ajayrajesh.musify.player.MusifyPlaybackBridge
 import com.ajayrajesh.musify.player.PlayerController
 import com.ajayrajesh.musify.update.AppUpdater
 import com.ajayrajesh.musify.wrapped.WrappedStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,6 +58,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private val appUpdater = AppUpdater(application)
     private val dataTracker = DataUsageTracker(application)
     private val wrappedStore = WrappedStore(application)
+    private val songDownloader = SongAudioDownloader(application, ytRepo)
 
     private var wrappedPreviewTrackId: String? = null
 
@@ -75,8 +80,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private val _artistRadios = MutableStateFlow<List<MixPreset>>(emptyList())
     val artistRadios: StateFlow<List<MixPreset>> = _artistRadios.asStateFlow()
 
-    private val _artistImageMap = MutableStateFlow<Map<String, String>>(emptyMap())
-    val artistImageMap: StateFlow<Map<String, String>> = _artistImageMap.asStateFlow()
+    private val _artistImageMap = MutableStateFlow>(emptyMap())
+    val artistImageMap: StateFlow> = _artistImageMap.asStateFlow()
 
     private val _searchArtistMix = MutableStateFlow<SearchArtistMix?>(null)
     val searchArtistMix: StateFlow<SearchArtistMix?> = _searchArtistMix.asStateFlow()
@@ -125,6 +130,23 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _likedSongs = MutableStateFlow(storage.getLikedSongs())
     val likedSongs: StateFlow<List<Song>> = _likedSongs.asStateFlow()
+
+    private val _downloadedTracks = MutableStateFlow(storage.getDownloadedTracks())
+    val downloadedTracks: StateFlow<List<DownloadedTrack>> = _downloadedTracks.asStateFlow()
+
+    private val _downloadingSongId = MutableStateFlow<String?>(null)
+    val downloadingSongId: StateFlow<String?> = _downloadingSongId.asStateFlow()
+
+    private val _downloadingSongTitle = MutableStateFlow<String?>(null)
+    val downloadingSongTitle: StateFlow<String?> = _downloadingSongTitle.asStateFlow()
+
+    private val _downloadProgress = MutableStateFlow(0f)
+    val downloadProgress: StateFlow<Float> = _downloadProgress.asStateFlow()
+
+    private val _pendingDownloadRequest = MutableStateFlow<Pair<Song, AudioQuality>?>(null)
+    val pendingDownloadRequest: StateFlow<Pair<Song, AudioQuality>?> = _pendingDownloadRequest.asStateFlow()
+
+    private var downloadJob: Job? = null
 
     private val _playlists = MutableStateFlow(storage.getPlaylists())
     val playlists: StateFlow<List<Playlist>> = _playlists.asStateFlow()
@@ -937,6 +959,35 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         }
         playJob?.cancel()
         playJob = viewModelScope.launch {
+            val offlineItem = _downloadedTracks.value.firstOrNull { it.song.id == song.id }
+            if (offlineItem != null && songDownloader.isPlayableLocally(offlineItem.mediaStoreUri)) {
+                val offlineCredits = TrackCredits(
+                    title = offlineItem.song.title,
+                    artist = offlineItem.song.artist,
+                    label = "Offline Download (${offlineItem.qualityLabel})",
+                    audioCodec = "${offlineItem.audioCodec} (Offline)",
+                    bitrateKbps = offlineItem.bitrateKbps
+                )
+                MusifyAudioEnhancer.adaptToTrack(getApplication(), offlineItem.song, offlineItem.bitrateKbps)
+                _playerState.update { state ->
+                    val updatedQueue = newQueue.map { if (it.id == offlineItem.song.id) offlineItem.song else it }
+                    val updatedIdx = updatedQueue.indexOfFirst { it.id == offlineItem.song.id }.coerceAtLeast(0)
+                    state.copy(
+                        currentSong = offlineItem.song,
+                        queue = updatedQueue,
+                        currentIndex = updatedIdx,
+                        currentCredits = offlineCredits,
+                        isLoadingStream = false,
+                        durationMs = offlineItem.song.durationSec * 1000L
+                    )
+                }
+                trackWallStartMs = System.currentTimeMillis()
+                lastTickSampleMs = trackWallStartMs
+                playerController.playAudioStream(offlineItem.song, offlineItem.mediaStoreUri, offlineItem.song.thumbnailUrl)
+                fetchLyricsForSong(offlineItem.song)
+                return@launch
+            }
+
             val quality = getActiveStreamQuality()
             val resolved = ytRepo.extractAudioStream(song, quality)
             if (resolved == null) {
@@ -1278,6 +1329,79 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             "Added '${song.title}' to queue"
         }
+    }
+
+    fun requestSongDownload(song: Song, quality: AudioQuality) {
+        if (_downloadingSongId.value != null) {
+            _snackbarMessage.value = "Another download is already in progress..."
+            return
+        }
+        _pendingDownloadRequest.value = song to quality
+    }
+
+    fun onMediaPermissionResultForDownload() {
+        val pending = _pendingDownloadRequest.value ?: return
+        _pendingDownloadRequest.value = null
+        startSongDownloadInternal(pending.first, pending.second)
+    }
+
+    fun cancelSongDownload() {
+        if (downloadJob?.isActive == true) {
+            downloadJob?.cancel()
+            _downloadingSongId.value = null
+            _downloadingSongTitle.value = null
+            _downloadProgress.value = 0f
+            _snackbarMessage.value = "Download cancelled"
+        }
+    }
+
+    private fun startSongDownloadInternal(song: Song, quality: AudioQuality) {
+        if (_downloadingSongId.value != null) return
+        val effectiveQuality = if (quality == AudioQuality.AUTO) getActiveStreamQuality() else quality
+        val previousDownload = _downloadedTracks.value.firstOrNull { it.song.id == song.id }
+
+        downloadJob?.cancel()
+        downloadJob = viewModelScope.launch {
+            _downloadingSongId.value = song.id
+            _downloadingSongTitle.value = song.title
+            _downloadProgress.value = 0f
+            _snackbarMessage.value = "Downloading '${song.title}' (${quality.label})..."
+
+            try {
+                val res = songDownloader.downloadSong(song, effectiveQuality) { prog ->
+                    _downloadProgress.value = prog
+                }
+
+                res.onSuccess { downloaded ->
+                    if (previousDownload != null && previousDownload.mediaStoreUri != downloaded.mediaStoreUri) {
+                        songDownloader.deleteDownloadedFile(previousDownload.mediaStoreUri)
+                    }
+                    val labeled = downloaded.copy(quality = quality, qualityLabel = quality.label)
+                    val updated = listOf(labeled) + _downloadedTracks.value.filterNot { it.song.id == labeled.song.id }
+                    _downloadedTracks.value = updated
+                    storage.saveDownloadedTracks(updated)
+                    val sizeStr = DataUsageTracker.formatBytes(labeled.fileSizeBytes)
+                    _snackbarMessage.value = "Saved '${labeled.song.title}' (${labeled.qualityLabel} • $sizeStr)"
+                }.onFailure { err ->
+                    _snackbarMessage.value = "Download failed: ${err.message ?: "Check internet connection"}"
+                }
+            } catch (_: CancellationException) {
+                // Handled cleanly in SongAudioDownloader cleanup
+            } finally {
+                _downloadingSongId.value = null
+                _downloadingSongTitle.value = null
+                _downloadProgress.value = 0f
+            }
+        }
+    }
+
+    fun deleteDownloadedTrack(songId: String) {
+        val target = _downloadedTracks.value.firstOrNull { it.song.id == songId } ?: return
+        songDownloader.deleteDownloadedFile(target.mediaStoreUri)
+        val updated = _downloadedTracks.value.filterNot { it.song.id == songId }
+        _downloadedTracks.value = updated
+        storage.saveDownloadedTracks(updated)
+        _snackbarMessage.value = "Removed '${target.song.title}' from Downloads"
     }
 
     fun setSleepTimerMinutes(minutes: Int) {
