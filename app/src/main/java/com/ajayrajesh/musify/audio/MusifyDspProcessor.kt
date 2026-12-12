@@ -70,7 +70,9 @@ class DspParams(
 }
 
 /**
- * Musify 64-bit Internal / 32-bit Float PCM Output Zero-EQ Studio Audio Processor.
+ * Musify 64-bit internal Zero-EQ Studio Audio Processor.
+ * Processes in 64-bit floating point and emits noise-shaped 16-bit PCM so it composes with
+ * Media3's built-in speed/pitch (Sonic) and silence-skipping processors.
  */
 @OptIn(UnstableApi::class)
 class MusifyDspProcessor : BaseAudioProcessor() {
@@ -108,16 +110,23 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         if (enc != C.ENCODING_PCM_16BIT && enc != C.ENCODING_PCM_FLOAT) {
             return AudioProcessor.AudioFormat.NOT_SET
         }
+        // The rack is stereo. Anything else (e.g. 5.1) is passed through untouched.
+        if (inputAudioFormat.channelCount !in 1..2) {
+            return AudioProcessor.AudioFormat.NOT_SET
+        }
         sampleRate = inputAudioFormat.sampleRate.coerceAtLeast(8000)
-        channels = inputAudioFormat.channelCount.coerceIn(1, 2)
+        channels = inputAudioFormat.channelCount
         floatInput = (enc == C.ENCODING_PCM_FLOAT)
 
         neuralMaster.configure(sampleRate)
         rack.configure(sampleRate)
         applyParams(pendingParams.getAndSet(null) ?: active)
 
-        // Output native 32-bit Float PCM directly into Android's AudioTrack mixer (API 26+)
-        return AudioProcessor.AudioFormat(sampleRate, channels, C.ENCODING_PCM_FLOAT)
+        // IMPORTANT: output must stay 16-bit PCM. Media3's DefaultAudioProcessorChain appends
+        // SonicAudioProcessor (speed/pitch) and SilenceSkippingAudioProcessor AFTER our processor,
+        // and both reject anything but 16-bit. Emitting float here made the audio sink fail to
+        // configure, so every song loaded but never played.
+        return AudioProcessor.AudioFormat(sampleRate, channels, C.ENCODING_PCM_16BIT)
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
@@ -128,10 +137,14 @@ class MusifyDspProcessor : BaseAudioProcessor() {
 
         val bytesPerSampleIn = if (floatInput) 4 else 2
         val frameCount = remaining / (bytesPerSampleIn * channels)
-        if (frameCount <= 0) return
+        if (frameCount <= 0) {
+            // Partial frame: drop it so the sink never spins on bytes we can't consume.
+            inputBuffer.position(inputBuffer.limit())
+            return
+        }
 
-        // 4 bytes per 32-bit float sample
-        val outSize = frameCount * channels * 4
+        // 16-bit PCM output (2 bytes per sample)
+        val outSize = frameCount * channels * 2
         val out = replaceOutputBuffer(outSize).order(ByteOrder.LITTLE_ENDIAN)
         val inBuf = inputBuffer.order(ByteOrder.LITTLE_ENDIAN)
 
@@ -143,8 +156,24 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         var bassSq = 0.0
 
         for (i in 0 until frameCount) {
-            val dryL = readSample(inBuf)
-            val dryR = if (channels == 2) readSample(inBuf) else dryL
+            var rawL: Short = 0
+            var rawR: Short = 0
+            val dryL: Double
+            val dryR: Double
+            if (floatInput) {
+                dryL = readFloatSample(inBuf)
+                dryR = if (channels == 2) readFloatSample(inBuf) else dryL
+            } else {
+                rawL = inBuf.short
+                dryL = rawL / 32768.0
+                if (channels == 2) {
+                    rawR = inBuf.short
+                    dryR = rawR / 32768.0
+                } else {
+                    rawR = rawL
+                    dryR = dryL
+                }
+            }
 
             if (wet < targetWet) {
                 wet = (wet + wetStep).coerceAtMost(targetWet)
@@ -154,8 +183,9 @@ class MusifyDspProcessor : BaseAudioProcessor() {
 
             val outL: Double
             val outR: Double
+            val bypass = wet <= 0.0001
 
-            if (wet <= 0.0001) {
+            if (bypass) {
                 outL = dryL
                 outR = dryR
             } else {
@@ -176,11 +206,18 @@ class MusifyDspProcessor : BaseAudioProcessor() {
             lowPassMeter += (mono - lowPassMeter) * 0.035
             bassSq += lowPassMeter * lowPassMeter
 
-            out.putFloat(outL.toFloat().coerceIn(-1.0f, 1.0f))
-            if (channels == 2) {
-                out.putFloat(outR.toFloat().coerceIn(-1.0f, 1.0f))
+            if (bypass && !floatInput) {
+                // Untouched 16-bit source: pass through bit-exactly.
+                out.putShort(rawL)
+                if (channels == 2) out.putShort(rawR)
+            } else {
+                out.putShort(rack.quantize16Bit(outL, false))
+                if (channels == 2) out.putShort(rack.quantize16Bit(outR, true))
             }
         }
+
+        // Make sure every input byte is consumed.
+        inputBuffer.position(inputBuffer.limit())
 
         val rms = sqrt(sumSq / frameCount).toFloat().coerceIn(0f, 1f)
         val bassRms = sqrt(bassSq / frameCount).toFloat().coerceIn(0f, 1f)
@@ -190,12 +227,9 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         out.flip()
     }
 
-    private fun readSample(buf: ByteBuffer): Double {
-        return if (floatInput) {
-            buf.float.toDouble().coerceIn(-1.0, 1.0)
-        } else {
-            buf.short.toDouble() / 32768.0
-        }
+    private fun readFloatSample(buf: ByteBuffer): Double {
+        val v = buf.float.toDouble()
+        return if (v.isNaN()) 0.0 else v.coerceIn(-1.0, 1.0)
     }
 
     private fun applyParams(params: DspParams) {
