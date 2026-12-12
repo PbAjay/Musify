@@ -6,21 +6,23 @@ import com.ajayrajesh.musify.audio.engine.Flac22Bit441kHzConverter
 import com.ajayrajesh.musify.audio.engine.HardwareCalibration
 import com.ajayrajesh.musify.audio.engine.OutputHardwareOptimizer
 import com.ajayrajesh.musify.audio.engine.OutputHardwareType
+import com.ajayrajesh.musify.model.AudioFxState
 import com.ajayrajesh.musify.model.AudioQuality
 import com.ajayrajesh.musify.model.EnhancerLevel
 import com.ajayrajesh.musify.model.Song
 import com.ajayrajesh.musify.model.SpatialAudioMode
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.roundToInt
 
-/**
- * Controls Musify's 10-band EQ + modular 7-stage non-EQ rack + automatic output hardware optimizer.
- * Automatically re-tunes in real time whenever the user plugs/unplugs earphones, connects TWS,
- * over-ear headphones, a Bluetooth speaker, or a Home Theater / Soundbar (no Settings toggle needed).
- */
 object MusifyAudioEnhancer {
 
     val processor = MusifyDspProcessor()
     val flac22Bit441kHzConverter = Flac22Bit441kHzConverter()
+
+    private val _activeOutputLabel = MutableStateFlow(OutputHardwareOptimizer.currentCalibration().type.displayLabel)
+    val activeOutputLabel: StateFlow<String> = _activeOutputLabel.asStateFlow()
 
     private var appContext: Context? = null
     private var currentSessionId: Int = 0
@@ -29,6 +31,7 @@ object MusifyAudioEnhancer {
     private var activeMode: SpatialAudioMode = SpatialAudioMode.FLAC_DAC_24BIT
     private var activeLevel: EnhancerLevel = EnhancerLevel.X10
     private var activeQuality: AudioQuality = AudioQuality.LOSSLESS_DAC
+    private var activeFx: AudioFxState = AudioFxState()
     private var normalizeVolume: Boolean = true
     private var lastSong: Song? = null
     private var lastBitrateKbps: Int = 160
@@ -61,12 +64,14 @@ object MusifyAudioEnhancer {
 
         OutputHardwareOptimizer.startMonitoring(appCtx) { cal ->
             hardwareCalibration = cal
+            _activeOutputLabel.value = cal.type.displayLabel
             pushDsp()
         }
 
         if (audioSessionId == 0) return
         if (currentSessionId == audioSessionId && loudnessEnhancer != null) {
             hardwareCalibration = OutputHardwareOptimizer.detectAndCalibrate(appCtx)
+            _activeOutputLabel.value = hardwareCalibration.type.displayLabel
             pushDsp()
             return
         }
@@ -74,6 +79,7 @@ object MusifyAudioEnhancer {
         releaseSessionEffectOnly()
         currentSessionId = audioSessionId
         hardwareCalibration = OutputHardwareOptimizer.detectAndCalibrate(appCtx)
+        _activeOutputLabel.value = hardwareCalibration.type.displayLabel
 
         runCatching {
             loudnessEnhancer = LoudnessEnhancer(audioSessionId).apply {
@@ -90,6 +96,7 @@ object MusifyAudioEnhancer {
         appContext = appCtx
         activeMode = mode
         hardwareCalibration = OutputHardwareOptimizer.detectAndCalibrate(appCtx)
+        _activeOutputLabel.value = hardwareCalibration.type.displayLabel
         sync22Bit441kHzGate()
         pushDsp()
     }
@@ -106,6 +113,11 @@ object MusifyAudioEnhancer {
         pushDsp()
     }
 
+    fun setLiveFx(fx: AudioFxState) {
+        activeFx = fx
+        pushDsp()
+    }
+
     fun setNormalizeVolume(enabled: Boolean) {
         normalizeVolume = enabled
         applyLoudness()
@@ -117,22 +129,56 @@ object MusifyAudioEnhancer {
         lastSong = song
         if (bitrateKbps > 0) lastBitrateKbps = bitrateKbps
         hardwareCalibration = OutputHardwareOptimizer.detectAndCalibrate(appCtx)
+        _activeOutputLabel.value = hardwareCalibration.type.displayLabel
         sync22Bit441kHzGate()
         pushDsp()
     }
 
     fun isHeadphonesActive(context: Context): Boolean {
         hardwareCalibration = OutputHardwareOptimizer.detectAndCalibrate(context.applicationContext)
+        _activeOutputLabel.value = hardwareCalibration.type.displayLabel
         return hardwareCalibration.type == OutputHardwareType.WIRED_EARPHONES ||
             hardwareCalibration.type == OutputHardwareType.USB_DAC_HEADSET ||
             hardwareCalibration.type == OutputHardwareType.TWS_EARBUDS ||
             hardwareCalibration.type == OutputHardwareType.OVER_EAR_HEADPHONES
     }
 
+    /**
+     * Builds hardware-neutral 64-bit mastering parameters for offline 24-bit/44.1kHz FLAC encoding.
+     * Applies full non-EQ mastering (Sub-Bass Harmonics, Codec Air Restorer, Transient Punch,
+     * Vocal Center Focus, Spatial Dome, Multiband Dynamics) so every downloaded Lossless track
+     * is genuinely mastered into a 24-bit/44.1kHz FLAC vault file.
+     */
+    fun buildOfflineMasteringParams(song: Song, sourceBitrateKbps: Int): DspParams {
+        val base = adaptiveProfile(song)
+        return DspParams(
+            enabled = true,
+            eqDb = FloatArray(10), // Pure non-EQ mastering baked into the FLAC file; playback EQ stays adaptive
+            preGainDb = -0.6f,
+            bassAmount = (base.bass * 1.15f).coerceIn(0.35f, 0.85f),
+            bassCutoffHz = base.bassFc,
+            exciterAmount = (base.exciter * 1.25f).coerceIn(0.55f, 1.05f),
+            exciterCutoffHz = base.exciterFc,
+            transientPunch = (base.transientPunch * 1.15f).coerceIn(0.45f, 0.90f),
+            vocalFocus = (base.vocalFocus * 1.10f).coerceIn(0.38f, 0.85f),
+            width = base.width.coerceIn(1.18f, 1.48f),
+            bassMonoHz = 105f,
+            ambience = base.ambience.coerceIn(0.06f, 0.16f),
+            compThresholdDb = -16f,
+            compRatio = 1.75f,
+            compAttackMs = 10f,
+            compReleaseMs = 120f,
+            compMakeupDb = 0.8f,
+            bitrateKbps = sourceBitrateKbps.coerceAtLeast(64),
+            noiseShaping = true
+        )
+    }
+
     fun describeActiveChain(): String = chainSummary
 
     fun getOutputDeviceLabel(context: Context): String {
         hardwareCalibration = OutputHardwareOptimizer.detectAndCalibrate(context.applicationContext)
+        _activeOutputLabel.value = hardwareCalibration.type.displayLabel
         return hardwareCalibration.type.displayLabel
     }
 
@@ -164,7 +210,10 @@ object MusifyAudioEnhancer {
 
     private fun pushDsp() {
         applyLoudness()
-        if (activeMode == SpatialAudioMode.OFF) {
+        val fx = activeFx
+        val fxActive = fx.reverbMix > 0.01f || fx.orbital8D || fx.lofiWarmth > 0.01f
+
+        if (activeMode == SpatialAudioMode.OFF && !fxActive) {
             processor.setParams(DspParams.BYPASS)
             chainSummary = "Studio Flat • ${hardwareCalibration.type.displayLabel}"
             return
@@ -172,15 +221,15 @@ object MusifyAudioEnhancer {
 
         val base = profileFor(activeMode, lastSong)
         val cal = hardwareCalibration
-        val i = activeLevel.intensity
+        val i = if (activeMode == SpatialAudioMode.OFF) 0f else activeLevel.intensity
 
-        // Combine user's profile EQ with silent hardware-specific acoustic calibration
         val scaledEq = FloatArray(10) { idx ->
-            (base.eq[idx] * i + cal.eqOffsetDb[idx]).coerceIn(-12f, 12f)
+            if (activeMode == SpatialAudioMode.OFF) 0f
+            else (base.eq[idx] * i + cal.eqOffsetDb[idx]).coerceIn(-12f, 12f)
         }
         val weightedSum = scaledEq.indices.sumOf { idx -> (scaledEq[idx] * loudnessWeights[idx]).toDouble() }.toFloat()
         val weightTotal = loudnessWeights.sum()
-        val preGainDb = (-weightedSum / weightTotal * 0.65f).coerceIn(-6f, 2f)
+        val preGainDb = if (activeMode == SpatialAudioMode.OFF) 0f else (-weightedSum / weightTotal * 0.65f).coerceIn(-6f, 2f)
 
         val finalWidth = (1f + (base.width - 1f) * i * cal.widthScale).coerceIn(0.65f, 2.25f)
         val finalAmbience = (base.ambience * i * cal.ambienceScale).coerceIn(0f, 0.70f)
@@ -190,10 +239,10 @@ object MusifyAudioEnhancer {
         val finalVocal = (base.vocalFocus * i * cal.vocalScale).coerceIn(0f, 1.15f)
         val finalBassMonoHz = maxOf(base.bassMonoHz, cal.bassMonoHzOverride).coerceIn(60f, 200f)
         val finalRatio = (1f + (base.ratio - 1f) * i.coerceAtMost(1.3f) * cal.compRatioScale).coerceIn(1f, 5.5f)
-        val finalMakeupDb = (base.makeupDb * i.coerceAtMost(1.25f) + cal.makeupOffsetDb).coerceIn(-4f, 6f)
+        val finalMakeupDb = if (activeMode == SpatialAudioMode.OFF) 0f else (base.makeupDb * i.coerceAtMost(1.25f) + cal.makeupOffsetDb).coerceIn(-4f, 6f)
 
         val params = DspParams(
-            enabled = true,
+            enabled = activeMode != SpatialAudioMode.OFF || fxActive,
             eqDb = scaledEq,
             preGainDb = preGainDb,
             bassAmount = finalBass,
@@ -211,7 +260,10 @@ object MusifyAudioEnhancer {
             compReleaseMs = base.releaseMs,
             compMakeupDb = finalMakeupDb,
             bitrateKbps = lastBitrateKbps,
-            noiseShaping = true
+            noiseShaping = true,
+            fxReverbMix = fx.reverbMix,
+            fxOrbital8D = fx.orbital8D,
+            fxLofiWarmth = fx.lofiWarmth
         )
         processor.setParams(params)
 
@@ -221,7 +273,8 @@ object MusifyAudioEnhancer {
         val flacTag = if (Flac22Bit441kHzConverter.isLosslessBoth(activeQuality, activeLevel)) {
             " • 22-bit/44.1kHz FLAC"
         } else ""
-        chainSummary = "Auto: ${cal.type.displayLabel} • Punch $punchPct% • Air $airPct% • Stage $widthPct%$flacTag"
+        val fxTag = if (fxActive) " • FX: ${fx.preset.label}" else ""
+        chainSummary = "Auto: ${cal.type.displayLabel} • Punch $punchPct% • Air $airPct% • Stage $widthPct%$flacTag$fxTag"
     }
 
     private fun profileFor(mode: SpatialAudioMode, song: Song?): Profile {
@@ -265,12 +318,12 @@ object MusifyAudioEnhancer {
     }
 
     private fun flacProfile(): Profile = Profile(
-        eq = floatArrayOf(1.6f, 2.0f, 0.8f, -0.4f, 0.0f, 0.5f, 1.2f, 2.0f, 2.8f, 3.4f),
-        bass = 0.30f, bassFc = 95f,
-        exciter = 0.52f, exciterFc = 6000f,
-        transientPunch = 0.44f, vocalFocus = 0.42f,
-        width = 1.32f, ambience = 0.08f,
-        thresholdDb = -15f, ratio = 1.55f, attackMs = 12f, releaseMs = 130f, makeupDb = 0.9f
+        eq = floatArrayOf(1.2f, 1.6f, 0.6f, -0.3f, 0.0f, 0.4f, 1.0f, 1.6f, 2.2f, 2.8f),
+        bass = 0.48f, bassFc = 92f,
+        exciter = 0.72f, exciterFc = 5800f,
+        transientPunch = 0.62f, vocalFocus = 0.54f,
+        width = 1.38f, ambience = 0.12f,
+        thresholdDb = -16f, ratio = 1.85f, attackMs = 10f, releaseMs = 125f, makeupDb = 1.1f
     )
 
     private fun adaptiveProfile(song: Song?): Profile {
