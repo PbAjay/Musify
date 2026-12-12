@@ -2,6 +2,7 @@ package com.ajayrajesh.musify.data
 
 import android.content.Context
 import com.ajayrajesh.musify.model.AudioQuality
+import com.ajayrajesh.musify.model.DownloadedTrack
 import com.ajayrajesh.musify.model.EnhancerLevel
 import com.ajayrajesh.musify.model.ListeningRecord
 import com.ajayrajesh.musify.model.OnboardingPreferences
@@ -28,6 +29,18 @@ class LocalStorage(context: Context) {
 
     fun saveLikedSongs(songs: List<Song>) {
         prefs.edit().putString(KEY_LIKED, gson.toJson(songs)).apply()
+    }
+
+    fun getDownloadedTracks(): List<DownloadedTrack> {
+        val json = prefs.getString(KEY_DOWNLOADS, null) ?: return emptyList()
+        return runCatching {
+            val type = object : TypeToken<List<DownloadedTrack>>() {}.type
+            gson.fromJson<List<DownloadedTrack>>(json, type) ?: emptyList()
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveDownloadedTracks(tracks: List<DownloadedTrack>) {
+        prefs.edit().putString(KEY_DOWNLOADS, gson.toJson(tracks)).apply()
     }
 
     fun getPlaylists(): List<Playlist> {
@@ -70,7 +83,6 @@ class LocalStorage(context: Context) {
     fun getOnboardingPreferences(): OnboardingPreferences {
         val json = prefs.getString(KEY_ONBOARDING, null)
         if (json == null) {
-            // Existing users who already have listening history or liked songs skip first-run onboarding
             val isExistingUser = getHistory().isNotEmpty() || getLikedSongs().isNotEmpty()
             return OnboardingPreferences(completed = isExistingUser)
         }
@@ -132,6 +144,7 @@ class LocalStorage(context: Context) {
 
     companion object {
         private const val KEY_LIKED = "liked_songs"
+        private const val KEY_DOWNLOADS = "downloaded_tracks_v1"
         private const val KEY_PLAYLISTS = "playlists"
         private const val KEY_HISTORY = "listening_history"
         private const val KEY_SEARCHES = "recent_searches"
