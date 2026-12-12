@@ -1,15 +1,17 @@
 package com.ajayrajesh.musify.data
 
-import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
-import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import com.ajayrajesh.musify.audio.MusifyAudioEnhancer
+import com.ajayrajesh.musify.audio.engine.LosslessAudioMasterPipeline
 import com.ajayrajesh.musify.model.AudioQuality
 import com.ajayrajesh.musify.model.DownloadedTrack
 import com.ajayrajesh.musify.model.ResolvedAudio
 import com.ajayrajesh.musify.model.Song
+import com.ajayrajesh.musify.security.MusifyRoutingDataSourceFactory
+import com.ajayrajesh.musify.security.MusifyVaultCrypto
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -21,9 +23,25 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
+import java.io.RandomAccessFile
 import java.net.URLDecoder
+import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
+import javax.crypto.Cipher
+import javax.crypto.Mac
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
+/**
+ * Fully encrypted offline downloader (Spotify / Apple Music vault model).
+ *
+ * - Every download is stored ONLY inside Musify's private AES-256-CTR + HMAC-SHA256 vault
+ *   (filesDir/encrypted_vault/*.msfy) — never exposed in Internal storage > Music > Musify.
+ * - For Lossless quality, audio is decoded via native Android MediaCodec, mastered through
+ *   Musify's 64-bit MusifyMasterRack non-EQ DSP, resampled to 44.1 kHz, dithered to 24-bit,
+ *   and encoded into genuine RFC 9639 24-bit/44.1kHz FLAC directly inside the AES-256 vault.
+ */
+@OptIn(UnstableApi::class)
 class SongAudioDownloader(
     private val context: Context,
     private val ytRepo: YouTubeMusicRepository
@@ -34,6 +52,8 @@ class SongAudioDownloader(
         .readTimeout(45, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
+
+    private val secureRandom = SecureRandom()
 
     suspend fun downloadSong(
         song: Song,
@@ -59,66 +79,183 @@ class SongAudioDownloader(
             }
 
             currentCoroutineContext().ensureActive()
-            val (ext, mimeType, realCodecLabel) = resolveTrueContainer(resolved, probe.contentType)
-            val displayFileName = buildSafeFileName(resolved.song, quality, ext)
+            val (_, mimeType, realCodecLabel) = resolveTrueContainer(resolved, probe.contentType)
 
-            var pendingMediaUri: Uri? = null
-            var fallbackFile: File? = null
-
-            try {
-                val (targetUri, outputStream) = openDestination(
-                    song = resolved.song,
-                    fileName = displayFileName,
-                    mimeType = mimeType,
-                    onCreatedPendingUri = { pendingMediaUri = it },
-                    onCreatedFallbackFile = { fallbackFile = it }
-                )
-
-                val writtenBytes = outputStream.use { out ->
-                    downloadStreamBytes(
-                        url = resolved.streamUrl,
-                        knownTotalBytes = probe.totalBytes,
-                        supportsRange = probe.supportsRange,
-                        out = out,
-                        onProgress = onProgress
-                    )
-                }
-
-                if (writtenBytes <= 0L) {
-                    throw IOException("Downloaded 0 bytes")
-                }
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && pendingMediaUri != null) {
-                    val publish = ContentValues().apply {
-                        put(MediaStore.Audio.Media.IS_PENDING, 0)
-                    }
-                    context.contentResolver.update(pendingMediaUri!!, publish, null, null)
-                }
-
-                onProgress(1f)
-                Result.success(
-                    DownloadedTrack(
-                        song = resolved.song,
-                        quality = quality,
-                        qualityLabel = quality.label,
-                        audioCodec = realCodecLabel,
-                        bitrateKbps = resolved.credits.bitrateKbps,
-                        fileSizeBytes = writtenBytes,
-                        mediaStoreUri = targetUri.toString(),
-                        fileName = displayFileName,
-                        mimeType = mimeType
-                    )
-                )
-            } catch (e: CancellationException) {
-                cleanupIncomplete(pendingMediaUri, fallbackFile)
-                throw e
-            } catch (e: Exception) {
-                cleanupIncomplete(pendingMediaUri, fallbackFile)
-                Result.failure(e)
+            if (quality == AudioQuality.LOSSLESS_DAC) {
+                downloadAndMaster24BitFlacVault(resolved, quality, probe, onProgress)
+            } else {
+                downloadDirectToEncryptedVault(resolved, quality, probe, realCodecLabel, mimeType, onProgress)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun downloadAndMaster24BitFlacVault(
+        resolved: ResolvedAudio,
+        quality: AudioQuality,
+        probe: ProbeResult,
+        onProgress: (Float) -> Unit
+    ): Result<DownloadedTrack> {
+        val tempDir = File(context.cacheDir, "master_tmp").apply { mkdirs() }
+        val tempSource = File(tempDir, "${resolved.song.id}_${System.currentTimeMillis()}.tmp")
+        val vaultDir = File(context.filesDir, "encrypted_vault").apply { mkdirs() }
+        val fileName = "${resolved.song.id}_lossless_24bit441k_flac.msfy"
+        val outFile = File(vaultDir, fileName)
+
+        return try {
+            // Phase 1 (0% -> 25%): Fetch source stream into ephemeral cache
+            FileOutputStream(tempSource).use { out ->
+                downloadStreamBytes(
+                    url = resolved.streamUrl,
+                    knownTotalBytes = probe.totalBytes,
+                    supportsRange = probe.supportsRange,
+                    out = out,
+                    onProgress = { p -> onProgress(0.02f + p * 0.23f) }
+                )
+            }
+
+            currentCoroutineContext().ensureActive()
+
+            // Phase 2 (25% -> 100%): Native MediaCodec decode -> 64-bit MusifyMasterRack -> 24-bit/44.1kHz FLAC -> AES-256-CTR Vault
+            val dspParams = MusifyAudioEnhancer.buildOfflineMasteringParams(resolved.song, resolved.credits.bitrateKbps)
+            val encryptedFlacBytes = LosslessAudioMasterPipeline.masterAndEncryptToFlacVault(
+                context = context,
+                sourceFile = tempSource,
+                vaultOutFile = outFile,
+                dspParams = dspParams,
+                onProgress = onProgress
+            )
+
+            val durSec = resolved.song.durationSec.coerceAtLeast(1L)
+            val actualBitrateKbps = ((encryptedFlacBytes * 8L) / (durSec * 1000L)).toInt().coerceIn(800, 2200)
+
+            Result.success(
+                DownloadedTrack(
+                    song = resolved.song,
+                    quality = quality,
+                    qualityLabel = "Lossless 24-bit/44.1kHz FLAC",
+                    audioCodec = "24-bit/44.1kHz Mastered FLAC • AES-256",
+                    bitrateKbps = actualBitrateKbps,
+                    fileSizeBytes = encryptedFlacBytes,
+                    mediaStoreUri = MusifyRoutingDataSourceFactory.toVaultUri(outFile.absolutePath),
+                    fileName = fileName,
+                    mimeType = "audio/flac",
+                    isEncryptedVault = true
+                )
+            )
+        } catch (e: CancellationException) {
+            if (outFile.exists()) outFile.delete()
+            throw e
+        } catch (e: Exception) {
+            if (outFile.exists()) outFile.delete()
+            Result.failure(e)
+        } finally {
+            // Always wipe ephemeral decode file so zero plaintext audio remains
+            if (tempSource.exists()) tempSource.delete()
+        }
+    }
+
+    private suspend fun downloadDirectToEncryptedVault(
+        resolved: ResolvedAudio,
+        quality: AudioQuality,
+        probe: ProbeResult,
+        realCodecLabel: String,
+        mimeType: String,
+        onProgress: (Float) -> Unit
+    ): Result<DownloadedTrack> {
+        val vaultDir = File(context.filesDir, "encrypted_vault").apply { mkdirs() }
+        val fileName = "${resolved.song.id}_${quality.name.lowercase()}.msfy"
+        val outFile = File(vaultDir, fileName)
+        if (outFile.exists()) outFile.delete()
+
+        val keyBytes = MusifyVaultCrypto.getOrCreateAudioVaultKey(context)
+        val iv = ByteArray(16).also { secureRandom.nextBytes(it) }
+        val cipher = Cipher.getInstance("AES/CTR/NoPadding").apply {
+            init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), IvParameterSpec(iv))
+        }
+        val mac = Mac.getInstance("HmacSHA256").apply {
+            init(SecretKeySpec(keyBytes, "HmacSHA256"))
+            update(MusifyVaultCrypto.AUDIO_MAGIC)
+            update(iv)
+        }
+
+        return try {
+            val rawOutput = FileOutputStream(outFile)
+            rawOutput.write(MusifyVaultCrypto.AUDIO_MAGIC)
+            rawOutput.write(iv)
+            rawOutput.write(ByteArray(32))
+
+            val encryptingSink = object : OutputStream() {
+                override fun write(b: Int) {
+                    write(byteArrayOf(b.toByte()), 0, 1)
+                }
+
+                override fun write(b: ByteArray, off: Int, len: Int) {
+                    val enc = cipher.update(b, off, len)
+                    if (enc != null && enc.isNotEmpty()) {
+                        mac.update(enc)
+                        rawOutput.write(enc)
+                    }
+                }
+
+                override fun flush() {
+                    rawOutput.flush()
+                }
+
+                override fun close() {
+                    val tail = cipher.doFinal()
+                    if (tail != null && tail.isNotEmpty()) {
+                        mac.update(tail)
+                        rawOutput.write(tail)
+                    }
+                    rawOutput.flush()
+                    rawOutput.close()
+                }
+            }
+
+            val writtenBytes = encryptingSink.use { out ->
+                downloadStreamBytes(
+                    url = resolved.streamUrl,
+                    knownTotalBytes = probe.totalBytes,
+                    supportsRange = probe.supportsRange,
+                    out = out,
+                    onProgress = onProgress
+                )
+            }
+
+            if (writtenBytes <= 0L) {
+                throw IOException("Downloaded 0 bytes")
+            }
+
+            val tag = mac.doFinal()
+            RandomAccessFile(outFile, "rw").use { raf ->
+                raf.seek(20L)
+                raf.write(tag)
+            }
+
+            onProgress(1f)
+            Result.success(
+                DownloadedTrack(
+                    song = resolved.song,
+                    quality = quality,
+                    qualityLabel = quality.label,
+                    audioCodec = "$realCodecLabel • AES-256 Vault",
+                    bitrateKbps = resolved.credits.bitrateKbps,
+                    fileSizeBytes = writtenBytes,
+                    mediaStoreUri = MusifyRoutingDataSourceFactory.toVaultUri(outFile.absolutePath),
+                    fileName = fileName,
+                    mimeType = mimeType,
+                    isEncryptedVault = true
+                )
+            )
+        } catch (e: CancellationException) {
+            if (outFile.exists()) outFile.delete()
+            throw e
+        } catch (e: Exception) {
+            if (outFile.exists()) outFile.delete()
             Result.failure(e)
         }
     }
@@ -200,8 +337,8 @@ class SongAudioDownloader(
                                 currentCoroutineContext().ensureActive()
                                 out.write(buffer, 0, read)
                                 downloaded += read
-                                val frac = 0.05f + 0.94f * (downloaded.toFloat() / knownTotalBytes.toFloat())
-                                onProgress(frac.coerceIn(0.05f, 0.99f))
+                                val frac = (downloaded.toFloat() / knownTotalBytes.toFloat()).coerceIn(0f, 1f)
+                                onProgress(frac)
                             }
                         }
                     }
@@ -250,8 +387,8 @@ class SongAudioDownloader(
                     out.write(buffer, 0, read)
                     written += read
                     if (total > 0L) {
-                        val frac = 0.05f + 0.94f * (written.toFloat() / total.toFloat())
-                        onProgress(frac.coerceIn(0.05f, 0.99f))
+                        val frac = (written.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                        onProgress(frac)
                     }
                 }
             }
@@ -279,92 +416,19 @@ class SongAudioDownloader(
         }
     }
 
-    private fun buildSafeFileName(song: Song, quality: AudioQuality, ext: String): String {
-        val cleanTitle = song.title
-            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
-            .trim()
-            .take(55)
-            .ifBlank { song.id }
-        val cleanArtist = song.artist
-            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
-            .trim()
-            .take(35)
-            .ifBlank { "Musify" }
-        val qualityTag = quality.label.replace(" ", "")
-        return "$cleanTitle -$cleanArtist [$qualityTag].$ext"
-    }
-
-    private fun openDestination(
-        song: Song,
-        fileName: String,
-        mimeType: String,
-        onCreatedPendingUri: (Uri) -> Unit,
-        onCreatedFallbackFile: (File) -> Unit
-    ): Pair<Uri, OutputStream> {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val resolver = context.contentResolver
-            val values = ContentValues().apply {
-                put(MediaStore.Audio.Media.DISPLAY_NAME, fileName)
-                put(MediaStore.Audio.Media.TITLE, song.title)
-                put(MediaStore.Audio.Media.ARTIST, song.artist)
-                put(MediaStore.Audio.Media.ALBUM, "Musify")
-                put(MediaStore.Audio.Media.MIME_TYPE, mimeType)
-                put(MediaStore.Audio.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/Musify")
-                put(MediaStore.Audio.Media.IS_MUSIC, 1)
-                put(MediaStore.Audio.Media.IS_PENDING, 1)
-            }
-            val uri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
-            if (uri != null) {
-                val os = resolver.openOutputStream(uri)
-                if (os != null) {
-                    onCreatedPendingUri(uri)
-                    return uri to os
-                } else {
-                    runCatching { resolver.delete(uri, null, null) }
-                }
-            }
-        } else {
-            runCatching {
-                @Suppress("DEPRECATION")
-                val publicDir = File(
-                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),
-                    "Musify"
-                ).apply { mkdirs() }
-                val targetFile = File(publicDir, fileName)
-                val os = FileOutputStream(targetFile)
-                onCreatedFallbackFile(targetFile)
-                return Uri.fromFile(targetFile) to os
-            }
-        }
-
-        val privateDir = File(
-            context.getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: context.filesDir,
-            "Musify"
-        ).apply { mkdirs() }
-        val privateFile = File(privateDir, fileName)
-        onCreatedFallbackFile(privateFile)
-        return Uri.fromFile(privateFile) to FileOutputStream(privateFile)
-    }
-
-    private fun cleanupIncomplete(pendingUri: Uri?, fallbackFile: File?) {
-        if (pendingUri != null) {
-            runCatching { context.contentResolver.delete(pendingUri, null, null) }
-        }
-        if (fallbackFile != null && fallbackFile.exists()) {
-            runCatching { fallbackFile.delete() }
-        }
-    }
-
     fun isPlayableLocally(uriString: String): Boolean {
         if (uriString.isBlank()) return false
         return runCatching {
             val uri = Uri.parse(uriString)
-            if (uri.scheme == "file") {
-                val path = uri.path ?: return@runCatching false
-                val f = File(path)
-                f.exists() && f.length() > 0L
-            } else {
-                context.contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false
+            when (uri.scheme) {
+                MusifyRoutingDataSourceFactory.SCHEME_MSFY, "file" -> {
+                    val path = uri.path ?: return@runCatching false
+                    val f = File(path)
+                    f.exists() && f.length() > MusifyVaultCrypto.AUDIO_HEADER_SIZE
+                }
+                else -> {
+                    context.contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false
+                }
             }
         }.getOrDefault(false)
     }
@@ -373,10 +437,13 @@ class SongAudioDownloader(
         if (uriString.isBlank()) return
         runCatching {
             val uri = Uri.parse(uriString)
-            if (uri.scheme == "file") {
-                uri.path?.let { File(it).delete() }
-            } else {
-                context.contentResolver.delete(uri, null, null)
+            when (uri.scheme) {
+                MusifyRoutingDataSourceFactory.SCHEME_MSFY, "file" -> {
+                    uri.path?.let { File(it).delete() }
+                }
+                else -> {
+                    context.contentResolver.delete(uri, null, null)
+                }
             }
         }
     }
