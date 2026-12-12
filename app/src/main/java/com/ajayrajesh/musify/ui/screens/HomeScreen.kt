@@ -183,7 +183,7 @@ fun HomeScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 imageVector = Icons.Rounded.Lock,
-                                contentDescription = "AES-256 Encrypted",
+                                contentDescription = "Secure",
                                 tint = MusifyEmerald,
                                 modifier = Modifier.size(11.dp)
                             )
