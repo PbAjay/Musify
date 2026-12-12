@@ -206,7 +206,7 @@ class YouTubeMusicRepository {
 
     suspend fun fetchLiveSearchSuggestions(prefix: String): List<String> = withContext(Dispatchers.IO) {
         val q = prefix.trim()
-        if (q.isBlank()) return@withContext emptyList()
+        if (q.isBlank()) return@withContext emptyList<String>()
         runCatching {
             val encoded = URLEncoder.encode(q, "UTF-8")
             val url = "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=$encoded"
@@ -216,16 +216,16 @@ class YouTubeMusicRepository {
                 .get()
                 .build()
             httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@runCatching emptyList()
-                val body = resp.body?.string() ?: return@runCatching emptyList()
+                if (!resp.isSuccessful) return@runCatching emptyList<String>()
+                val body = resp.body?.string() ?: return@runCatching emptyList<String>()
                 val arr = JsonParser.parseString(body).asJsonArray
-                if (arr.size() < 2 || !arr[1].isJsonArray) return@runCatching emptyList()
+                if (arr.size() < 2 || !arr[1].isJsonArray) return@runCatching emptyList<String>()
                 arr[1].asJsonArray
                     .mapNotNull { it.asString?.trim()?.takeIf { s -> s.isNotBlank() } }
                     .distinct()
                     .take(8)
             }
-        }.getOrDefault(emptyList())
+        }.getOrDefault(emptyList<String>())
     }
 
     suspend fun searchArtistTracksStrict(
