@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -107,6 +108,9 @@ fun SearchScreen(
     val playlists by vm.playlists.collectAsState()
     val tasteProfile by vm.tasteProfile.collectAsState()
     val mixCoverMap by vm.mixCoverMap.collectAsState()
+    val searchArtistMix by vm.searchArtistMix.collectAsState()
+    val liveSearchSuggestions by vm.liveSearchSuggestions.collectAsState()
+    val instantLibraryMatches by vm.instantLibraryMatches.collectAsState()
     val focusManager = LocalFocusManager.current
 
     var menuSong by remember { mutableStateOf<Song?>(null) }
@@ -221,45 +225,93 @@ fun SearchScreen(
             modifier = Modifier.fillMaxWidth()
         )
 
-        // Instant recommendations while user types
-        if (query.isNotBlank() && liveRecommendations.isNotEmpty() && !isSearching) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MusifySurface)
-                    .padding(vertical = 6.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+        // Instant prefix matches (recently played/library) + live autocomplete while typing
+        if (query.isNotBlank() && !isSearching) {
+            val mergedSuggestions = (liveSearchSuggestions + liveRecommendations).distinct().take(6)
+            if (instantLibraryMatches.isNotEmpty() || (results.isEmpty() && mergedSuggestions.isNotEmpty())) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MusifySurface)
+                        .padding(vertical = 6.dp)
                 ) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MusifyEmerald, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Recommended searches", color = MusifyEmerald, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-                liveRecommendations.forEach { suggestion ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                focusManager.clearFocus()
-                                vm.executeSearch(suggestion)
+                    if (instantLibraryMatches.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.History, contentDescription = null, tint = MusifyEmerald, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("From your recently played & library", color = MusifyEmerald, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                        instantLibraryMatches.forEach { song ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        focusManager.clearFocus()
+                                        vm.playSong(song, instantLibraryMatches, contextLabel = "Quick Match")
+                                        onOpenPlayer()
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                AsyncImage(
+                                    model = song.thumbnailUrl,
+                                    contentDescription = song.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(MusifySurfaceElevated)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(song.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(song.artist, color = MusifyTextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Icon(Icons.Rounded.Search, contentDescription = null, tint = MusifyTextMuted, modifier = Modifier.size(16.dp))
                             }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Rounded.Search, contentDescription = null, tint = MusifyTextMuted, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = suggestion,
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
+                        }
+                        if (results.isEmpty() && mergedSuggestions.isNotEmpty()) {
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), modifier = Modifier.padding(vertical = 4.dp))
+                        }
+                    }
+
+                    if (results.isEmpty() && mergedSuggestions.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MusifyEmerald, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Suggested searches & AI mixes", color = MusifyEmerald, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                        mergedSuggestions.forEach { suggestion ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        focusManager.clearFocus()
+                                        vm.executeSearch(suggestion)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.Search, contentDescription = null, tint = MusifyTextMuted, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = suggestion,
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -282,6 +334,94 @@ fun SearchScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(bottom = 24.dp)
                 ) {
+                    val artistMix = searchArtistMix
+                    if (artistMix != null) {
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(Color(0xFF3B1D7A), Color(0xFF1A142B))
+                                        )
+                                    )
+                                    .clickable {
+                                        vm.playSearchArtistMix(artistMix)
+                                        onOpenPlayer()
+                                    }
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (artistMix.artistImageUrl.isNotBlank()) {
+                                    AsyncImage(
+                                        model = artistMix.artistImageUrl,
+                                        contentDescription = artistMix.artistName,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(64.dp)
+                                            .clip(CircleShape)
+                                            .background(MusifySurfaceElevated)
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(64.dp)
+                                            .clip(CircleShape)
+                                            .background(MusifyAccent),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = artistMix.artistName.take(2).uppercase(),
+                                            color = Color.White,
+                                            fontSize = 20.sp,
+                                            fontWeight = FontWeight.Black
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MusifyEmerald, modifier = Modifier.size(13.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = "AI ARTIST MIX",
+                                            color = MusifyEmerald,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Black,
+                                            letterSpacing = 1.sp
+                                        )
+                                    }
+                                    Text(
+                                        text = artistMix.mixTitle,
+                                        color = Color.White,
+                                        fontSize = 17.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = artistMix.subtitle,
+                                        color = Color.White.copy(alpha = 0.78f),
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "PLAY",
+                                    color = Color.Black,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(MusifyEmerald)
+                                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                    }
                     item {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
