@@ -2,18 +2,6 @@ package com.ajayrajesh.musify.audio.engine
 
 import com.ajayrajesh.musify.audio.DspParams
 
-/**
- * Modular non-EQ audio rack that runs alongside Musify's 10-band EQ.
- *
- * Pre-EQ:  HiResPcmMasterStage (DC & sub-20 Hz rumble removal)
- * Post-EQ: SubBassHarmonicsStage -> CodecRestorerStage -> TransientPunchStage
- *          -> VocalCenterFocusStage -> SpatialDomeStage -> MultibandDynamicsStage
- * Output:  HiResPcmMasterStage (64-bit -> noise-shaped 16-bit PCM)
- *
- * Threading: [configure], [updateParams] and [reset] must be called from the same thread that
- * calls the process/quantize methods (the audio thread). Stages are order-independent with
- * respect to [configure] and [updateParams].
- */
 class MusifyMasterRack {
 
     private val hiResMaster = HiResPcmMasterStage()
@@ -22,6 +10,7 @@ class MusifyMasterRack {
     private val transientPunch = TransientPunchStage()
     private val vocalFocus = VocalCenterFocusStage()
     private val spatialDome = SpatialDomeStage()
+    private val liveFx = LiveAudioFxStage()
     private val multibandDynamics = MultibandDynamicsStage()
 
     private val stages: Array<AudioStage> = arrayOf(
@@ -31,6 +20,7 @@ class MusifyMasterRack {
         transientPunch,
         vocalFocus,
         spatialDome,
+        liveFx,
         multibandDynamics
     )
 
@@ -47,6 +37,7 @@ class MusifyMasterRack {
         transientPunch.setParams(params.transientPunch)
         vocalFocus.setParams(params.vocalFocus)
         spatialDome.setParams(params.width, params.bassMonoHz, params.ambience)
+        liveFx.setFx(params.fxReverbMix, params.fxOrbital8D, params.fxLofiWarmth)
         multibandDynamics.setParams(
             thresholdDb = params.compThresholdDb,
             ratio = params.compRatio,
@@ -66,6 +57,7 @@ class MusifyMasterRack {
         transientPunch.processStereo(frame)
         vocalFocus.processStereo(frame)
         spatialDome.processStereo(frame)
+        liveFx.processStereo(frame)
         multibandDynamics.processStereo(frame)
     }
 
