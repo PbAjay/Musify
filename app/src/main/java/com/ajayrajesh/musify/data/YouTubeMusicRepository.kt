@@ -51,6 +51,7 @@ class YouTubeMusicRepository {
     private val inFlightLock = Any()
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val prefetchGate = Semaphore(2)
+    private val artistPortraitCache = ConcurrentHashMap<String, String>()
 
     suspend fun searchMusicOnly(
         rawQuery: String,
@@ -159,6 +160,105 @@ class YouTubeMusicRepository {
         repoScope.launch {
             prefetchGate.withPermit { getBundle(song) }
         }
+    }
+
+    suspend fun fetchArtistPortraitUrl(artistName: String): String? = withContext(Dispatchers.IO) {
+        val clean = artistName.trim()
+        if (clean.length < 2) return@withContext null
+        val key = clean.lowercase()
+        artistPortraitCache[key]?.let { return@withContext it.ifBlank { null } }
+
+        val resolved = runCatching {
+            val encoded = URLEncoder.encode(clean, "UTF-8")
+            val url = "https://api.deezer.com/search/artist?q=$encoded&limit=3"
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "Musify-Android")
+                .get()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching null
+                val body = resp.body?.string() ?: return@runCatching null
+                val root = JsonParser.parseString(body).asJsonObject
+                val data = root.getAsJsonArray("data") ?: return@runCatching null
+                if (data.size() == 0) return@runCatching null
+
+                val bestObj = data.mapNotNull { it.takeIf { el -> el.isJsonObject }?.asJsonObject }
+                    .firstOrNull { obj ->
+                        val n = obj.get("name")?.asString.orEmpty()
+                        n.equals(clean, ignoreCase = true) ||
+                            n.contains(clean, ignoreCase = true) ||
+                            clean.contains(n, ignoreCase = true)
+                    } ?: data[0].asJsonObject
+
+                listOf("picture_xl", "picture_big", "picture_medium")
+                    .firstNotNullOfOrNull { field ->
+                        bestObj.get(field)?.asString?.takeIf { u ->
+                            u.isNotBlank() && !u.contains("images/artist//", ignoreCase = true)
+                        }
+                    }
+            }
+        }.getOrNull()
+
+        artistPortraitCache[key] = resolved.orEmpty()
+        resolved
+    }
+
+    suspend fun fetchLiveSearchSuggestions(prefix: String): List<String> = withContext(Dispatchers.IO) {
+        val q = prefix.trim()
+        if (q.isBlank()) return@withContext emptyList()
+        runCatching {
+            val encoded = URLEncoder.encode(q, "UTF-8")
+            val url = "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=$encoded"
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "Mozilla/5.0")
+                .get()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching emptyList()
+                val body = resp.body?.string() ?: return@runCatching emptyList()
+                val arr = JsonParser.parseString(body).asJsonArray
+                if (arr.size() < 2 || !arr[1].isJsonArray) return@runCatching emptyList()
+                arr[1].asJsonArray
+                    .mapNotNull { it.asString?.trim()?.takeIf { s -> s.isNotBlank() } }
+                    .distinct()
+                    .take(8)
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun searchArtistTracksStrict(
+        artistName: String,
+        optionalApiKey: String = ""
+    ): List<Song> = withContext(Dispatchers.IO) {
+        val clean = artistName.trim()
+        if (clean.isBlank()) return@withContext emptyList()
+
+        val tokens = clean.lowercase()
+            .replace(".", " ")
+            .split(Regex("\\s+"))
+            .filter { it.length >= 2 }
+
+        val queries = listOf(
+            "$clean best hit songs official audio",
+            "$clean top songs"
+        )
+        val combined = mutableListOf<Song>()
+        for (q in queries) {
+            combined.addAll(searchMusicOnly(q, optionalApiKey))
+            if (combined.size >= 30) break
+        }
+        val unique = combined.distinctBy { it.id }
+
+        val strictMatches = unique.filter { song ->
+            val hay = "${song.artist} ${song.title}".lowercase().replace(".", " ")
+            hay.contains(clean.lowercase().replace(".", " ")) ||
+                (tokens.isNotEmpty() && tokens.all { hay.contains(it) }) ||
+                (tokens.size >= 2 && tokens.any { it.length >= 4 && song.artist.lowercase().contains(it) })
+        }
+
+        if (strictMatches.size >= 5) strictMatches else unique
     }
 
     private fun isFresh(bundle: StreamBundle): Boolean =
