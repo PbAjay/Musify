@@ -297,6 +297,10 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         MusifyAudioEnhancer.setStreamQuality(getActiveStreamQuality())
         MusifyAudioEnhancer.setMode(application, _settings.value.spatialAudioMode)
         MusifyAudioEnhancer.setNormalizeVolume(_settings.value.normalizeVolume)
+        if (_settings.value.spatialAudioMode == SpatialAudioMode.CONCERT_3D) {
+            val p = AudioFxPreset.ORBITAL_8D
+            _audioFx.value = AudioFxState(p, p.speed, p.pitch, p.reverbMix, p.orbital8D, p.lofiWarmth)
+        }
         MusifyAudioEnhancer.setLiveFx(_audioFx.value)
         recomputeTasteProfile()
         loadPersonalizedHome()
@@ -880,6 +884,12 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     fun setSpatialAudioMode(mode: SpatialAudioMode) {
         MusifyAudioEnhancer.setMode(getApplication(), mode)
         updateSettings(spatialAudioMode = mode, dacHighRes24BitEnabled = mode == SpatialAudioMode.FLAC_DAC_24BIT)
+        // 3D Atmos Dome automatically turns on 8D Orbital + 360° rotation; any other mode turns it off.
+        if (mode == SpatialAudioMode.CONCERT_3D) {
+            applyAudioFxPreset(AudioFxPreset.ORBITAL_8D)
+        } else if (_audioFx.value.orbital8D) {
+            applyAudioFxPreset(AudioFxPreset.ORIGINAL)
+        }
         _snackbarMessage.value = "Audio Engine: ${mode.label}"
     }
 
