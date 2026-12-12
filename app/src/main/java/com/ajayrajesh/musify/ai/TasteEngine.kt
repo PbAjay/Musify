@@ -4,16 +4,12 @@ import com.ajayrajesh.musify.model.ArtistSeed
 import com.ajayrajesh.musify.model.ListeningRecord
 import com.ajayrajesh.musify.model.MixPreset
 import com.ajayrajesh.musify.model.OnboardingPreferences
+import com.ajayrajesh.musify.model.Playlist
 import com.ajayrajesh.musify.model.Song
 import com.ajayrajesh.musify.model.TasteProfile
 import java.util.Calendar
 import kotlin.math.exp
 
-/**
- * Multi-dimension on-device music taste analyzer for Musify.
- * Analyzes Type, Genre, Emotion, Director/Composer/Artist, and Instruments,
- * and builds varied AI mixes reflecting what the user hears.
- */
 class TasteEngine {
 
     enum class LearningStage(val label: String) {
@@ -229,10 +225,6 @@ class TasteEngine {
         )
     }
 
-    /**
-     * Ranks upcoming songs using the user's listening instinct: emotion, genre, music type,
-     * composer/director, instrument/vibe affinity, replay avoidance, and artist variety.
-     */
     fun rankUpcomingCandidates(
         candidates: List<Song>,
         currentSong: Song?,
@@ -287,7 +279,6 @@ class TasteEngine {
                     if (emo in currentAllTags) score += 11.0
                 }
 
-                // Favor matching vibe/emotion/genre across different artists rather than repeating one artist
                 if (currentArtist.isNotBlank() && candArtistLower != currentArtist && candSignals.allTags().any { it in currentAllTags }) {
                     score += 8.5
                 } else if (currentArtist.isNotBlank() && candArtistLower == currentArtist) {
@@ -306,10 +297,6 @@ class TasteEngine {
             }
     }
 
-    /**
-     * Builds varied AI mixes reflecting Type, Genre, Emotion, Director & recent listening—
-     * never locking a mix onto just one single artist.
-     */
     fun buildPersonalMixes(
         history: List<ListeningRecord>,
         likedSongs: List<Song>,
@@ -341,7 +328,6 @@ class TasteEngine {
         val e1 = latestEmotion ?: emotions.firstOrNull()
         val d1 = directors.firstOrNull() ?: artists.firstOrNull()
 
-        // Mix 1: Emotion + Genre / Song Vibe Mix (connected to what was just heard, not single-artist)
         val vibeLabel = listOfNotNull(
             e1?.replaceFirstChar { it.uppercase() },
             g1?.replaceFirstChar { it.uppercase() }
@@ -369,7 +355,6 @@ class TasteEngine {
             )
         )
 
-        // Mix 2: Genre, Type & Instrument Blend
         val typeOrGenre = g2 ?: g1 ?: "melody"
         val prettyType = typeOrGenre.replaceFirstChar { it.uppercase() }
         mixes.add(
@@ -384,7 +369,6 @@ class TasteEngine {
             )
         )
 
-        // Mix 3: Director / Composer & Time-Mood Blend
         val moodTitle = if (d1 != null) {
             "AI ${mood.label} • $d1 & Co."
         } else {
@@ -491,6 +475,151 @@ class TasteEngine {
             .sortedByDescending { it.value }
             .mapNotNull { songMap[it.key] }
             .take(15)
+    }
+
+    fun buildArtistRadioPresets(
+        history: List<ListeningRecord>,
+        likedSongs: List<Song>,
+        onboarding: OnboardingPreferences = OnboardingPreferences()
+    ): List<MixPreset> {
+        val profile = analyze(history, likedSongs, emptyList(), onboarding)
+        val palette = listOf(
+            0xFF8B5CF6L to 0xFF3B82F6L,
+            0xFF6366F1L to 0xFF312E81L,
+            0xFFE11D48L to 0xFF881337L,
+            0xFF10B981L to 0xFF065F46L,
+            0xFFEC4899L to 0xFF831843L,
+            0xFF0284C7L to 0xFF1E3A8AL,
+            0xFFD97706L to 0xFF92400EL,
+            0xFF7C3AEDL to 0xFF4C1D95L,
+            0xFFDC2626L to 0xFF7F1D1DL,
+            0xFF0D9488L to 0xFF134E4AL
+        )
+
+        val defaultArtists = listOf(
+            "Anirudh Ravichander",
+            "A.R. Rahman",
+            "Arijit Singh",
+            "Sushin Shyam",
+            "Jakes Bejoy",
+            "Shreya Ghoshal",
+            "The Weeknd",
+            "Shakira",
+            "Lil Peep",
+            "ARJN"
+        )
+
+        val mergedNames = buildList {
+            profile.topArtists.map { it.first }.forEach { add(it) }
+            onboarding.favoriteArtists.forEach { add(it) }
+            defaultArtists.forEach { add(it) }
+        }
+            .map { it.trim() }
+            .filter {
+                it.length >= 2 &&
+                    !it.equals("Unknown Artist", ignoreCase = true) &&
+                    !it.equals("Release", ignoreCase = true)
+            }
+            .distinctBy { it.lowercase() }
+            .take(14)
+
+        val seedPhotoMap = ONBOARDING_ARTISTS.associate { it.name.lowercase() to it.imageUrl }
+
+        return mergedNames.mapIndexed { idx, artist ->
+            val (c1, c2) = palette[idx % palette.size]
+            val idSlug = artist.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+            MixPreset(
+                id = "artist_radio_$idSlug",
+                title = "$artist Radio",
+                subtitle = "Only $artist tracks • Artist Radio",
+                query = "$artist best hit songs",
+                category = "Artist Radio",
+                accentHex = c1,
+                secondaryHex = c2,
+                artistName = artist,
+                artistImageUrl = seedPhotoMap[artist.lowercase()].orEmpty(),
+                strictArtistOnly = true
+            )
+        }
+    }
+
+    fun buildInstantPrefixMatches(
+        prefix: String,
+        history: List<ListeningRecord>,
+        likedSongs: List<Song>,
+        playlists: List<Playlist>
+    ): List<Song> {
+        val q = prefix.trim().lowercase()
+        if (q.isBlank()) return emptyList()
+
+        val orderedPool = buildList {
+            history.forEach { add(it.song) }
+            likedSongs.forEach { add(it) }
+            playlists.forEach { pl -> pl.songs.forEach { add(it) } }
+        }.distinctBy { it.id }
+
+        return orderedPool.mapNotNull { song ->
+            val title = song.title.lowercase()
+            val artist = song.artist.lowercase()
+            val score = when {
+                title.startsWith(q) -> 100
+                artist.startsWith(q) -> 90
+                title.split(" ").any { it.startsWith(q) } -> 80
+                artist.split(" ").any { it.startsWith(q) } -> 72
+                q.length >= 2 && title.contains(q) -> 55
+                q.length >= 2 && artist.contains(q) -> 45
+                else -> 0
+            }
+            if (score > 0) song to score else null
+        }
+            .sortedByDescending { it.second }
+            .map { it.first }
+            .take(6)
+    }
+
+    fun detectSearchArtistCandidate(
+        rawQuery: String,
+        results: List<Song>
+    ): String? {
+        val cleaned = rawQuery.trim()
+            .replace(
+                Regex("\\b(songs|song|mix|playlist|radio|hits|hit|best|top|official|audio|music|all|tracks)\\b", RegexOption.IGNORE_CASE),
+                ""
+            )
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (cleaned.length < 2 || results.isEmpty()) return null
+
+        val lowerClean = cleaned.lowercase().replace(".", " ")
+        val tokens = lowerClean.split(" ").filter { it.length >= 2 }
+
+        val matchedArtists = results.flatMap { extractArtists(it.artist) }
+            .filter { artist ->
+                val aLower = artist.lowercase().replace(".", " ")
+                aLower == lowerClean ||
+                    aLower.contains(lowerClean) ||
+                    lowerClean.contains(aLower) ||
+                    (tokens.isNotEmpty() && tokens.all { aLower.contains(it) })
+            }
+
+        val canonical = matchedArtists
+            .groupingBy { it }
+            .eachCount()
+            .maxByOrNull { it.value }
+            ?.key
+
+        if (canonical != null && matchedArtists.size >= 2) {
+            return canonical
+        }
+
+        val explicitMixIntent = Regex("\\b(mix|playlist|radio|songs|hits)\\b", RegexOption.IGNORE_CASE)
+            .containsMatchIn(rawQuery)
+        if (explicitMixIntent && cleaned.length in 2..32) {
+            return cleaned.split(" ").joinToString(" ") { w ->
+                w.replaceFirstChar { ch -> ch.uppercase() }
+            }
+        }
+        return canonical
     }
 
     private fun buildSmartQueries(
