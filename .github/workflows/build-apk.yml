@@ -46,6 +46,9 @@ jobs:
         with:
           gradle-version: '8.10.2'
           cache-provider: basic
+          build-scan-publish: true
+          build-scan-terms-of-use-url: "https://gradle.com/terms-of-service"
+          build-scan-terms-of-use-agree: "yes"
 
       - name: Build Signed Release APK
         env:
