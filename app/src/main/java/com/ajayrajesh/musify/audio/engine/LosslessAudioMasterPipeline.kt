@@ -108,10 +108,11 @@ object LosslessAudioMasterPipeline {
             }
 
             if (vaultOutFile.exists()) vaultOutFile.delete()
-            rawOut = FileOutputStream(vaultOutFile)
-            rawOut.write(MusifyVaultCrypto.AUDIO_MAGIC)
-            rawOut.write(iv)
-            rawOut.write(ByteArray(32)) // placeholder for HMAC-SHA256
+            val vaultOut = FileOutputStream(vaultOutFile)
+            rawOut = vaultOut
+            vaultOut.write(MusifyVaultCrypto.AUDIO_MAGIC)
+            vaultOut.write(iv)
+            vaultOut.write(ByteArray(32)) // placeholder for HMAC-SHA256
 
             var encryptedPayloadBytes = 0L
             fun writeEncryptedBytes(plain: ByteArray) {
@@ -119,7 +120,7 @@ object LosslessAudioMasterPipeline {
                 val enc = cipher.update(plain)
                 if (enc != null && enc.isNotEmpty()) {
                     mac.update(enc)
-                    rawOut.write(enc)
+                    vaultOut.write(enc)
                     encryptedPayloadBytes += enc.size
                 }
             }
@@ -264,11 +265,11 @@ object LosslessAudioMasterPipeline {
             val finalCipher = cipher.doFinal()
             if (finalCipher != null && finalCipher.isNotEmpty()) {
                 mac.update(finalCipher)
-                rawOut.write(finalCipher)
+                vaultOut.write(finalCipher)
                 encryptedPayloadBytes += finalCipher.size
             }
-            rawOut.flush()
-            rawOut.close()
+            vaultOut.flush()
+            vaultOut.close()
             rawOut = null
 
             // Write authentic HMAC-SHA256 tag into vault header bytes [20..52)
