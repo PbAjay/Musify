@@ -9,6 +9,7 @@ import android.util.LruCache
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -29,7 +30,8 @@ import java.util.concurrent.TimeUnit
 
 class PlayerController(
     private val context: Context,
-    private val onPlaybackStateChanged: (isPlaying: Boolean, ended: Boolean) -> Unit
+    private val onPlaybackStateChanged: (isPlaying: Boolean, ended: Boolean) -> Unit,
+    private val onStreamError: (message: String) -> Unit = {}
 ) {
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
@@ -47,7 +49,15 @@ class PlayerController(
     @Volatile private var currentTrackId: String? = null
     @Volatile private var hasReportedEndedForTrack: Boolean = false
 
+    /** A play request that arrived before the MediaController finished connecting to the service. */
+    private var pendingAction: (() -> Unit)? = null
+
     private val listener = object : Player.Listener {
+        override fun onPlayerError(error: PlaybackException) {
+            val detail = (error.cause?.message ?: error.message ?: error.errorCodeName)
+            onStreamError(detail)
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             onPlaybackStateChanged(isPlaying, false)
         }
@@ -83,6 +93,10 @@ class PlayerController(
                         hasReportedEndedForTrack = true
                         onPlaybackStateChanged(false, true)
                     }
+                    pendingAction?.let { action ->
+                        pendingAction = null
+                        action()
+                    }
                 }
             },
             ContextCompat.getMainExecutor(context)
@@ -90,7 +104,13 @@ class PlayerController(
     }
 
     fun playAudioStream(song: Song, streamUrl: String, artworkSourceUrl: String = song.thumbnailUrl) {
-        val mc = controller ?: return
+        val mc = controller
+        if (mc == null) {
+            // Service connection not ready yet: remember the request instead of silently dropping it.
+            pendingAction = { playAudioStream(song, streamUrl, artworkSourceUrl) }
+            connect()
+            return
+        }
         artworkJob?.cancel()
 
         isSwitchingTrack = true
@@ -108,7 +128,12 @@ class PlayerController(
     }
 
     fun replaceCurrentStream(song: Song, streamUrl: String, positionMs: Long, resumePlaying: Boolean) {
-        val mc = controller ?: return
+        val mc = controller
+        if (mc == null) {
+            pendingAction = { replaceCurrentStream(song, streamUrl, positionMs, resumePlaying) }
+            connect()
+            return
+        }
         isSwitchingTrack = true
         currentTrackId = song.id
         hasReportedEndedForTrack = false
