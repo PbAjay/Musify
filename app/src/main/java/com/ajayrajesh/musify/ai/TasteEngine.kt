@@ -171,12 +171,22 @@ class TasteEngine {
             }
         }
 
+        val knownSearchGenres = setOf(
+            "malayalam", "tamil", "hindi", "telugu", "kannada", "english",
+            "melody", "lo-fi", "lofi", "phonk", "hip hop", "rap", "pop",
+            "rock", "indie", "acoustic", "mass", "kuthu", "romantic", "chill",
+            "classical", "anime", "piano", "instrumental", "r&b", "bgm"
+        )
         recentSearches.take(8).forEachIndexed { idx, rawQuery ->
-            val q = rawQuery.trim()
+            val q = rawQuery.trim().lowercase()
             if (!q.contains("http", ignoreCase = true) && q.length in 3..38) {
                 val searchRecency = (1.0 - idx * 0.08).coerceAtLeast(0.4)
-                val normalized = q.lowercase()
-                genreScores[normalized] = (genreScores[normalized] ?: 0.0) + (6.0 * searchRecency)
+                for (g in knownSearchGenres) {
+                    if (q.contains(g)) {
+                        val canon = if (g == "lofi") "lo-fi" else g
+                        genreScores[canon] = (genreScores[canon] ?: 0.0) + (5.5 * searchRecency)
+                    }
+                }
             }
         }
 
