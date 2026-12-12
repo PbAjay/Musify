@@ -75,7 +75,7 @@ import kotlin.math.sin
 import kotlin.math.tanh
 
 private enum class NowPlayingModal {
-    NONE, MENU, QUEUE, CREDITS, TIMER, PLAYLIST_PICKER, DAC_DSP
+    NONE, MENU, QUEUE, CREDITS, TIMER, PLAYLIST_PICKER, DAC_DSP, DOWNLOAD_QUALITY
 }
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
@@ -338,6 +338,7 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
                 }
                 HorizontalDivider(color = Color.White.copy(0.1f))
                 Spacer(Modifier.height(6.dp))
+                SheetActionRow(Icons.Rounded.Download, "Download audio", "Choose quality: Low, Medium, High, Very High or Lossless") { modal = NowPlayingModal.DOWNLOAD_QUALITY }
                 SheetActionRow(Icons.Rounded.PlaylistAdd, "Add to playlist", "Save into a personal playlist") { modal = NowPlayingModal.PLAYLIST_PICKER }
                 SheetActionRow(Icons.Rounded.GraphicEq, "Media Quality, FLAC & DSP", "Active: ${prefs.spatialAudioMode.label}") { modal = NowPlayingModal.DAC_DSP }
                 SheetActionRow(
@@ -461,6 +462,14 @@ fun NowPlayingSheet(vm: MusifyViewModel, onDismiss: () -> Unit) {
                 }
             },
             confirmButton = { TextButton(onClick = { modal = NowPlayingModal.NONE }) { Text("Close", color = MusifyAccent) } }
+        )
+    }
+
+    if (modal == NowPlayingModal.DOWNLOAD_QUALITY) {
+        DownloadQualityPickerSheet(
+            song = track,
+            vm = vm,
+            onDismiss = { modal = NowPlayingModal.NONE }
         )
     }
 
