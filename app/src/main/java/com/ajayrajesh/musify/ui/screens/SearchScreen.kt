@@ -1,6 +1,7 @@
 package com.ajayrajesh.musify.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -99,7 +100,8 @@ private data class BrowseGenreTile(
 @Composable
 fun SearchScreen(
     vm: MusifyViewModel,
-    onOpenPlayer: () -> Unit
+    onOpenPlayer: () -> Unit,
+    onOpenArtist: (String) -> Unit = {}
 ) {
     val query by vm.searchQuery.collectAsState()
     val results by vm.searchResults.collectAsState()
@@ -184,37 +186,37 @@ fun SearchScreen(
             onValueChange = { vm.updateSearchQuery(it) },
             placeholder = {
                 Text(
-                    "What do you want to listen to?",
-                    color = Color(0xFF4B5563),
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 15.sp
+                    "Search songs, artists, mixes or YouTube links...",
+                    color = MusifyTextMuted,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 14.sp
                 )
             },
             leadingIcon = {
                 Icon(
                     Icons.Rounded.Search,
                     contentDescription = null,
-                    tint = Color(0xFF111827),
-                    modifier = Modifier.size(24.dp)
+                    tint = MusifyEmerald,
+                    modifier = Modifier.size(22.dp)
                 )
             },
             trailingIcon = {
                 if (query.isNotEmpty()) {
                     IconButton(onClick = { vm.updateSearchQuery("") }) {
-                        Icon(Icons.Rounded.Clear, contentDescription = "Clear", tint = Color(0xFF111827))
+                        Icon(Icons.Rounded.Clear, contentDescription = "Clear", tint = Color.White)
                     }
                 }
             },
             singleLine = true,
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(16.dp),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = Color.White,
-                unfocusedContainerColor = Color.White,
-                focusedBorderColor = MusifyAccent,
-                unfocusedBorderColor = Color.Transparent,
-                focusedTextColor = Color(0xFF09090F),
-                unfocusedTextColor = Color(0xFF09090F),
-                cursorColor = MusifyAccent
+                focusedContainerColor = MusifySurfaceElevated,
+                unfocusedContainerColor = MusifySurface,
+                focusedBorderColor = MusifyEmerald,
+                unfocusedBorderColor = Color.White.copy(alpha = 0.10f),
+                focusedTextColor = Color.White,
+                unfocusedTextColor = Color.White,
+                cursorColor = MusifyEmerald
             ),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(
@@ -347,9 +349,9 @@ fun SearchScreen(
                                             listOf(Color(0xFF3B1D7A), Color(0xFF1A142B))
                                         )
                                     )
+                                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
                                     .clickable {
-                                        vm.playSearchArtistMix(artistMix)
-                                        onOpenPlayer()
+                                        onOpenArtist(artistMix.artistName)
                                     }
                                     .padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -418,7 +420,11 @@ fun SearchScreen(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(50))
                                         .background(MusifyEmerald)
-                                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                                        .clickable {
+                                            vm.playSearchArtistMix(artistMix)
+                                            onOpenPlayer()
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 7.dp)
                                 )
                             }
                         }
