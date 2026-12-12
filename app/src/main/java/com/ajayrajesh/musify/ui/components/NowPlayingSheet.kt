@@ -446,7 +446,7 @@ fun NowPlayingSheet(
                 }
                 HorizontalDivider(color = Color.White.copy(0.1f))
                 Spacer(Modifier.height(6.dp))
-                SheetActionRow(Icons.Rounded.Download, "Download audio", "AES-256 Encrypted Vault • Lossless 24-bit/44.1kHz FLAC") { modal = NowPlayingModal.DOWNLOAD_QUALITY }
+                SheetActionRow(Icons.Rounded.Download, "Download audio", "Save for offline listening") { modal = NowPlayingModal.DOWNLOAD_QUALITY }
                 SheetActionRow(Icons.Rounded.Person, "Go to artist", track.artist) {
                     modal = NowPlayingModal.NONE
                     onDismiss()
