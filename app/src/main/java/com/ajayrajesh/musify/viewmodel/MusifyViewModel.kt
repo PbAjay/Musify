@@ -1,19 +1,24 @@
 package com.ajayrajesh.musify.viewmodel
 
 import android.app.Application
+import android.content.Intent
+import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ajayrajesh.musify.ai.TasteEngine
 import com.ajayrajesh.musify.audio.MusifyAudioEnhancer
 import com.ajayrajesh.musify.data.DataUsageTracker
+import com.ajayrajesh.musify.data.LocalMusicScanner
 import com.ajayrajesh.musify.data.LocalStorage
 import com.ajayrajesh.musify.data.LyricsRepository
 import com.ajayrajesh.musify.data.SongAudioDownloader
 import com.ajayrajesh.musify.data.YouTubeMusicRepository
+import com.ajayrajesh.musify.model.ArtistProfileData
+import com.ajayrajesh.musify.model.AudioFxPreset
+import com.ajayrajesh.musify.model.AudioFxState
 import com.ajayrajesh.musify.model.AudioQuality
 import com.ajayrajesh.musify.model.DataUsageSnapshot
 import com.ajayrajesh.musify.model.DownloadedTrack
-import com.ajayrajesh.musify.model.TrackCredits
 import com.ajayrajesh.musify.model.EnhancerLevel
 import com.ajayrajesh.musify.model.HomeSection
 import com.ajayrajesh.musify.model.ListeningRecord
@@ -29,14 +34,15 @@ import com.ajayrajesh.musify.model.SearchArtistMix
 import com.ajayrajesh.musify.model.Song
 import com.ajayrajesh.musify.model.SpatialAudioMode
 import com.ajayrajesh.musify.model.TasteProfile
+import com.ajayrajesh.musify.model.TrackCredits
 import com.ajayrajesh.musify.model.UpdateInfo
 import com.ajayrajesh.musify.model.UserSettings
-import com.ajayrajesh.musify.model.WrappedArchiveSnapshot
 import com.ajayrajesh.musify.player.MusifyPlaybackBridge
 import com.ajayrajesh.musify.player.PlayerController
+import com.ajayrajesh.musify.security.MusifyVaultCrypto
 import com.ajayrajesh.musify.update.AppUpdater
-import com.ajayrajesh.musify.wrapped.WrappedStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,6 +50,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -57,13 +65,14 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private val tasteEngine = TasteEngine()
     private val appUpdater = AppUpdater(application)
     private val dataTracker = DataUsageTracker(application)
-    private val wrappedStore = WrappedStore(application)
     private val songDownloader = SongAudioDownloader(application, ytRepo)
-
-    private var wrappedPreviewTrackId: String? = null
+    private val localScanner = LocalMusicScanner(application)
 
     private val _playerState = MutableStateFlow(PlayerUiState())
     val playerState: StateFlow<PlayerUiState> = _playerState.asStateFlow()
+
+    private val _audioFx = MutableStateFlow(AudioFxState())
+    val audioFx: StateFlow<AudioFxState> = _audioFx.asStateFlow()
 
     private val _homeSections = MutableStateFlow<List<HomeSection>>(emptyList())
     val homeSections: StateFlow<List<HomeSection>> = _homeSections.asStateFlow()
@@ -82,6 +91,9 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _artistImageMap = MutableStateFlow(mapOf("" to "").minus(""))
     val artistImageMap = _artistImageMap.asStateFlow()
+
+    private val _openedArtistProfile = MutableStateFlow<ArtistProfileData?>(null)
+    val openedArtistProfile: StateFlow<ArtistProfileData?> = _openedArtistProfile.asStateFlow()
 
     private val _searchArtistMix = MutableStateFlow<SearchArtistMix?>(null)
     val searchArtistMix: StateFlow<SearchArtistMix?> = _searchArtistMix.asStateFlow()
@@ -134,6 +146,15 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private val _downloadedTracks = MutableStateFlow(storage.getDownloadedTracks())
     val downloadedTracks: StateFlow<List<DownloadedTrack>> = _downloadedTracks.asStateFlow()
 
+    private val _localDeviceSongs = MutableStateFlow<List<Song>>(emptyList())
+    val localDeviceSongs: StateFlow<List<Song>> = _localDeviceSongs.asStateFlow()
+
+    private val _isScanningLocalMusic = MutableStateFlow(false)
+    val isScanningLocalMusic: StateFlow<Boolean> = _isScanningLocalMusic.asStateFlow()
+
+    private val _isImportingPlaylist = MutableStateFlow(false)
+    val isImportingPlaylist: StateFlow<Boolean> = _isImportingPlaylist.asStateFlow()
+
     private val _downloadingSongId = MutableStateFlow<String?>(null)
     val downloadingSongId: StateFlow<String?> = _downloadingSongId.asStateFlow()
 
@@ -147,6 +168,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     val pendingDownloadRequest: StateFlow<Pair<Song, AudioQuality>?> = _pendingDownloadRequest.asStateFlow()
 
     private var downloadJob: Job? = null
+    private var batchDownloadJob: Job? = null
 
     private val _playlists = MutableStateFlow(storage.getPlaylists())
     val playlists: StateFlow<List<Playlist>> = _playlists.asStateFlow()
@@ -156,9 +178,6 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _tasteProfile = MutableStateFlow(TasteProfile())
     val tasteProfile: StateFlow<TasteProfile> = _tasteProfile.asStateFlow()
-
-    private val _wrappedSnapshot = MutableStateFlow(WrappedArchiveSnapshot())
-    val wrappedSnapshot: StateFlow<WrappedArchiveSnapshot> = _wrappedSnapshot.asStateFlow()
 
     private val _lyrics = MutableStateFlow<LyricsData?>(null)
     val lyrics: StateFlow<LyricsData?> = _lyrics.asStateFlow()
@@ -215,12 +234,14 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private var lyricsJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var queueExpandJob: Job? = null
+    private var fadeInJob: Job? = null
     private var activeTrackId: String? = null
     private var trackWallStartMs: Long = 0L
     private var accumulatedActiveMs: Long = 0L
     private var lastTickSampleMs: Long = 0L
     private var prefetchJob: Job? = null
     private var plannedShuffleNextId: String? = null
+    private var crossfadeTriggeredForId: String? = null
 
     private val playerController = PlayerController(application) { isPlaying, ended ->
         _playerState.update { it.copy(isPlaying = isPlaying) }
@@ -236,12 +257,293 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         MusifyAudioEnhancer.setStreamQuality(getActiveStreamQuality())
         MusifyAudioEnhancer.setMode(application, _settings.value.spatialAudioMode)
         MusifyAudioEnhancer.setNormalizeVolume(_settings.value.normalizeVolume)
-        wrappedStore.purgeExpiredWrapped()
+        MusifyAudioEnhancer.setLiveFx(_audioFx.value)
         recomputeTasteProfile()
-        refreshWrappedSnapshot()
         loadPersonalizedHome()
         startBackgroundTickers()
         checkForAppUpdates(silent = true)
+    }
+
+    fun isVaultHardwareEncrypted(): Boolean =
+        MusifyVaultCrypto.isHardwareKeystoreAvailable() && storage.isVaultEncrypted()
+
+    fun hasVaultPin(): Boolean = _settings.value.vaultPinHash.isNotBlank()
+
+    fun verifyVaultPin(pin: String): Boolean {
+        val storedHash = _settings.value.vaultPinHash
+        if (storedHash.isBlank()) return true
+        return MusifyVaultCrypto.hashPin(pin) == storedHash
+    }
+
+    fun setVaultPin(pin: String) {
+        if (pin.length != 4 || !pin.all { it.isDigit() }) {
+            _snackbarMessage.value = "PIN must be 4 digits"
+            return
+        }
+        updateSettings(vaultPinHash = MusifyVaultCrypto.hashPin(pin))
+        _snackbarMessage.value = "Vault PIN Lock enabled"
+    }
+
+    fun clearVaultPin() {
+        updateSettings(vaultPinHash = "")
+        _snackbarMessage.value = "Vault PIN Lock disabled"
+    }
+
+    fun exportEncryptedLibraryBackup(passphrase: String) {
+        if (passphrase.length < 4) {
+            _snackbarMessage.value = "Use a passphrase of at least 4 characters"
+            return
+        }
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val plainJson = storage.exportLibraryBackupJson()
+                    val blob = MusifyVaultCrypto.encryptBackupWithPassphrase(plainJson, passphrase)
+                    val outDir = File(getApplication<Application>().cacheDir, "vault_backups").apply { mkdirs() }
+                    val file = File(outDir, "Musify_Encrypted_Backup_${System.currentTimeMillis()}.musifyvault")
+                    file.writeBytes(blob)
+                    file
+                }
+            }
+            res.onSuccess { file ->
+                val app = getApplication<Application>()
+                val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+                val share = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/octet-stream"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, "Musify AES-256 Encrypted Library Backup")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                app.startActivity(Intent.createChooser(share, "Save Encrypted Backup").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                })
+                _snackbarMessage.value = "AES-256 encrypted backup ready to save"
+            }.onFailure {
+                _snackbarMessage.value = "Backup failed: ${it.message ?: "Error"}"
+            }
+        }
+    }
+
+    fun importEncryptedLibraryBackup(bytes: ByteArray, passphrase: String) {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val plain = MusifyVaultCrypto.decryptBackupWithPassphrase(bytes, passphrase)
+                    storage.importLibraryBackupJson(plain)
+                }.getOrDefault(false)
+            }
+            if (ok) {
+                _likedSongs.value = storage.getLikedSongs()
+                _playlists.value = storage.getPlaylists()
+                _history.value = storage.getHistory()
+                _recentSearches.value = storage.getRecentSearches()
+                recomputeTasteProfile()
+                _snackbarMessage.value = "Encrypted backup restored successfully!"
+            } else {
+                _snackbarMessage.value = "Wrong passphrase or invalid .musifyvault file"
+            }
+        }
+    }
+
+    // Live FX Studio controls
+    fun applyAudioFxPreset(preset: AudioFxPreset) {
+        val next = AudioFxState(
+            preset = preset,
+            speed = preset.speed,
+            pitch = preset.pitch,
+            reverbMix = preset.reverbMix,
+            orbital8D = preset.orbital8D,
+            lofiWarmth = preset.lofiWarmth
+        )
+        _audioFx.value = next
+        playerController.setPlaybackSpeedAndPitch(next.speed, next.pitch)
+        MusifyAudioEnhancer.setLiveFx(next)
+        _snackbarMessage.value = "FX Studio: ${preset.label}"
+    }
+
+    fun updateCustomAudioFx(
+        speed: Float = _audioFx.value.speed,
+        pitch: Float = _audioFx.value.pitch,
+        reverbMix: Float = _audioFx.value.reverbMix,
+        orbital8D: Boolean = _audioFx.value.orbital8D,
+        lofiWarmth: Float = _audioFx.value.lofiWarmth
+    ) {
+        val next = AudioFxState(
+            preset = AudioFxPreset.CUSTOM,
+            speed = speed.coerceIn(0.65f, 1.50f),
+            pitch = pitch.coerceIn(0.75f, 1.35f),
+            reverbMix = reverbMix.coerceIn(0f, 0.85f),
+            orbital8D = orbital8D,
+            lofiWarmth = lofiWarmth.coerceIn(0f, 1f)
+        )
+        _audioFx.value = next
+        playerController.setPlaybackSpeedAndPitch(next.speed, next.pitch)
+        MusifyAudioEnhancer.setLiveFx(next)
+    }
+
+    // Artist Profile Page
+    fun openArtistProfile(rawArtistName: String) {
+        val clean = rawArtistName.substringBefore(",").substringBefore("&").substringBefore(" feat.").trim()
+        if (clean.length < 2) return
+
+        val cachedImg = _artistImageMap.value[clean.lowercase()].orEmpty()
+        _openedArtistProfile.value = ArtistProfileData(
+            artistName = clean,
+            portraitUrl = cachedImg,
+            topSongs = emptyList(),
+            similarArtists = emptyList(),
+            isLoading = true
+        )
+
+        viewModelScope.launch {
+            val portrait = ytRepo.fetchArtistPortraitUrl(clean) ?: cachedImg
+            if (portrait.isNotBlank()) {
+                _artistImageMap.update { it + (clean.lowercase() to portrait) }
+            }
+            val tracks = ytRepo.searchArtistTracksStrict(clean, _settings.value.youtubeApiKey)
+            val similar = ytRepo.fetchSimilarArtists(clean)
+
+            _openedArtistProfile.value = ArtistProfileData(
+                artistName = clean,
+                portraitUrl = portrait,
+                topSongs = tracks,
+                similarArtists = similar,
+                isLoading = false
+            )
+
+            // Prefetch portraits for similar artists silently
+            if (!isDataSaverActive()) {
+                for (sim in similar.take(6)) {
+                    val key = sim.lowercase()
+                    if (_artistImageMap.value[key].isNullOrBlank()) {
+                        val simPic = ytRepo.fetchArtistPortraitUrl(sim)
+                        if (!simPic.isNullOrBlank()) {
+                            _artistImageMap.update { it + (key to simPic) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun closeArtistProfile() {
+        _openedArtistProfile.value = null
+    }
+
+    fun playArtistRadioStrict(artistName: String, songs: List<Song>, startSong: Song? = null) {
+        if (songs.isEmpty()) return
+        lockedArtistRadioName = artistName
+        playSong(
+            song = startSong ?: songs.first(),
+            queueContext = songs,
+            contextLabel = "$artistName Radio",
+            lockToPlaylist = false
+        )
+    }
+
+    // Local Phone Music Scanner
+    fun scanLocalDeviceMusic() {
+        if (_isScanningLocalMusic.value) return
+        viewModelScope.launch {
+            _isScanningLocalMusic.value = true
+            val found = localScanner.scanDeviceMusic()
+            _localDeviceSongs.value = found
+            _isScanningLocalMusic.value = false
+            if (found.isEmpty()) {
+                _snackbarMessage.value = "No local audio files found on device"
+            }
+        }
+    }
+
+    // YouTube Playlist Link Importer
+    fun importPlaylistFromUrl(url: String) {
+        val clean = url.trim()
+        if (clean.isBlank() || _isImportingPlaylist.value) return
+        viewModelScope.launch {
+            _isImportingPlaylist.value = true
+            _snackbarMessage.value = "Importing YouTube playlist..."
+            val imported = ytRepo.importYouTubePlaylist(clean)
+            _isImportingPlaylist.value = false
+            if (imported != null) {
+                val (title, songs) = imported
+                createPlaylistWithSongs(title, songs)
+                _snackbarMessage.value = "Imported '$title' (${songs.size} tracks)"
+            } else {
+                _snackbarMessage.value = "Couldn't import playlist. Make sure the link is a public YouTube playlist."
+            }
+        }
+    }
+
+    // Batch Download for Playlists / Liked Songs / Artist Top 5
+    fun downloadSongsBatch(songs: List<Song>, quality: AudioQuality) {
+        val toDownload = songs.distinctBy { it.id }
+            .filter { s -> _downloadedTracks.value.none { it.song.id == s.id } && s.localUri.isBlank() }
+        if (toDownload.isEmpty()) {
+            _snackbarMessage.value = "All tracks are already downloaded offline!"
+            return
+        }
+        if (batchDownloadJob?.isActive == true || _downloadingSongId.value != null) {
+            _snackbarMessage.value = "Download already in progress..."
+            return
+        }
+
+        val effectiveQuality = if (quality == AudioQuality.AUTO) getActiveStreamQuality() else quality
+        
+        batchDownloadJob = viewModelScope.launch {
+            var completedCount = 0
+            _snackbarMessage.value = "Batch downloading ${toDownload.size} songs..."
+            try {
+                for ((idx, song) in toDownload.withIndex()) {
+                    _downloadingSongId.value = song.id
+                    _downloadingSongTitle.value = "(${idx + 1}/${toDownload.size}) ${song.title}"
+                    _downloadProgress.value = 0f
+
+                    val res = songDownloader.downloadSong(song, effectiveQuality) { prog ->
+                        _downloadProgress.value = prog
+                    }
+                    res.onSuccess { downloaded ->
+                        completedCount++
+                        val labeled = downloaded.copy(quality = quality, qualityLabel = quality.label)
+                        val updated = listOf(labeled) + _downloadedTracks.value.filterNot { it.song.id == labeled.song.id }
+                        _downloadedTracks.value = updated
+                        storage.saveDownloadedTracks(updated)
+                        cacheLyricsForOffline(labeled.song)
+                    }
+                }
+                _snackbarMessage.value = "Offline vault saved $completedCount/${toDownload.size} songs"
+            } catch (_: CancellationException) {
+                _snackbarMessage.value = "Batch download stopped ($completedCount saved)"
+            } finally {
+                _downloadingSongId.value = null
+                _downloadingSongTitle.value = null
+                _downloadProgress.value = 0f
+            }
+        }
+    }
+
+    private fun cacheLyricsForOffline(song: Song) {
+        if (storage.getCachedLyrics(song.id) != null) return
+        viewModelScope.launch {
+            val lyr = lyricsRepo.fetchLyrics(song.title, song.artist, song.durationSec)
+            if (lyr != null) {
+                storage.saveCachedLyrics(song.id, lyr)
+            }
+        }
+    }
+
+    fun removeSongFromQueue(index: Int) {
+        val state = _playerState.value
+        if (index !in state.queue.indices || index == state.currentIndex) return
+        val updated = state.queue.toMutableList().apply { removeAt(index) }
+        val newCurrentIdx = if (index < state.currentIndex) state.currentIndex - 1 else state.currentIndex
+        _playerState.update { it.copy(queue = updated, currentIndex = newCurrentIdx) }
+    }
+
+    fun saveCurrentQueueAsPlaylist(name: String) {
+        val queue = _playerState.value.queue
+        if (queue.isEmpty()) return
+        createPlaylistWithSongs(name.ifBlank { "Saved Queue" }, queue)
     }
 
     fun completeOnboarding(selectedArtists: List<String>, selectedStyles: List<String>) {
@@ -280,7 +582,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             var tickCount = 0
             while (true) {
-                delay(500L)
+                delay(350L)
                 tickCount++
                 val now = System.currentTimeMillis()
                 val state = _playerState.value
@@ -297,6 +599,23 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     lastTickSampleMs = now
 
+                    // Smooth Crossfade volume ramp near track end
+                    val cfSec = _settings.value.crossfadeSeconds
+                    if (cfSec > 0 && playingNow && !state.isLoadingStream && dur > (cfSec * 2500L) && state.repeatMode != RepeatModeState.ONE) {
+                        val remainingMs = (dur - pos).coerceAtLeast(0L)
+                        val cfMs = cfSec * 1000L
+                        if (remainingMs in 1L..cfMs) {
+                            val vol = (remainingMs.toFloat() / cfMs.toFloat()).coerceIn(0.08f, 1f)
+                            playerController.setVolume(vol)
+                            if (remainingMs <= 650L && crossfadeTriggeredForId != state.currentSong.id && state.queue.size > 1) {
+                                crossfadeTriggeredForId = state.currentSong.id
+                                onTrackCompleted()
+                            }
+                        } else if (fadeInJob?.isActive != true) {
+                            playerController.setVolume(1f)
+                        }
+                    }
+
                     _playerState.update {
                         it.copy(
                             positionMs = pos,
@@ -307,31 +626,28 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 } else {
                     lastTickSampleMs = now
                 }
-                if (tickCount % 4 == 0) {
+                if (tickCount % 6 == 0) {
                     _dataUsage.value = dataTracker.sampleAndGetSnapshot()
                 }
             }
         }
     }
 
-    fun refreshWrappedSnapshot() {
-        val snap = wrappedStore.buildAndSaveSnapshot(
-            history = _history.value,
-            likedSongs = _likedSongs.value,
-            playlists = _playlists.value
-        )
-        _wrappedSnapshot.value = snap
-    }
-
-    fun playWrappedPreview(song: Song, queueContext: List<Song> = emptyList()) {
-        playSong(song, queueContext, contextLabel = "Wrapped", lockToPlaylist = false)
-        wrappedPreviewTrackId = song.id
-    }
-
-    fun stopWrappedPreview() {
-        val current = _playerState.value.currentSong
-        if (current != null && current.id == wrappedPreviewTrackId && _playerState.value.isPlaying) {
-            playerController.pause()
+    private fun triggerFadeInIfCrossfadeEnabled() {
+        val cfSec = _settings.value.crossfadeSeconds
+        fadeInJob?.cancel()
+        if (cfSec <= 0) {
+            playerController.setVolume(1f)
+            return
+        }
+        fadeInJob = viewModelScope.launch {
+            val steps = 12
+            val stepDelay = ((cfSec * 450L) / steps).coerceIn(30L, 250L)
+            for (s in 1..steps) {
+                playerController.setVolume(s.toFloat() / steps.toFloat())
+                delay(stepDelay)
+            }
+            playerController.setVolume(1f)
         }
     }
 
@@ -343,12 +659,6 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         _playlists.value = updated
         storage.savePlaylists(updated)
         _snackbarMessage.value = "Added '$clean' to Your Library"
-    }
-
-    fun purgeWrappedArchiveNow() {
-        wrappedStore.clearAllWrappedArchives()
-        _wrappedSnapshot.value = WrappedArchiveSnapshot(isTemporarySeason = false)
-        _snackbarMessage.value = "Temporary Wrapped archive removed"
     }
 
     fun refreshDataUsage() {
@@ -376,7 +686,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun applyQualityToCurrentTrack() {
         val song = _playerState.value.currentSong ?: return
-        if (_playerState.value.isLoadingStream) return
+        if (_playerState.value.isLoadingStream || song.localUri.isNotBlank()) return
         val quality = getActiveStreamQuality()
         viewModelScope.launch {
             val resolved = ytRepo.extractAudioStream(song, quality) ?: return@launch
@@ -384,6 +694,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             val pos = playerController.currentPositionMs()
             val wasPlaying = playerController.isPlaying()
             playerController.replaceCurrentStream(resolved.song, resolved.streamUrl, pos, wasPlaying)
+            playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
             MusifyAudioEnhancer.adaptToTrack(getApplication(), resolved.song, resolved.credits.bitrateKbps)
             _playerState.update { it.copy(currentCredits = resolved.credits) }
             _snackbarMessage.value = "Quality: ${resolved.credits.audioCodec} • ${resolved.credits.bitrateKbps} kbps"
@@ -407,7 +718,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 queue.getOrNull(state.currentIndex + 1)
                     ?: if (state.repeatMode == RepeatModeState.ALL) queue.firstOrNull() else null
             }
-            if (next != null) {
+            if (next != null && next.localUri.isBlank()) {
                 ytRepo.prefetch(next)
                 playerController.prefetchArtwork(next.thumbnailUrl)
             }
@@ -415,7 +726,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun ensureEndlessQueue(anchorSong: Song, currentQueue: List<Song>) {
-        if (isExpandingQueue || !_settings.value.autoQueueRecommendations) return
+        if (isExpandingQueue || !_settings.value.autoQueueRecommendations || anchorSong.localUri.isNotBlank()) return
         val state = _playerState.value
         val remaining = (currentQueue.size - 1 - state.currentIndex).coerceAtLeast(0)
         if (remaining >= 12) return
@@ -585,40 +896,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun openSearchArtistMix(mix: SearchArtistMix) {
-        val preset = MixPreset(
-            id = "search_mix_${mix.artistName.lowercase()}",
-            title = mix.mixTitle,
-            subtitle = mix.subtitle,
-            query = "${mix.artistName} best hit songs",
-            category = "AI Artist Mix",
-            accentHex = 0xFF7C4DFF,
-            secondaryHex = 0xFF1E1438,
-            artistName = mix.artistName,
-            artistImageUrl = mix.artistImageUrl,
-            strictArtistOnly = true
-        )
-        _openedStation.value = preset
-        _stationSongs.value = mix.tracks
-        _isLoadingStation.value = false
-    }
-
-    fun playMixPreset(preset: MixPreset, onReadyToOpenPlayer: () -> Unit) {
-        viewModelScope.launch {
-            _snackbarMessage.value = "Starting ${preset.title}..."
-            val songs = ytRepo.searchMusicOnly(preset.query, _settings.value.youtubeApiKey)
-            if (songs.isNotEmpty()) {
-                if (!isDataSaverActive()) {
-                    val firstThumb = songs.first().thumbnailUrl
-                    if (firstThumb.isNotBlank()) {
-                        _mixCoverMap.update { it + (preset.id to firstThumb) }
-                    }
-                }
-                playSong(songs.first(), songs, contextLabel = preset.title, lockToPlaylist = false)
-                onReadyToOpenPlayer()
-            } else {
-                _snackbarMessage.value = "Couldn't load ${preset.title}. Check internet connection."
-            }
-        }
+        openArtistProfile(mix.artistName)
     }
 
     fun toggleAiUpcomingMode() {
@@ -698,11 +976,13 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             }
 
             if (aiEnabled) {
-                for (aiMix in freshPersonalMixes.take(2)) {
+                for (aiMix in freshPersonalMixes.take(3)) {
                     val aiSongs = ytRepo.searchMusicOnly(aiMix.query, apiKey)
                     if (aiSongs.isNotEmpty()) {
                         if (!saveData) coverUpdates[aiMix.id] = aiSongs.first().thumbnailUrl
-                        sections.add(HomeSection(aiMix.title, aiMix.subtitle, aiSongs))
+                        if (sections.size < 2) {
+                            sections.add(HomeSection(aiMix.title, aiMix.subtitle, aiSongs))
+                        }
                     }
                 }
 
@@ -782,6 +1062,9 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         val topSongs = songCounts.entries.sortedByDescending { it.value }.take(8)
             .mapNotNull { (id, c) -> songMap[id]?.let { it to c } }
         val topArtist = artistCounts.maxByOrNull { it.value }?.key
+        val preferredArtistPic = topArtist?.let {
+            _artistImageMap.value[it.lowercase()]?.takeIf { u -> u.isNotBlank() } ?: artistArt[it]
+        }.orEmpty()
 
         return ListeningStatsSummary(
             weekRangeLabel = "${fmt.format(Date(weekStart))} – ${fmt.format(Date(now))}",
@@ -790,7 +1073,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             topSong = topSongs.firstOrNull()?.first,
             topSongPlays = topSongs.firstOrNull()?.second ?: 0,
             topArtist = topArtist,
-            topArtistArtUrl = topArtist?.let { artistArt[it] }.orEmpty(),
+            topArtistArtUrl = preferredArtistPic,
             topSongs = topSongs
         )
     }
@@ -916,7 +1199,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         lockToPlaylist: Boolean = false
     ) {
         recordCurrentTrackEngagement(completed = false)
-        wrappedPreviewTrackId = null
+        crossfadeTriggeredForId = null
         isQueueLockedToPlaylist = lockToPlaylist
         if (!contextLabel.endsWith("Radio") && !contextLabel.endsWith("Mix")) {
             lockedArtistRadioName = null
@@ -954,18 +1237,47 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         )
         _lyrics.value = null
 
-        if (!isDataSaverActive()) {
+        if (!isDataSaverActive() && song.localUri.isBlank()) {
             playerController.prefetchArtwork(song.thumbnailUrl)
         }
         playJob?.cancel()
         playJob = viewModelScope.launch {
+            // 1. Local On-Device audio file
+            if (song.localUri.isNotBlank()) {
+                val localCredits = TrackCredits(
+                    title = song.title,
+                    artist = song.artist,
+                    label = "On This Device",
+                    audioCodec = "Local Audio • 24-bit DSP",
+                    bitrateKbps = 320
+                )
+                MusifyAudioEnhancer.adaptToTrack(getApplication(), song, 320)
+                _playerState.update { state ->
+                    state.copy(
+                        currentSong = song,
+                        currentCredits = localCredits,
+                        isLoadingStream = false,
+                        durationMs = song.durationSec * 1000L
+                    )
+                }
+                trackWallStartMs = System.currentTimeMillis()
+                lastTickSampleMs = trackWallStartMs
+                playerController.playAudioStream(song, song.localUri, song.thumbnailUrl)
+                playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
+                triggerFadeInIfCrossfadeEnabled()
+                fetchLyricsForSong(song)
+                return@launch
+            }
+
+            // 2. Offline Encrypted Vault / Downloaded Track
             val offlineItem = _downloadedTracks.value.firstOrNull { it.song.id == song.id }
             if (offlineItem != null && songDownloader.isPlayableLocally(offlineItem.mediaStoreUri)) {
+                val vaultTag = if (offlineItem.isEncryptedVault) "AES-256 Vault" else "Offline"
                 val offlineCredits = TrackCredits(
                     title = offlineItem.song.title,
                     artist = offlineItem.song.artist,
-                    label = "Offline Download (${offlineItem.qualityLabel})",
-                    audioCodec = "${offlineItem.audioCodec} (Offline)",
+                    label = "$vaultTag (${offlineItem.qualityLabel})",
+                    audioCodec = offlineItem.audioCodec,
                     bitrateKbps = offlineItem.bitrateKbps
                 )
                 MusifyAudioEnhancer.adaptToTrack(getApplication(), offlineItem.song, offlineItem.bitrateKbps)
@@ -984,10 +1296,13 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 trackWallStartMs = System.currentTimeMillis()
                 lastTickSampleMs = trackWallStartMs
                 playerController.playAudioStream(offlineItem.song, offlineItem.mediaStoreUri, offlineItem.song.thumbnailUrl)
+                playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
+                triggerFadeInIfCrossfadeEnabled()
                 fetchLyricsForSong(offlineItem.song)
                 return@launch
             }
 
+            // 3. Online HTTPS Stream
             val quality = getActiveStreamQuality()
             val resolved = ytRepo.extractAudioStream(song, quality)
             if (resolved == null) {
@@ -1038,6 +1353,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             trackWallStartMs = System.currentTimeMillis()
             lastTickSampleMs = trackWallStartMs
             playerController.playAudioStream(resolved.song, resolved.streamUrl, song.thumbnailUrl)
+            playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
+            triggerFadeInIfCrossfadeEnabled()
             fetchLyricsForSong(resolved.song)
             schedulePrefetchNext()
             ensureEndlessQueue(resolved.song, finalQueue)
@@ -1048,7 +1365,19 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         lyricsJob?.cancel()
         lyricsJob = viewModelScope.launch {
             _isLoadingLyrics.value = true
+            // Check AES-256 encrypted offline lyrics cache first!
+            val cached = storage.getCachedLyrics(song.id)
+            if (cached != null) {
+                if (_playerState.value.currentSong?.id == song.id) {
+                    _lyrics.value = cached
+                    _isLoadingLyrics.value = false
+                }
+                return@launch
+            }
             val result = lyricsRepo.fetchLyrics(song.title, song.artist, song.durationSec)
+            if (result != null) {
+                storage.saveCachedLyrics(song.id, result)
+            }
             if (_playerState.value.currentSong?.id == song.id) {
                 _lyrics.value = result
                 _isLoadingLyrics.value = false
@@ -1164,7 +1493,6 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private fun recordCurrentTrackEngagement(completed: Boolean) {
         if (_settings.value.privateSession) return
         val current = _playerState.value.currentSong ?: return
-        if (current.id == wrappedPreviewTrackId) return
         if (activeTrackId != current.id) return
 
         val now = System.currentTimeMillis()
@@ -1200,7 +1528,6 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             recomputeTasteProfile()
             refreshLiveMixesOnly()
         }
-        refreshWrappedSnapshot()
     }
 
     private fun refreshLiveMixesOnly() {
@@ -1270,7 +1597,6 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
         recomputeTasteProfile()
-        refreshWrappedSnapshot()
         _snackbarMessage.value = if (exists) "Removed from Liked Songs" else "Added to Liked Songs"
     }
 
@@ -1346,8 +1672,9 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun cancelSongDownload() {
-        if (downloadJob?.isActive == true) {
+        if (downloadJob?.isActive == true || batchDownloadJob?.isActive == true) {
             downloadJob?.cancel()
+            batchDownloadJob?.cancel()
             _downloadingSongId.value = null
             _downloadingSongTitle.value = null
             _downloadProgress.value = 0f
@@ -1365,7 +1692,11 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             _downloadingSongId.value = song.id
             _downloadingSongTitle.value = song.title
             _downloadProgress.value = 0f
-            _snackbarMessage.value = "Downloading '${song.title}' (${quality.label})..."
+            _snackbarMessage.value = if (effectiveQuality == AudioQuality.LOSSLESS_DAC) {
+                "Mastering '${song.title}' to 24-bit/44.1kHz FLAC Vault..."
+            } else {
+                "Saving '${song.title}' (${quality.label}) to AES-256 Vault..."
+            }
 
             try {
                 val res = songDownloader.downloadSong(song, effectiveQuality) { prog ->
@@ -1380,13 +1711,13 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                     val updated = listOf(labeled) + _downloadedTracks.value.filterNot { it.song.id == labeled.song.id }
                     _downloadedTracks.value = updated
                     storage.saveDownloadedTracks(updated)
+                    cacheLyricsForOffline(labeled.song)
                     val sizeStr = DataUsageTracker.formatBytes(labeled.fileSizeBytes)
                     _snackbarMessage.value = "Saved '${labeled.song.title}' (${labeled.qualityLabel} • $sizeStr)"
                 }.onFailure { err ->
                     _snackbarMessage.value = "Download failed: ${err.message ?: "Check internet connection"}"
                 }
             } catch (_: CancellationException) {
-                // Handled cleanly in SongAudioDownloader cleanup
             } finally {
                 _downloadingSongId.value = null
                 _downloadingSongTitle.value = null
@@ -1448,7 +1779,10 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         personalAiEnabled: Boolean = _settings.value.personalAiEnabled,
         spatialAudioMode: SpatialAudioMode = _settings.value.spatialAudioMode,
         dacHighRes24BitEnabled: Boolean = _settings.value.dacHighRes24BitEnabled,
-        enhancerLevel: EnhancerLevel = _settings.value.enhancerLevel
+        enhancerLevel: EnhancerLevel = _settings.value.enhancerLevel,
+        crossfadeSeconds: Int = _settings.value.crossfadeSeconds,
+        encryptedVaultDownloads: Boolean = _settings.value.encryptedVaultDownloads,
+        vaultPinHash: String = _settings.value.vaultPinHash
     ) {
         val qualityBefore = getActiveStreamQuality()
         val aiChanged = personalAiEnabled != _settings.value.personalAiEnabled
@@ -1468,7 +1802,10 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             personalAiEnabled = personalAiEnabled,
             spatialAudioMode = spatialAudioMode,
             dacHighRes24BitEnabled = dacHighRes24BitEnabled,
-            enhancerLevel = enhancerLevel
+            enhancerLevel = enhancerLevel,
+            crossfadeSeconds = crossfadeSeconds.coerceIn(0, 10),
+            encryptedVaultDownloads = encryptedVaultDownloads,
+            vaultPinHash = vaultPinHash
         )
         _settings.value = updated
         storage.saveSettings(updated)
@@ -1489,7 +1826,6 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         _history.value = emptyList()
         _recentSearches.value = emptyList()
         recomputeTasteProfile()
-        refreshWrappedSnapshot()
         loadPersonalizedHome()
         _snackbarMessage.value = "Listening stats & AI history reset"
     }
