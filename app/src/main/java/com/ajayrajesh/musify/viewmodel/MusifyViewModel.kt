@@ -80,8 +80,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private val _artistRadios = MutableStateFlow<List<MixPreset>>(emptyList())
     val artistRadios: StateFlow<List<MixPreset>> = _artistRadios.asStateFlow()
 
-    private val _artistImageMap = MutableStateFlow>(emptyMap())
-    val artistImageMap: StateFlow> = _artistImageMap.asStateFlow()
+    private val _artistImageMap = MutableStateFlow(mapOf("" to "").minus(""))
+    val artistImageMap = _artistImageMap.asStateFlow()
 
     private val _searchArtistMix = MutableStateFlow<SearchArtistMix?>(null)
     val searchArtistMix: StateFlow<SearchArtistMix?> = _searchArtistMix.asStateFlow()
