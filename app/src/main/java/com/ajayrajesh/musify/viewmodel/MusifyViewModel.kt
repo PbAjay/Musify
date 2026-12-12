@@ -22,6 +22,7 @@ import com.ajayrajesh.musify.model.PastWeekSummary
 import com.ajayrajesh.musify.model.PlayerUiState
 import com.ajayrajesh.musify.model.Playlist
 import com.ajayrajesh.musify.model.RepeatModeState
+import com.ajayrajesh.musify.model.SearchArtistMix
 import com.ajayrajesh.musify.model.Song
 import com.ajayrajesh.musify.model.SpatialAudioMode
 import com.ajayrajesh.musify.model.TasteProfile
@@ -70,6 +71,24 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _personalMixes = MutableStateFlow<List<MixPreset>>(emptyList())
     val personalMixes: StateFlow<List<MixPreset>> = _personalMixes.asStateFlow()
+
+    private val _artistRadios = MutableStateFlow<List<MixPreset>>(emptyList())
+    val artistRadios: StateFlow<List<MixPreset>> = _artistRadios.asStateFlow()
+
+    private val _artistImageMap = MutableStateFlow>(emptyMap())
+    val artistImageMap: StateFlow> = _artistImageMap.asStateFlow()
+
+    private val _searchArtistMix = MutableStateFlow<SearchArtistMix?>(null)
+    val searchArtistMix: StateFlow<SearchArtistMix?> = _searchArtistMix.asStateFlow()
+
+    private val _liveSearchSuggestions = MutableStateFlow<List<String>>(emptyList())
+    val liveSearchSuggestions: StateFlow<List<String>> = _liveSearchSuggestions.asStateFlow()
+
+    private val _instantLibraryMatches = MutableStateFlow<List<Song>>(emptyList())
+    val instantLibraryMatches: StateFlow<List<Song>> = _instantLibraryMatches.asStateFlow()
+
+    private var lockedArtistRadioName: String? = null
+    private var suggestJob: Job? = null
 
     val moodPresets: List<MixPreset> = tasteEngine.buildMoodPresets()
 
@@ -192,6 +211,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         playerController.connect()
         wirePlaybackBridge()
         MusifyAudioEnhancer.setLevel(_settings.value.enhancerLevel)
+        MusifyAudioEnhancer.setStreamQuality(getActiveStreamQuality())
         MusifyAudioEnhancer.setMode(application, _settings.value.spatialAudioMode)
         MusifyAudioEnhancer.setNormalizeVolume(_settings.value.normalizeVolume)
         wrappedStore.purgeExpiredWrapped()
@@ -383,23 +403,35 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         queueExpandJob = viewModelScope.launch {
             try {
                 val existingIds = _playerState.value.queue.mapTo(mutableSetOf()) { it.id }
-                val queries = buildList {
-                    _tasteProfile.value.recommendedQueries.take(4).forEach { add(it) }
-                    val artist = anchorSong.artist.substringBefore(",").substringBefore("&").trim()
-                    if (artist.isNotBlank()) add("$artist similar songs mix")
-                    add("Top Hit Songs Playlist Mix")
-                }.distinct()
-
+                val lockedArtist = lockedArtistRadioName
                 val freshTracks = mutableListOf<Song>()
-                for (q in queries) {
-                    val found = ytRepo.searchMusicOnly(q, _settings.value.youtubeApiKey)
-                    for (s in found) {
+
+                if (!lockedArtist.isNullOrBlank()) {
+                    val strictFound = ytRepo.searchArtistTracksStrict(lockedArtist, _settings.value.youtubeApiKey)
+                    for (s in strictFound) {
                         if (s.id !in existingIds && freshTracks.none { it.id == s.id }) {
                             freshTracks.add(s)
                             existingIds.add(s.id)
                         }
                     }
-                    if (freshTracks.size >= 30) break
+                } else {
+                    val queries = buildList {
+                        _tasteProfile.value.recommendedQueries.take(4).forEach { add(it) }
+                        val artist = anchorSong.artist.substringBefore(",").substringBefore("&").trim()
+                        if (artist.isNotBlank()) add("$artist similar songs mix")
+                        add("Top Hit Songs Playlist Mix")
+                    }.distinct()
+
+                    for (q in queries) {
+                        val found = ytRepo.searchMusicOnly(q, _settings.value.youtubeApiKey)
+                        for (s in found) {
+                            if (s.id !in existingIds && freshTracks.none { it.id == s.id }) {
+                                freshTracks.add(s)
+                                existingIds.add(s.id)
+                            }
+                        }
+                        if (freshTracks.size >= 30) break
+                    }
                 }
 
                 if (freshTracks.isNotEmpty()) {
@@ -484,8 +516,12 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         _isLoadingStation.value = true
 
         viewModelScope.launch {
-            val songs = ytRepo.searchMusicOnly(preset.query, _settings.value.youtubeApiKey)
-            if (songs.isNotEmpty() && !isDataSaverActive()) {
+            val songs = if (preset.strictArtistOnly && preset.artistName.isNotBlank()) {
+                ytRepo.searchArtistTracksStrict(preset.artistName, _settings.value.youtubeApiKey)
+            } else {
+                ytRepo.searchMusicOnly(preset.query, _settings.value.youtubeApiKey)
+            }
+            if (songs.isNotEmpty() && !isDataSaverActive() && !preset.strictArtistOnly) {
                 val firstThumb = songs.first().thumbnailUrl
                 if (firstThumb.isNotBlank()) {
                     _mixCoverMap.update { it + (preset.id to firstThumb) }
@@ -503,12 +539,45 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun playStationTrack(song: Song, stationSongs: List<Song>, stationTitle: String) {
+        val opened = _openedStation.value
+        lockedArtistRadioName = if (opened?.strictArtistOnly == true && opened.artistName.isNotBlank()) {
+            opened.artistName
+        } else null
         playSong(
             song = song,
             queueContext = stationSongs,
             contextLabel = stationTitle,
             lockToPlaylist = false
         )
+    }
+
+    fun playSearchArtistMix(mix: SearchArtistMix) {
+        if (mix.tracks.isEmpty()) return
+        lockedArtistRadioName = mix.artistName
+        playSong(
+            song = mix.tracks.first(),
+            queueContext = mix.tracks,
+            contextLabel = mix.mixTitle,
+            lockToPlaylist = false
+        )
+    }
+
+    fun openSearchArtistMix(mix: SearchArtistMix) {
+        val preset = MixPreset(
+            id = "search_mix_${mix.artistName.lowercase()}",
+            title = mix.mixTitle,
+            subtitle = mix.subtitle,
+            query = "${mix.artistName} best hit songs",
+            category = "AI Artist Mix",
+            accentHex = 0xFF7C4DFF,
+            secondaryHex = 0xFF1E1438,
+            artistName = mix.artistName,
+            artistImageUrl = mix.artistImageUrl,
+            strictArtistOnly = true
+        )
+        _openedStation.value = preset
+        _stationSongs.value = mix.tracks
+        _isLoadingStation.value = false
     }
 
     fun playMixPreset(preset: MixPreset, onReadyToOpenPlayer: () -> Unit) {
@@ -733,12 +802,39 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
 
     fun updateSearchQuery(query: String) {
         _searchQuery.value = query
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) {
+            _instantLibraryMatches.value = emptyList()
+            _liveSearchSuggestions.value = emptyList()
+            _searchArtistMix.value = null
+            suggestJob?.cancel()
+            return
+        }
+
+        _instantLibraryMatches.value = tasteEngine.buildInstantPrefixMatches(
+            prefix = trimmed,
+            history = _history.value,
+            likedSongs = _likedSongs.value,
+            playlists = _playlists.value
+        )
+
+        suggestJob?.cancel()
+        suggestJob = viewModelScope.launch {
+            delay(220L)
+            if (_searchQuery.value.trim() != trimmed) return@launch
+            val remote = ytRepo.fetchLiveSearchSuggestions(trimmed)
+            val artistHint = if (trimmed.length >= 3) {
+                listOf("$trimmed mix", "$trimmed top songs")
+            } else emptyList()
+            _liveSearchSuggestions.value = (remote + artistHint).distinct().take(7)
+        }
     }
 
     fun executeSearch(queryOverride: String? = null) {
         val q = (queryOverride ?: _searchQuery.value).trim()
         if (q.isBlank()) return
         _searchQuery.value = q
+        _searchArtistMix.value = null
 
         if (_settings.value.personalAiEnabled && !_settings.value.privateSession) {
             val updatedSearches = (listOf(q) + _recentSearches.value.filterNot { it.equals(q, true) }).take(12)
@@ -757,6 +853,36 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             }
             if (results.isEmpty()) {
                 _snackbarMessage.value = "No music tracks found. Try another song or artist."
+                return@launch
+            }
+
+            val detectedArtist = tasteEngine.detectSearchArtistCandidate(q, results)
+            if (detectedArtist != null) {
+                val artistTracks = ytRepo.searchArtistTracksStrict(detectedArtist, _settings.value.youtubeApiKey)
+                    .ifEmpty { results }
+                val portraitUrl = ytRepo.fetchArtistPortraitUrl(detectedArtist)
+                    ?: _artistImageMap.value[detectedArtist.lowercase()].orEmpty()
+                if (portraitUrl.isNotBlank()) {
+                    _artistImageMap.update { it + (detectedArtist.lowercase() to portraitUrl) }
+                }
+                val topTitles = artistTracks.take(2).joinToString(", ") {
+                    it.title.substringBefore("(").substringBefore("[").trim()
+                }
+                val extraCount = (artistTracks.size - 2).coerceAtLeast(0)
+                val subtitle = if (topTitles.isNotBlank() && extraCount > 0) {
+                    "$topTitles & $extraCount more"
+                } else {
+                    "AI curated $detectedArtist essentials"
+                }
+                if (_searchQuery.value.trim().equals(q, ignoreCase = true)) {
+                    _searchArtistMix.value = SearchArtistMix(
+                        artistName = detectedArtist,
+                        artistImageUrl = portraitUrl,
+                        mixTitle = "$detectedArtist Mix",
+                        subtitle = subtitle,
+                        tracks = artistTracks
+                    )
+                }
             }
         }
     }
@@ -770,6 +896,9 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         recordCurrentTrackEngagement(completed = false)
         wrappedPreviewTrackId = null
         isQueueLockedToPlaylist = lockToPlaylist
+        if (!contextLabel.endsWith("Radio") && !contextLabel.endsWith("Mix")) {
+            lockedArtistRadioName = null
+        }
 
         val newQueue = if (queueContext.isNotEmpty()) {
             if (queueContext.any { it.id == song.id }) queueContext else listOf(song) + queueContext
@@ -1050,6 +1179,31 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             emptyList()
         }
+        refreshArtistRadiosAndPortraits()
+    }
+
+    private fun refreshArtistRadiosAndPortraits() {
+        val radios = tasteEngine.buildArtistRadioPresets(
+            history = _history.value,
+            likedSongs = _likedSongs.value,
+            onboarding = _onboarding.value
+        )
+        _artistRadios.value = radios
+
+        if (isDataSaverActive()) return
+        viewModelScope.launch {
+            for (radio in radios) {
+                val artist = radio.artistName.trim()
+                if (artist.isBlank()) continue
+                val key = artist.lowercase()
+                if (!_artistImageMap.value[key].isNullOrBlank()) continue
+                val fetched = ytRepo.fetchArtistPortraitUrl(artist)
+                    ?: radio.artistImageUrl.takeIf { it.isNotBlank() }
+                if (!fetched.isNullOrBlank()) {
+                    _artistImageMap.update { it + (key to fetched) }
+                }
+            }
+        }
     }
 
     fun toggleLike(song: Song) {
@@ -1194,6 +1348,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         )
         _settings.value = updated
         storage.saveSettings(updated)
+        MusifyAudioEnhancer.setStreamQuality(getActiveStreamQuality())
         if (getActiveStreamQuality() != qualityBefore) {
             applyQualityToCurrentTrack()
         }
