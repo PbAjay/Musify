@@ -325,12 +325,12 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         updateSettings(vaultPinHash = MusifyVaultCrypto.hashPin(pin))
-        _snackbarMessage.value = "Vault PIN Lock enabled"
+        _snackbarMessage.value = "PIN Lock enabled"
     }
 
     fun clearVaultPin() {
         updateSettings(vaultPinHash = "")
-        _snackbarMessage.value = "Vault PIN Lock disabled"
+        _snackbarMessage.value = "PIN Lock disabled"
     }
 
     fun exportEncryptedLibraryBackup(passphrase: String) {
@@ -344,7 +344,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                     val plainJson = storage.exportLibraryBackupJson()
                     val blob = MusifyVaultCrypto.encryptBackupWithPassphrase(plainJson, passphrase)
                     val outDir = File(getApplication<Application>().cacheDir, "vault_backups").apply { mkdirs() }
-                    val file = File(outDir, "Musify_Encrypted_Backup_${System.currentTimeMillis()}.musifyvault")
+                    val file = File(outDir, "Musify_Backup_${System.currentTimeMillis()}.musifyvault")
                     file.writeBytes(blob)
                     file
                 }
@@ -355,14 +355,14 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 val share = Intent(Intent.ACTION_SEND).apply {
                     type = "application/octet-stream"
                     putExtra(Intent.EXTRA_STREAM, uri)
-                    putExtra(Intent.EXTRA_SUBJECT, "Musify AES-256 Encrypted Library Backup")
+                    putExtra(Intent.EXTRA_SUBJECT, "Musify Library Backup")
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                app.startActivity(Intent.createChooser(share, "Save Encrypted Backup").apply {
+                app.startActivity(Intent.createChooser(share, "Save Backup").apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 })
-                _snackbarMessage.value = "AES-256 encrypted backup ready to save"
+                _snackbarMessage.value = "Backup ready to save"
             }.onFailure {
                 _snackbarMessage.value = "Backup failed: ${it.message ?: "Error"}"
             }
@@ -383,9 +383,9 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 _history.value = storage.getHistory()
                 _recentSearches.value = storage.getRecentSearches()
                 recomputeTasteProfile()
-                _snackbarMessage.value = "Encrypted backup restored successfully!"
+                _snackbarMessage.value = "Backup restored successfully!"
             } else {
-                _snackbarMessage.value = "Wrong passphrase or invalid .musifyvault file"
+                _snackbarMessage.value = "Wrong passphrase or invalid backup file"
             }
         }
     }
@@ -555,7 +555,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                         cacheLyricsForOffline(labeled.song)
                     }
                 }
-                _snackbarMessage.value = "Offline vault saved $completedCount/${toDownload.size} songs"
+                _snackbarMessage.value = "Offline songs saved $completedCount/${toDownload.size} songs"
             } catch (_: CancellationException) {
                 _snackbarMessage.value = "Batch download stopped ($completedCount saved)"
             } finally {
@@ -1324,12 +1324,12 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             // 2. Offline Encrypted Vault / Downloaded Track
             val offlineItem = _downloadedTracks.value.firstOrNull { it.song.id == song.id }
             if (offlineItem != null && songDownloader.isPlayableLocally(offlineItem.mediaStoreUri)) {
-                val vaultTag = if (offlineItem.isEncryptedVault) "AES-256 Vault" else "Offline"
+                val vaultTag = "Offline"
                 val offlineCredits = TrackCredits(
                     title = offlineItem.song.title,
                     artist = offlineItem.song.artist,
                     label = "$vaultTag (${offlineItem.qualityLabel})",
-                    audioCodec = offlineItem.audioCodec,
+                    audioCodec = offlineItem.audioCodec.replace(" • AES-256 Vault", "").replace(" • AES-256", ""),
                     bitrateKbps = offlineItem.bitrateKbps
                 )
                 MusifyAudioEnhancer.adaptToTrack(getApplication(), offlineItem.song, offlineItem.bitrateKbps)
@@ -1752,9 +1752,9 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             _downloadingSongTitle.value = song.title
             _downloadProgress.value = 0f
             _snackbarMessage.value = if (effectiveQuality == AudioQuality.LOSSLESS_DAC) {
-                "Mastering '${song.title}' to 24-bit/44.1kHz FLAC Vault..."
+                "Preparing '${song.title}' for offline..."
             } else {
-                "Saving '${song.title}' (${quality.label}) to AES-256 Vault..."
+                "Saving '${song.title}' (${quality.label}) for offline..."
             }
 
             try {
