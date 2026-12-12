@@ -8,6 +8,7 @@ import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -119,7 +120,15 @@ class MusifyRoutingDataSourceFactory(
     private val context: Context
 ) : DataSource.Factory {
 
-    private val defaultFactory = DefaultDataSource.Factory(context)
+    // Same browser-style User-Agent the extractor used to fetch the stream URLs, plus sane timeouts and
+    // redirect handling, so googlevideo.com serves the stream instead of rejecting a generic player UA.
+    private val httpFactory = DefaultHttpDataSource.Factory()
+        .setUserAgent(STREAM_USER_AGENT)
+        .setAllowCrossProtocolRedirects(true)
+        .setConnectTimeoutMs(15_000)
+        .setReadTimeoutMs(20_000)
+
+    private val defaultFactory = DefaultDataSource.Factory(context, httpFactory)
 
     override fun createDataSource(): DataSource {
         return RoutingDataSource(
@@ -161,6 +170,9 @@ class MusifyRoutingDataSourceFactory(
 
     companion object {
         const val SCHEME_MSFY = "msfy"
+
+        private const val STREAM_USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
 
         fun toVaultUri(filePath: String): String =
             Uri.Builder().scheme(SCHEME_MSFY).path(filePath).build().toString()
