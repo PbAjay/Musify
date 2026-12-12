@@ -19,6 +19,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.playlist.PlaylistInfo
 import org.schabi.newpipe.extractor.search.SearchInfo
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
 import org.schabi.newpipe.extractor.stream.AudioStream
@@ -571,6 +572,60 @@ class YouTubeMusicRepository {
             "anime", "piano", "instrumental", "emotional", "cinematic", "bgm", "flute", "guitar"
         )
         return knownGenres.filter { combined.contains(it) }
+    }
+
+    /**
+     * Imports any public YouTube / YouTube Music playlist URL directly into a saved Musify playlist.
+     */
+    suspend fun importYouTubePlaylist(playlistUrl: String): Pair<String, List<Song>>? = withContext(Dispatchers.IO) {
+        val clean = playlistUrl.trim()
+        if (clean.isBlank()) return@withContext null
+        runCatching {
+            val info = PlaylistInfo.getInfo(ServiceList.YouTube, clean)
+            val title = info.name?.trim().takeUnless { it.isNullOrBlank() } ?: "Imported Playlist"
+            val tracks = info.relatedItems
+                .filterIsInstance<StreamInfoItem>()
+                .filter { it.duration in 30..1200 }
+                .map { it.toSong(title) }
+                .distinctBy { it.id }
+            if (tracks.isEmpty()) null else title to tracks
+        }.getOrNull()
+    }
+
+    /**
+     * Fetches related/similar artists for Artist Profile pages via Deezer's keyless public catalog.
+     */
+    suspend fun fetchSimilarArtists(artistName: String): List<String> = withContext(Dispatchers.IO) {
+        val clean = artistName.trim()
+        if (clean.length < 2) return@withContext emptyList()
+        runCatching {
+            val encoded = URLEncoder.encode(clean, "UTF-8")
+            val searchReq = Request.Builder()
+                .url("https://api.deezer.com/search/artist?q=$encoded&limit=1")
+                .header("User-Agent", "Musify-Android")
+                .get()
+                .build()
+            val artistId = httpClient.newCall(searchReq).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val body = resp.body?.string() ?: return@use null
+                val data = JsonParser.parseString(body).asJsonObject.getAsJsonArray("data") ?: return@use null
+                if (data.size() == 0) null else data[0].asJsonObject.get("id")?.asLong
+            } ?: return@runCatching emptyList()
+
+            val relReq = Request.Builder()
+                .url("https://api.deezer.com/artist/$artistId/related?limit=10")
+                .header("User-Agent", "Musify-Android")
+                .get()
+                .build()
+            httpClient.newCall(relReq).execute().use { resp ->
+                if (!resp.isSuccessful) return@use emptyList()
+                val body = resp.body?.string() ?: return@use emptyList()
+                val data = JsonParser.parseString(body).asJsonObject.getAsJsonArray("data") ?: return@use emptyList()
+                data.mapNotNull { el ->
+                    el.takeIf { it.isJsonObject }?.asJsonObject?.get("name")?.asString?.trim()
+                }.filter { it.isNotBlank() && !it.equals(clean, ignoreCase = true) }.distinct().take(8)
+            }
+        }.getOrDefault(emptyList())
     }
 
     private companion object {
