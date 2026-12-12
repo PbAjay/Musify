@@ -56,8 +56,7 @@ import com.ajayrajesh.musify.viewmodel.MusifyViewModel
 fun WrappedStatsScreen(
     vm: MusifyViewModel,
     onBack: () -> Unit,
-    onOpenPlayer: () -> Unit,
-    onOpenWrappedStory: () -> Unit
+    onOpenPlayer: () -> Unit
 ) {
     val history by vm.history.collectAsState()
     val stats = remember(history) { vm.computeListeningStats() }
@@ -237,29 +236,6 @@ fun WrappedStatsScreen(
                             }
                         }
                     }
-                }
-            }
-
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Brush.horizontalGradient(listOf(Color(0xFF4C1D95), Color(0xFF831843))))
-                        .clickable { onOpenWrappedStory() }
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MusifyEmerald)
-                        Spacer(Modifier.width(10.dp))
-                        Column {
-                            Text("Open 2026 Wrapped Story", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                            Text("Animated year-in-music highlights", color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp)
-                        }
-                    }
-                    Text("VIEW →", color = MusifyEmerald, fontWeight = FontWeight.Black, fontSize = 12.sp)
                 }
             }
 
