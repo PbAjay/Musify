@@ -10,7 +10,8 @@ data class Song(
     val durationSec: Long = 0L,
     val thumbnailUrl: String = "",
     val youtubeUrl: String = "",
-    val tags: List<String> = emptyList()
+    val tags: List<String> = emptyList(),
+    val localUri: String = ""
 )
 
 data class TrackCredits(
@@ -97,7 +98,7 @@ enum class AudioQuality(
     NORMAL("Medium", "Balanced stream • lightweight data use", 70, 0.5f),
     HIGH("High", "Clear, full sound • FLAC preferred", 128, 1.0f),
     VERY_HIGH("Very High", "High-bitrate stream • FLAC preferred", 160, 1.2f),
-    LOSSLESS_DAC("Lossless", "FLAC priority + 24-bit DAC DSP pipeline", 160, 1.2f)
+    LOSSLESS_DAC("Lossless", "24-bit/44.1kHz Mastered FLAC • Full 64-bit DSP Vault", 1411, 10.5f)
 }
 
 enum class SpatialAudioMode(val label: String, val shortBadge: String, val description: String) {
@@ -145,6 +146,33 @@ enum class EnhancerLevel(
     X1000("1000× • Lossless", 1000, 1.45f, "Peak 1000× Top Notch FLAC-tuned DSP with soft limiter guard")
 }
 
+enum class AudioFxPreset(
+    val label: String,
+    val subtitle: String,
+    val speed: Float,
+    val pitch: Float,
+    val reverbMix: Float,
+    val orbital8D: Boolean,
+    val lofiWarmth: Float
+) {
+    ORIGINAL("Original", "Pure studio tempo & acoustics", 1.0f, 1.0f, 0.0f, false, 0.0f),
+    SLOWED_REVERB("Slowed + Reverb", "Dreamy 0.84× pitch-down & lush hall", 0.84f, 0.86f, 0.62f, false, 0.15f),
+    ORBITAL_8D("8D Orbital", "360° rotating head-tracked soundfield", 1.0f, 1.0f, 0.28f, true, 0.0f),
+    NIGHTCORE("Nightcore", "High-energy 1.22× sped-up boost", 1.22f, 1.18f, 0.12f, false, 0.0f),
+    LOFI_VINYL("Lo-Fi Tape", "Warm analog roll-off & midnight chill", 0.94f, 0.95f, 0.34f, false, 0.75f),
+    CONCERT_HALL("Arena Hall", "Expansive live stadium reverb", 1.0f, 1.0f, 0.54f, false, 0.0f),
+    CUSTOM("Custom FX", "Manual speed, pitch & reverb sliders", 1.0f, 1.0f, 0.0f, false, 0.0f)
+}
+
+data class AudioFxState(
+    val preset: AudioFxPreset = AudioFxPreset.ORIGINAL,
+    val speed: Float = 1.0f,
+    val pitch: Float = 1.0f,
+    val reverbMix: Float = 0.0f,
+    val orbital8D: Boolean = false,
+    val lofiWarmth: Float = 0.0f
+)
+
 enum class RepeatModeState {
     OFF, ALL, ONE
 }
@@ -164,7 +192,10 @@ data class UserSettings(
     val personalAiEnabled: Boolean = true,
     val spatialAudioMode: SpatialAudioMode = SpatialAudioMode.FLAC_DAC_24BIT,
     val dacHighRes24BitEnabled: Boolean = true,
-    val enhancerLevel: EnhancerLevel = EnhancerLevel.X10
+    val enhancerLevel: EnhancerLevel = EnhancerLevel.X10,
+    val crossfadeSeconds: Int = 3,
+    val encryptedVaultDownloads: Boolean = true,
+    val vaultPinHash: String = ""
 )
 
 data class PlayerUiState(
@@ -210,69 +241,12 @@ data class SearchArtistMix(
     val tracks: List<Song>
 )
 
-data class WrappedTrackItem(
-    val song: Song,
-    val playCount: Int,
-    val minutes: Long
-)
-
-data class WrappedArtistItem(
-    val name: String,
-    val playCount: Int,
-    val artworkUrl: String,
-    val trackCount: Int = 0,
-    val daysListened: Int = 0,
-    val firstStreamMs: Long = 0L,
-    val sharePercent: Float = 0f,
-    val listeningPower: Int = 0,
-    val topSongTitle: String = "",
-    val topSongArtUrl: String = "",
-    val topSong: Song? = null
-)
-
-data class WrappedGenreItem(
-    val name: String,
-    val playCount: Int,
-    val sampleSong: Song? = null
-)
-
-data class WrappedPlaylistItem(
-    val id: String,
-    val name: String,
-    val playCount: Int,
-    val coverUrls: List<String> = emptyList()
-)
-
-data class WrappedArchiveSnapshot(
-    val year: Int = 2026,
-    val generatedAtMs: Long = System.currentTimeMillis(),
-    val expiresAtMs: Long = System.currentTimeMillis() + 90L * 24 * 60 * 60 * 1000,
-    val totalMinutes: Long = 0L,
-    val totalStreams: Int = 0,
-    val uniqueTracks: Int = 0,
-    val uniqueArtists: Int = 0,
-    val topSong: Song? = null,
-    val topSongPlays: Int = 0,
-    val topArtist: String? = null,
-    val topArtistArtUrl: String = "",
-    val topArtistPlays: Int = 0,
-    val topSongs: List<WrappedTrackItem> = emptyList(),
-    val topArtists: List<WrappedArtistItem> = emptyList(),
-    val dominantVibe: String = "Fresh Start",
-    val isTemporarySeason: Boolean = true,
-    val firstPlayMs: Long = 0L,
-    val firstSong: Song? = null,
-    val genreCount: Int = 0,
-    val topGenres: List<WrappedGenreItem> = emptyList(),
-    val listeningAge: Int = 0,
-    val playlistCount: Int = 0,
-    val topPlaylists: List<WrappedPlaylistItem> = emptyList(),
-    val firstYear: Int = 2026,
-    val firstYearSong: Song? = null,
-    val firstYearArtist: String = "",
-    val firstYearMinutes: Long = 0L,
-    val firstYearSongStillInRotation: Boolean = false,
-    val topSongsForPlaylist: List<Song> = emptyList()
+data class ArtistProfileData(
+    val artistName: String,
+    val portraitUrl: String = "",
+    val topSongs: List<Song> = emptyList(),
+    val similarArtists: List<String> = emptyList(),
+    val isLoading: Boolean = false
 )
 
 data class ListeningStatsSummary(
@@ -321,5 +295,6 @@ data class DownloadedTrack(
     val mediaStoreUri: String,
     val fileName: String,
     val mimeType: String = "audio/mp4",
+    val isEncryptedVault: Boolean = true,
     val downloadedAt: Long = System.currentTimeMillis()
 )
