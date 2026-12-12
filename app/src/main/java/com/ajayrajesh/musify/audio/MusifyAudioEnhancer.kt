@@ -14,8 +14,10 @@ import com.ajayrajesh.musify.model.SpatialAudioMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlin.math.roundToInt
 
+/**
+ * Musify Specialized Zero-EQ AI Studio Audio Enhancer.
+ */
 object MusifyAudioEnhancer {
 
     val processor = MusifyDspProcessor()
@@ -36,14 +38,14 @@ object MusifyAudioEnhancer {
     private var lastSong: Song? = null
     private var lastBitrateKbps: Int = 160
     private var hardwareCalibration: HardwareCalibration = OutputHardwareOptimizer.currentCalibration()
-    private var chainSummary: String = "64-bit Auto-Calibrated DSP Ready"
+    private var chainSummary: String = "32-bit Float AI Zero-EQ Studio Engine Ready"
 
-    private class Profile(
-        val eq: FloatArray,
+    private class StudioProfile(
+        val aiDrive: Float,
         val bass: Float,
         val bassFc: Float,
-        val exciter: Float,
-        val exciterFc: Float,
+        val airRestore: Float,
+        val airFc: Float,
         val transientPunch: Float,
         val vocalFocus: Float,
         val width: Float,
@@ -53,10 +55,8 @@ object MusifyAudioEnhancer {
         val attackMs: Float,
         val releaseMs: Float,
         val makeupDb: Float,
-        val bassMonoHz: Float = 120f
+        val bassMonoHz: Float = 110f
     )
-
-    private val loudnessWeights = floatArrayOf(0.5f, 1f, 1.5f, 1.5f, 1.2f, 1f, 0.8f, 0.5f, 0.25f, 0.1f)
 
     fun attachToSession(context: Context, audioSessionId: Int) {
         val appCtx = context.applicationContext
@@ -83,7 +83,7 @@ object MusifyAudioEnhancer {
 
         runCatching {
             loudnessEnhancer = LoudnessEnhancer(audioSessionId).apply {
-                setTargetGain(if (normalizeVolume) 220 else 0)
+                setTargetGain(if (normalizeVolume) 180 else 0)
                 enabled = normalizeVolume && activeMode != SpatialAudioMode.OFF
             }
         }
@@ -120,7 +120,7 @@ object MusifyAudioEnhancer {
 
     fun setNormalizeVolume(enabled: Boolean) {
         normalizeVolume = enabled
-        applyLoudness()
+        pushDsp()
     }
 
     fun adaptToTrack(context: Context, song: Song?, bitrateKbps: Int = 0) {
@@ -143,38 +143,38 @@ object MusifyAudioEnhancer {
             hardwareCalibration.type == OutputHardwareType.OVER_EAR_HEADPHONES
     }
 
-    /**
-     * Builds hardware-neutral 64-bit mastering parameters for offline 24-bit/44.1kHz FLAC encoding.
-     * Applies full non-EQ mastering (Sub-Bass Harmonics, Codec Air Restorer, Transient Punch,
-     * Vocal Center Focus, Spatial Dome, Multiband Dynamics) so every downloaded Lossless track
-     * is genuinely mastered into a 24-bit/44.1kHz FLAC vault file.
-     */
     fun buildOfflineMasteringParams(song: Song, sourceBitrateKbps: Int): DspParams {
-        val base = adaptiveProfile(song)
+        val base = studioProfileFor(SpatialAudioMode.FLAC_DAC_24BIT, song)
         return DspParams(
             enabled = true,
-            eqDb = FloatArray(10), // Pure non-EQ mastering baked into the FLAC file; playback EQ stays adaptive
-            preGainDb = -0.6f,
-            bassAmount = (base.bass * 1.15f).coerceIn(0.35f, 0.85f),
+            eqDb = FloatArray(10),
+            preGainDb = -0.8f,
+            bassAmount = (base.bass * 1.15f).coerceIn(0.45f, 0.95f),
             bassCutoffHz = base.bassFc,
-            exciterAmount = (base.exciter * 1.25f).coerceIn(0.55f, 1.05f),
-            exciterCutoffHz = base.exciterFc,
-            transientPunch = (base.transientPunch * 1.15f).coerceIn(0.45f, 0.90f),
-            vocalFocus = (base.vocalFocus * 1.10f).coerceIn(0.38f, 0.85f),
-            width = base.width.coerceIn(1.18f, 1.48f),
+            exciterAmount = (base.airRestore * 1.20f).coerceIn(0.65f, 1.15f),
+            exciterCutoffHz = base.airFc,
+            transientPunch = (base.transientPunch * 1.15f).coerceIn(0.50f, 0.95f),
+            vocalFocus = (base.vocalFocus * 1.10f).coerceIn(0.45f, 0.90f),
+            width = base.width.coerceIn(1.22f, 1.52f),
             bassMonoHz = 105f,
-            ambience = base.ambience.coerceIn(0.06f, 0.16f),
+            ambience = base.ambience.coerceIn(0.08f, 0.18f),
             compThresholdDb = -16f,
-            compRatio = 1.75f,
+            compRatio = 1.85f,
             compAttackMs = 10f,
             compReleaseMs = 120f,
-            compMakeupDb = 0.8f,
+            compMakeupDb = 1.0f,
             bitrateKbps = sourceBitrateKbps.coerceAtLeast(64),
-            noiseShaping = true
+            noiseShaping = true,
+            aiIntensity = 1.15f,
+            normalizeLoudness = true
         )
     }
 
-    fun describeActiveChain(): String = chainSummary
+    fun describeActiveChain(): String {
+        if (activeMode == SpatialAudioMode.OFF) return chainSummary
+        val nm = processor.neuralMaster
+        return "${nm.liveAiScene} • 32-bit Float • Sub ${nm.liveSubPct}% • Air ${nm.liveAirPct}% • Punch ${nm.livePunchPct}% • Stage ${nm.liveStagePct}%"
+    }
 
     fun getOutputDeviceLabel(context: Context): String {
         hardwareCalibration = OutputHardwareOptimizer.detectAndCalibrate(context.applicationContext)
@@ -203,7 +203,7 @@ object MusifyAudioEnhancer {
     private fun applyLoudness() {
         val on = normalizeVolume && activeMode != SpatialAudioMode.OFF
         runCatching {
-            loudnessEnhancer?.setTargetGain(if (on) 220 else 0)
+            loudnessEnhancer?.setTargetGain(if (on) 180 else 0)
             loudnessEnhancer?.enabled = on
         }
     }
@@ -215,40 +215,34 @@ object MusifyAudioEnhancer {
 
         if (activeMode == SpatialAudioMode.OFF && !fxActive) {
             processor.setParams(DspParams.BYPASS)
-            chainSummary = "Studio Flat • ${hardwareCalibration.type.displayLabel}"
+            chainSummary = "Studio Flat (32-bit Float Bypass) • ${hardwareCalibration.type.displayLabel}"
             return
         }
 
-        val base = profileFor(activeMode, lastSong)
+        val base = studioProfileFor(activeMode, lastSong)
         val cal = hardwareCalibration
         val i = if (activeMode == SpatialAudioMode.OFF) 0f else activeLevel.intensity
 
-        val scaledEq = FloatArray(10) { idx ->
-            if (activeMode == SpatialAudioMode.OFF) 0f
-            else (base.eq[idx] * i + cal.eqOffsetDb[idx]).coerceIn(-12f, 12f)
-        }
-        val weightedSum = scaledEq.indices.sumOf { idx -> (scaledEq[idx] * loudnessWeights[idx]).toDouble() }.toFloat()
-        val weightTotal = loudnessWeights.sum()
-        val preGainDb = if (activeMode == SpatialAudioMode.OFF) 0f else (-weightedSum / weightTotal * 0.65f).coerceIn(-6f, 2f)
-
-        val finalWidth = (1f + (base.width - 1f) * i * cal.widthScale).coerceIn(0.65f, 2.25f)
-        val finalAmbience = (base.ambience * i * cal.ambienceScale).coerceIn(0f, 0.70f)
+        // Zero-EQ physical & neural studio scaling
+        val finalAiDrive = (base.aiDrive * i).coerceIn(0f, 1.65f)
+        val finalWidth = (1f + (base.width - 1f) * i * cal.widthScale).coerceIn(0.85f, 2.15f)
+        val finalAmbience = (base.ambience * i * cal.ambienceScale).coerceIn(0f, 0.65f)
         val finalBass = (base.bass * i * cal.bassScale).coerceIn(0f, 1.25f)
-        val finalExciter = (base.exciter * i * cal.exciterScale).coerceIn(0f, 1.15f)
-        val finalPunch = (base.transientPunch * i * cal.transientScale).coerceIn(0f, 1.15f)
-        val finalVocal = (base.vocalFocus * i * cal.vocalScale).coerceIn(0f, 1.15f)
-        val finalBassMonoHz = maxOf(base.bassMonoHz, cal.bassMonoHzOverride).coerceIn(60f, 200f)
-        val finalRatio = (1f + (base.ratio - 1f) * i.coerceAtMost(1.3f) * cal.compRatioScale).coerceIn(1f, 5.5f)
-        val finalMakeupDb = if (activeMode == SpatialAudioMode.OFF) 0f else (base.makeupDb * i.coerceAtMost(1.25f) + cal.makeupOffsetDb).coerceIn(-4f, 6f)
+        val finalAir = (base.airRestore * i * cal.exciterScale).coerceIn(0f, 1.25f)
+        val finalPunch = (base.transientPunch * i * cal.transientScale).coerceIn(0f, 1.25f)
+        val finalVocal = (base.vocalFocus * i * cal.vocalScale).coerceIn(0f, 1.20f)
+        val finalBassMonoHz = maxOf(base.bassMonoHz, cal.bassMonoHzOverride).coerceIn(70f, 180f)
+        val finalRatio = (1f + (base.ratio - 1f) * i.coerceAtMost(1.3f) * cal.compRatioScale).coerceIn(1f, 4.5f)
+        val finalMakeupDb = if (activeMode == SpatialAudioMode.OFF) 0f else (base.makeupDb * i.coerceAtMost(1.25f) + cal.makeupOffsetDb).coerceIn(-2f, 5f)
 
         val params = DspParams(
             enabled = activeMode != SpatialAudioMode.OFF || fxActive,
-            eqDb = scaledEq,
-            preGainDb = preGainDb,
+            eqDb = FloatArray(10), // Strictly Zero-EQ
+            preGainDb = -1.0f, // Headroom for 64-bit harmonic synthesis
             bassAmount = finalBass,
             bassCutoffHz = base.bassFc,
-            exciterAmount = finalExciter,
-            exciterCutoffHz = base.exciterFc,
+            exciterAmount = finalAir,
+            exciterCutoffHz = base.airFc,
             transientPunch = finalPunch,
             vocalFocus = finalVocal,
             width = finalWidth,
@@ -263,93 +257,88 @@ object MusifyAudioEnhancer {
             noiseShaping = true,
             fxReverbMix = fx.reverbMix,
             fxOrbital8D = fx.orbital8D,
-            fxLofiWarmth = fx.lofiWarmth
+            fxLofiWarmth = fx.lofiWarmth,
+            aiIntensity = finalAiDrive,
+            normalizeLoudness = normalizeVolume
         )
         processor.setParams(params)
 
-        val punchPct = (finalPunch * 100f).roundToInt()
-        val airPct = (finalExciter * 100f).roundToInt()
-        val widthPct = (finalWidth * 100f).roundToInt()
-        val flacTag = if (Flac22Bit441kHzConverter.isLosslessBoth(activeQuality, activeLevel)) {
-            " • 22-bit/44.1kHz FLAC"
-        } else ""
         val fxTag = if (fxActive) " • FX: ${fx.preset.label}" else ""
-        chainSummary = "Auto: ${cal.type.displayLabel} • Punch $punchPct% • Air $airPct% • Stage $widthPct%$flacTag$fxTag"
+        chainSummary = "AI Zero-EQ Studio • 32-bit Float • ${cal.type.displayLabel}$fxTag"
     }
 
-    private fun profileFor(mode: SpatialAudioMode, song: Song?): Profile {
+    private fun studioProfileFor(mode: SpatialAudioMode, song: Song?): StudioProfile {
         return when (mode) {
-            SpatialAudioMode.FLAC_DAC_24BIT -> flacProfile()
-            SpatialAudioMode.ADAPTIVE_ATMOS -> adaptiveProfile(song)
-            SpatialAudioMode.CONCERT_3D -> Profile(
-                eq = floatArrayOf(2.2f, 2.0f, 0.6f, -1.2f, -1.6f, -0.2f, 1.2f, 2.4f, 3.4f, 4.0f),
-                bass = 0.25f, bassFc = 100f,
-                exciter = 0.48f, exciterFc = 5600f,
-                transientPunch = 0.35f, vocalFocus = 0.30f,
-                width = 1.85f, ambience = 0.34f,
-                thresholdDb = -14f, ratio = 1.45f, attackMs = 12f, releaseMs = 140f, makeupDb = 0.6f
+            SpatialAudioMode.FLAC_DAC_24BIT -> StudioProfile(
+                aiDrive = 1.15f,
+                bass = 0.62f, bassFc = 92f,
+                airRestore = 0.88f, airFc = 5800f,
+                transientPunch = 0.72f, vocalFocus = 0.62f,
+                width = 1.40f, ambience = 0.12f,
+                thresholdDb = -16f, ratio = 1.85f, attackMs = 10f, releaseMs = 120f, makeupDb = 1.2f
             )
-            SpatialAudioMode.DEEP_BASS -> Profile(
-                eq = floatArrayOf(3.8f, 5.2f, 3.8f, 1.2f, -0.8f, -0.4f, 0.3f, 0.8f, 1.2f, 1.4f),
-                bass = 0.68f, bassFc = 96f,
-                exciter = 0.22f, exciterFc = 6400f,
-                transientPunch = 0.62f, vocalFocus = 0.20f,
-                width = 1.10f, ambience = 0.04f,
-                thresholdDb = -16f, ratio = 2.6f, attackMs = 18f, releaseMs = 160f, makeupDb = 1.8f,
-                bassMonoHz = 135f
+            SpatialAudioMode.ADAPTIVE_ATMOS -> {
+                val text = "${song?.title.orEmpty()} ${song?.artist.orEmpty()}".lowercase()
+                when {
+                    listOf("phonk", "mass", "kuthu", "rap", "hip hop", "workout", "party").any { text.contains(it) } -> StudioProfile(
+                        aiDrive = 1.25f,
+                        bass = 0.84f, bassFc = 96f,
+                        airRestore = 0.76f, airFc = 6000f,
+                        transientPunch = 0.88f, vocalFocus = 0.48f,
+                        width = 1.44f, ambience = 0.14f,
+                        thresholdDb = -17f, ratio = 2.15f, attackMs = 12f, releaseMs = 130f, makeupDb = 1.5f
+                    )
+                    listOf("melody", "acoustic", "romantic", "sad", "piano", "flute", "lofi").any { text.contains(it) } -> StudioProfile(
+                        aiDrive = 1.05f,
+                        bass = 0.42f, bassFc = 88f,
+                        airRestore = 0.85f, airFc = 6200f,
+                        transientPunch = 0.48f, vocalFocus = 0.82f,
+                        width = 1.52f, ambience = 0.22f,
+                        thresholdDb = -15f, ratio = 1.55f, attackMs = 12f, releaseMs = 145f, makeupDb = 0.9f
+                    )
+                    else -> StudioProfile(
+                        aiDrive = 1.20f,
+                        bass = 0.68f, bassFc = 92f,
+                        airRestore = 0.86f, airFc = 5800f,
+                        transientPunch = 0.75f, vocalFocus = 0.65f,
+                        width = 1.48f, ambience = 0.16f,
+                        thresholdDb = -16f, ratio = 1.90f, attackMs = 10f, releaseMs = 125f, makeupDb = 1.2f
+                    )
+                }
+            }
+            SpatialAudioMode.CONCERT_3D -> StudioProfile(
+                aiDrive = 1.15f,
+                bass = 0.52f, bassFc = 95f,
+                airRestore = 0.82f, airFc = 5600f,
+                transientPunch = 0.58f, vocalFocus = 0.55f,
+                width = 1.88f, ambience = 0.38f,
+                thresholdDb = -15f, ratio = 1.60f, attackMs = 12f, releaseMs = 140f, makeupDb = 0.9f
             )
-            SpatialAudioMode.CRYSTAL_VOCAL -> Profile(
-                eq = floatArrayOf(-0.6f, -0.2f, 0.2f, 0.6f, 1.4f, 2.4f, 3.2f, 2.8f, 2.2f, 2.6f),
-                bass = 0.12f, bassFc = 90f,
-                exciter = 0.42f, exciterFc = 6200f,
-                transientPunch = 0.30f, vocalFocus = 0.78f,
-                width = 1.28f, ambience = 0.10f,
-                thresholdDb = -15f, ratio = 1.8f, attackMs = 10f, releaseMs = 120f, makeupDb = 0.8f
+            SpatialAudioMode.DEEP_BASS -> StudioProfile(
+                aiDrive = 1.30f,
+                bass = 0.98f, bassFc = 98f,
+                airRestore = 0.62f, airFc = 6200f,
+                transientPunch = 0.85f, vocalFocus = 0.42f,
+                width = 1.24f, ambience = 0.08f,
+                thresholdDb = -17f, ratio = 2.40f, attackMs = 15f, releaseMs = 150f, makeupDb = 1.6f,
+                bassMonoHz = 130f
             )
-            SpatialAudioMode.OFF -> Profile(
-                eq = FloatArray(10),
-                bass = 0f, bassFc = 100f,
-                exciter = 0f, exciterFc = 6500f,
+            SpatialAudioMode.CRYSTAL_VOCAL -> StudioProfile(
+                aiDrive = 1.10f,
+                bass = 0.35f, bassFc = 88f,
+                airRestore = 0.92f, airFc = 6000f,
+                transientPunch = 0.52f, vocalFocus = 0.96f,
+                width = 1.36f, ambience = 0.14f,
+                thresholdDb = -15f, ratio = 1.70f, attackMs = 10f, releaseMs = 120f, makeupDb = 1.0f
+            )
+            SpatialAudioMode.OFF -> StudioProfile(
+                aiDrive = 0f,
+                bass = 0f, bassFc = 95f,
+                airRestore = 0f, airFc = 6200f,
                 transientPunch = 0f, vocalFocus = 0f,
                 width = 1f, ambience = 0f,
                 thresholdDb = 0f, ratio = 1f, attackMs = 10f, releaseMs = 100f, makeupDb = 0f
             )
-        }
-    }
-
-    private fun flacProfile(): Profile = Profile(
-        eq = floatArrayOf(1.2f, 1.6f, 0.6f, -0.3f, 0.0f, 0.4f, 1.0f, 1.6f, 2.2f, 2.8f),
-        bass = 0.48f, bassFc = 92f,
-        exciter = 0.72f, exciterFc = 5800f,
-        transientPunch = 0.62f, vocalFocus = 0.54f,
-        width = 1.38f, ambience = 0.12f,
-        thresholdDb = -16f, ratio = 1.85f, attackMs = 10f, releaseMs = 125f, makeupDb = 1.1f
-    )
-
-    private fun adaptiveProfile(song: Song?): Profile {
-        val text = "${song?.title.orEmpty()} ${song?.artist.orEmpty()} ${song?.tags?.joinToString(" ").orEmpty()}".lowercase()
-        return when {
-            listOf("phonk", "mass", "kuthu", "workout", "gym", "rap", "hip hop", "edm", "party").any { text.contains(it) } -> {
-                Profile(
-                    eq = floatArrayOf(3.2f, 4.4f, 3.0f, 0.8f, -0.6f, 0.2f, 1.0f, 1.8f, 2.2f, 2.5f),
-                    bass = 0.58f, bassFc = 98f,
-                    exciter = 0.40f, exciterFc = 6000f,
-                    transientPunch = 0.68f, vocalFocus = 0.28f,
-                    width = 1.35f, ambience = 0.10f,
-                    thresholdDb = -16f, ratio = 2.2f, attackMs = 14f, releaseMs = 140f, makeupDb = 1.5f
-                )
-            }
-            listOf("melody", "acoustic", "romantic", "sad", "piano", "flute", "classical", "lofi", "lo-fi").any { text.contains(it) } -> {
-                Profile(
-                    eq = floatArrayOf(0.8f, 1.2f, 0.6f, 0.4f, 1.0f, 1.8f, 2.4f, 2.2f, 2.6f, 3.0f),
-                    bass = 0.20f, bassFc = 90f,
-                    exciter = 0.48f, exciterFc = 6200f,
-                    transientPunch = 0.28f, vocalFocus = 0.68f,
-                    width = 1.45f, ambience = 0.18f,
-                    thresholdDb = -14f, ratio = 1.5f, attackMs = 12f, releaseMs = 150f, makeupDb = 0.7f
-                )
-            }
-            else -> flacProfile()
         }
     }
 }
