@@ -1,20 +1,26 @@
 package com.ajayrajesh.musify.audio
 
 import android.content.Context
-import android.media.AudioDeviceInfo
-import android.media.AudioManager
 import android.media.audiofx.LoudnessEnhancer
+import com.ajayrajesh.musify.audio.engine.Flac22Bit441kHzConverter
+import com.ajayrajesh.musify.audio.engine.HardwareCalibration
+import com.ajayrajesh.musify.audio.engine.OutputHardwareOptimizer
+import com.ajayrajesh.musify.audio.engine.OutputHardwareType
+import com.ajayrajesh.musify.model.AudioQuality
 import com.ajayrajesh.musify.model.EnhancerLevel
 import com.ajayrajesh.musify.model.Song
 import com.ajayrajesh.musify.model.SpatialAudioMode
 import kotlin.math.roundToInt
 
 /**
- * Controls Musify's 10-band EQ + modular 7-stage non-EQ audio rack.
+ * Controls Musify's 10-band EQ + modular 7-stage non-EQ rack + automatic output hardware optimizer.
+ * Automatically re-tunes in real time whenever the user plugs/unplugs earphones, connects TWS,
+ * over-ear headphones, a Bluetooth speaker, or a Home Theater / Soundbar (no Settings toggle needed).
  */
 object MusifyAudioEnhancer {
 
     val processor = MusifyDspProcessor()
+    val flac22Bit441kHzConverter = Flac22Bit441kHzConverter()
 
     private var appContext: Context? = null
     private var currentSessionId: Int = 0
@@ -22,11 +28,12 @@ object MusifyAudioEnhancer {
 
     private var activeMode: SpatialAudioMode = SpatialAudioMode.FLAC_DAC_24BIT
     private var activeLevel: EnhancerLevel = EnhancerLevel.X10
+    private var activeQuality: AudioQuality = AudioQuality.LOSSLESS_DAC
     private var normalizeVolume: Boolean = true
     private var lastSong: Song? = null
     private var lastBitrateKbps: Int = 160
-    private var headphonesConnected: Boolean = false
-    private var chainSummary: String = "64-bit Modular DSP Ready"
+    private var hardwareCalibration: HardwareCalibration = OutputHardwareOptimizer.currentCalibration()
+    private var chainSummary: String = "64-bit Auto-Calibrated DSP Ready"
 
     private class Profile(
         val eq: FloatArray,
@@ -49,17 +56,24 @@ object MusifyAudioEnhancer {
     private val loudnessWeights = floatArrayOf(0.5f, 1f, 1.5f, 1.5f, 1.2f, 1f, 0.8f, 0.5f, 0.25f, 0.1f)
 
     fun attachToSession(context: Context, audioSessionId: Int) {
-        appContext = context.applicationContext
+        val appCtx = context.applicationContext
+        appContext = appCtx
+
+        OutputHardwareOptimizer.startMonitoring(appCtx) { cal ->
+            hardwareCalibration = cal
+            pushDsp()
+        }
+
         if (audioSessionId == 0) return
         if (currentSessionId == audioSessionId && loudnessEnhancer != null) {
-            refreshOutputDevice(context)
+            hardwareCalibration = OutputHardwareOptimizer.detectAndCalibrate(appCtx)
             pushDsp()
             return
         }
 
-        releaseEffects()
+        releaseSessionEffectOnly()
         currentSessionId = audioSessionId
-        refreshOutputDevice(context)
+        hardwareCalibration = OutputHardwareOptimizer.detectAndCalibrate(appCtx)
 
         runCatching {
             loudnessEnhancer = LoudnessEnhancer(audioSessionId).apply {
@@ -67,18 +81,28 @@ object MusifyAudioEnhancer {
                 enabled = normalizeVolume && activeMode != SpatialAudioMode.OFF
             }
         }
+        sync22Bit441kHzGate()
         pushDsp()
     }
 
     fun setMode(context: Context, mode: SpatialAudioMode) {
-        appContext = context.applicationContext
+        val appCtx = context.applicationContext
+        appContext = appCtx
         activeMode = mode
-        refreshOutputDevice(context)
+        hardwareCalibration = OutputHardwareOptimizer.detectAndCalibrate(appCtx)
+        sync22Bit441kHzGate()
         pushDsp()
     }
 
     fun setLevel(level: EnhancerLevel) {
         activeLevel = level
+        sync22Bit441kHzGate()
+        pushDsp()
+    }
+
+    fun setStreamQuality(quality: AudioQuality) {
+        activeQuality = quality
+        sync22Bit441kHzGate()
         pushDsp()
     }
 
@@ -88,47 +112,46 @@ object MusifyAudioEnhancer {
     }
 
     fun adaptToTrack(context: Context, song: Song?, bitrateKbps: Int = 0) {
-        appContext = context.applicationContext
+        val appCtx = context.applicationContext
+        appContext = appCtx
         lastSong = song
         if (bitrateKbps > 0) lastBitrateKbps = bitrateKbps
-        refreshOutputDevice(context)
+        hardwareCalibration = OutputHardwareOptimizer.detectAndCalibrate(appCtx)
+        sync22Bit441kHzGate()
         pushDsp()
     }
 
     fun isHeadphonesActive(context: Context): Boolean {
-        refreshOutputDevice(context)
-        return headphonesConnected
+        hardwareCalibration = OutputHardwareOptimizer.detectAndCalibrate(context.applicationContext)
+        return hardwareCalibration.type == OutputHardwareType.WIRED_EARPHONES ||
+            hardwareCalibration.type == OutputHardwareType.USB_DAC_HEADSET ||
+            hardwareCalibration.type == OutputHardwareType.TWS_EARBUDS ||
+            hardwareCalibration.type == OutputHardwareType.OVER_EAR_HEADPHONES
     }
 
     fun describeActiveChain(): String = chainSummary
 
     fun getOutputDeviceLabel(context: Context): String {
-        refreshOutputDevice(context)
-        return runCatching {
-            val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            val hp = outputs.firstOrNull { dev ->
-                dev.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
-                    dev.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
-                    dev.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
-                    dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                    dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET
-            }
-            when (hp?.type) {
-                AudioDeviceInfo.TYPE_USB_HEADSET -> "USB Hi-Res DAC"
-                AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-                AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Wired Headphones"
-                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-                AudioDeviceInfo.TYPE_BLE_HEADSET -> "TWS / Bluetooth"
-                else -> "Phone Speaker"
-            }
-        }.getOrDefault("Phone Speaker")
+        hardwareCalibration = OutputHardwareOptimizer.detectAndCalibrate(context.applicationContext)
+        return hardwareCalibration.type.displayLabel
     }
 
     fun releaseEffects() {
+        OutputHardwareOptimizer.stopMonitoring()
+        releaseSessionEffectOnly()
+    }
+
+    private fun releaseSessionEffectOnly() {
         runCatching { loudnessEnhancer?.release() }
         loudnessEnhancer = null
         currentSessionId = 0
+    }
+
+    private fun sync22Bit441kHzGate() {
+        flac22Bit441kHzConverter.setLosslessGate(
+            quality = activeQuality,
+            enhancerLevel = activeLevel
+        )
     }
 
     private fun applyLoudness() {
@@ -143,28 +166,31 @@ object MusifyAudioEnhancer {
         applyLoudness()
         if (activeMode == SpatialAudioMode.OFF) {
             processor.setParams(DspParams.BYPASS)
-            chainSummary = "Studio Flat • All DSP stages bypassed"
+            chainSummary = "Studio Flat • ${hardwareCalibration.type.displayLabel}"
             return
         }
 
         val base = profileFor(activeMode, lastSong)
+        val cal = hardwareCalibration
         val i = activeLevel.intensity
 
+        // Combine user's profile EQ with silent hardware-specific acoustic calibration
         val scaledEq = FloatArray(10) { idx ->
-            (base.eq[idx] * i).coerceIn(-12f, 12f)
+            (base.eq[idx] * i + cal.eqOffsetDb[idx]).coerceIn(-12f, 12f)
         }
         val weightedSum = scaledEq.indices.sumOf { idx -> (scaledEq[idx] * loudnessWeights[idx]).toDouble() }.toFloat()
         val weightTotal = loudnessWeights.sum()
         val preGainDb = (-weightedSum / weightTotal * 0.65f).coerceIn(-6f, 2f)
 
-        // Slightly gentler stereo width on phone speakers so mono/near-field stays punchy
-        val widthFactor = if (headphonesConnected) 1.0f else 0.72f
-        val finalWidth = 1f + (base.width - 1f) * i * widthFactor
-        val finalAmbience = (base.ambience * i * widthFactor).coerceIn(0f, 0.70f)
-        val finalBass = (base.bass * i).coerceIn(0f, 1.25f)
-        val finalExciter = (base.exciter * i).coerceIn(0f, 1.15f)
-        val finalPunch = (base.transientPunch * i).coerceIn(0f, 1.15f)
-        val finalVocal = (base.vocalFocus * i).coerceIn(0f, 1.15f)
+        val finalWidth = (1f + (base.width - 1f) * i * cal.widthScale).coerceIn(0.65f, 2.25f)
+        val finalAmbience = (base.ambience * i * cal.ambienceScale).coerceIn(0f, 0.70f)
+        val finalBass = (base.bass * i * cal.bassScale).coerceIn(0f, 1.25f)
+        val finalExciter = (base.exciter * i * cal.exciterScale).coerceIn(0f, 1.15f)
+        val finalPunch = (base.transientPunch * i * cal.transientScale).coerceIn(0f, 1.15f)
+        val finalVocal = (base.vocalFocus * i * cal.vocalScale).coerceIn(0f, 1.15f)
+        val finalBassMonoHz = maxOf(base.bassMonoHz, cal.bassMonoHzOverride).coerceIn(60f, 200f)
+        val finalRatio = (1f + (base.ratio - 1f) * i.coerceAtMost(1.3f) * cal.compRatioScale).coerceIn(1f, 5.5f)
+        val finalMakeupDb = (base.makeupDb * i.coerceAtMost(1.25f) + cal.makeupOffsetDb).coerceIn(-4f, 6f)
 
         val params = DspParams(
             enabled = true,
@@ -177,13 +203,13 @@ object MusifyAudioEnhancer {
             transientPunch = finalPunch,
             vocalFocus = finalVocal,
             width = finalWidth,
-            bassMonoHz = base.bassMonoHz,
+            bassMonoHz = finalBassMonoHz,
             ambience = finalAmbience,
             compThresholdDb = base.thresholdDb,
-            compRatio = 1f + (base.ratio - 1f) * i.coerceAtMost(1.3f),
+            compRatio = finalRatio,
             compAttackMs = base.attackMs,
             compReleaseMs = base.releaseMs,
-            compMakeupDb = (base.makeupDb * i.coerceAtMost(1.25f)).coerceIn(-4f, 6f),
+            compMakeupDb = finalMakeupDb,
             bitrateKbps = lastBitrateKbps,
             noiseShaping = true
         )
@@ -192,7 +218,10 @@ object MusifyAudioEnhancer {
         val punchPct = (finalPunch * 100f).roundToInt()
         val airPct = (finalExciter * 100f).roundToInt()
         val widthPct = (finalWidth * 100f).roundToInt()
-        chainSummary = "${activeLevel.label} • Punch $punchPct% • Air $airPct% • Stage $widthPct% • 64-bit"
+        val flacTag = if (Flac22Bit441kHzConverter.isLosslessBoth(activeQuality, activeLevel)) {
+            " • 22-bit/44.1kHz FLAC"
+        } else ""
+        chainSummary = "Auto: ${cal.type.displayLabel} • Punch $punchPct% • Air $airPct% • Stage $widthPct%$flacTag"
     }
 
     private fun profileFor(mode: SpatialAudioMode, song: Song?): Profile {
@@ -269,18 +298,5 @@ object MusifyAudioEnhancer {
             }
             else -> flacProfile()
         }
-    }
-
-    private fun refreshOutputDevice(context: Context) {
-        headphonesConnected = runCatching {
-            val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { dev ->
-                dev.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
-                    dev.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
-                    dev.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
-                    dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                    dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET
-            }
-        }.getOrDefault(false)
     }
 }
