@@ -23,6 +23,7 @@ import org.schabi.newpipe.extractor.playlist.PlaylistInfo
 import org.schabi.newpipe.extractor.search.SearchInfo
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
 import org.schabi.newpipe.extractor.stream.AudioStream
+import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import java.net.URLEncoder
@@ -305,7 +306,11 @@ class YouTubeMusicRepository {
         return try {
             val targetUrl = song.youtubeUrl.ifBlank { "https://www.youtube.com/watch?v=${song.id}" }
             val info = StreamInfo.getInfo(ServiceList.YouTube, targetUrl)
-            val valid = info.audioStreams.filter { it.isUrl && it.content.isNotBlank() }
+            val usable = info.audioStreams.filter { it.isUrl && it.content.isNotBlank() }
+            // Plain progressive HTTP streams are what ExoPlayer plays reliably here; DASH/HLS
+            // manifests are only used as a last resort.
+            val valid = usable.filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
+                .ifEmpty { usable }
             if (valid.isEmpty()) return null
 
             val related = info.relatedItems
