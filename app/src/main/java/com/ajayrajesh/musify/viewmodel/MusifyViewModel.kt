@@ -243,10 +243,50 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private var plannedShuffleNextId: String? = null
     private var crossfadeTriggeredForId: String? = null
 
-    private val playerController = PlayerController(application) { isPlaying, ended ->
-        _playerState.update { it.copy(isPlaying = isPlaying) }
-        if (ended) {
-            onTrackCompleted()
+    private val playerController = PlayerController(
+        context = application,
+        onPlaybackStateChanged = { isPlaying, ended ->
+            _playerState.update { it.copy(isPlaying = isPlaying) }
+            if (ended) {
+                onTrackCompleted()
+            }
+        },
+        onStreamError = { message -> handlePlayerError(message) }
+    )
+
+    private var lastErrorRetryTrackId: String? = null
+
+    /**
+     * ExoPlayer failed to play the current stream (expired/blocked URL, bad format, ...).
+     * Retry once with a freshly extracted stream, then tell the user what went wrong.
+     */
+    private fun handlePlayerError(message: String) {
+        val song = _playerState.value.currentSong ?: return
+        if (song.localUri.isNotBlank()) {
+            _playerState.update { it.copy(isLoadingStream = false, isPlaying = false) }
+            _snackbarMessage.value = "Playback error: $message"
+            return
+        }
+        if (lastErrorRetryTrackId != song.id) {
+            lastErrorRetryTrackId = song.id
+            viewModelScope.launch {
+                try {
+                    val resolved = ytRepo.extractFreshAudioStream(song, getActiveStreamQuality())
+                    if (resolved != null && _playerState.value.currentSong?.id == song.id) {
+                        playerController.playAudioStream(resolved.song, resolved.streamUrl, song.thumbnailUrl)
+                        playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
+                        return@launch
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                }
+                _playerState.update { it.copy(isLoadingStream = false, isPlaying = false) }
+                _snackbarMessage.value = "Playback error: $message"
+            }
+        } else {
+            _playerState.update { it.copy(isLoadingStream = false, isPlaying = false) }
+            _snackbarMessage.value = "Playback error: $message"
         }
     }
 
@@ -1200,6 +1240,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     ) {
         recordCurrentTrackEngagement(completed = false)
         crossfadeTriggeredForId = null
+        lastErrorRetryTrackId = null
         isQueueLockedToPlaylist = lockToPlaylist
         if (!contextLabel.endsWith("Radio") && !contextLabel.endsWith("Mix")) {
             lockedArtistRadioName = null
@@ -1242,6 +1283,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         }
         playJob?.cancel()
         playJob = viewModelScope.launch {
+          try {
             // 1. Local On-Device audio file
             if (song.localUri.isNotBlank()) {
                 val localCredits = TrackCredits(
@@ -1358,6 +1400,13 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             fetchLyricsForSong(resolved.song)
             schedulePrefetchNext()
             ensureEndlessQueue(resolved.song, finalQueue)
+          } catch (e: CancellationException) {
+              throw e
+          } catch (e: Exception) {
+              // Never let a bad track take the whole app down.
+              _playerState.update { it.copy(isLoadingStream = false, isPlaying = false) }
+              _snackbarMessage.value = "Couldn't play '${song.title}': ${e.message ?: e.javaClass.simpleName}"
+          }
         }
     }
 
