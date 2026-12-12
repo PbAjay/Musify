@@ -9,6 +9,7 @@ import android.util.LruCache
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -210,6 +211,16 @@ class PlayerController(
     }
 
     fun isPlaying(): Boolean = controller?.isPlaying == true
+
+    fun setPlaybackSpeedAndPitch(speed: Float, pitch: Float) {
+        val safeSpeed = speed.coerceIn(0.5f, 2.0f)
+        val safePitch = pitch.coerceIn(0.5f, 2.0f)
+        controller?.setPlaybackParameters(PlaybackParameters(safeSpeed, safePitch))
+    }
+
+    fun setVolume(volume: Float) {
+        controller?.volume = volume.coerceIn(0f, 1f)
+    }
 
     fun release() {
         artworkJob?.cancel()
