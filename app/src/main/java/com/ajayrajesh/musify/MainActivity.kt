@@ -72,12 +72,13 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ajayrajesh.musify.ui.components.MiniPlayer
 import com.ajayrajesh.musify.ui.components.NowPlayingSheet
 import com.ajayrajesh.musify.ui.components.SplashScreen
+import com.ajayrajesh.musify.ui.components.VaultLockOverlay
+import com.ajayrajesh.musify.ui.screens.ArtistProfileScreen
 import com.ajayrajesh.musify.ui.screens.HomeScreen
 import com.ajayrajesh.musify.ui.screens.LibraryScreen
 import com.ajayrajesh.musify.ui.screens.OnboardingScreen
 import com.ajayrajesh.musify.ui.screens.SearchScreen
 import com.ajayrajesh.musify.ui.screens.SettingsScreen
-import com.ajayrajesh.musify.ui.screens.SpotifyWrappedStoryScreen
 import com.ajayrajesh.musify.ui.screens.WrappedStatsScreen
 import com.ajayrajesh.musify.ui.theme.MusifyAccent
 import com.ajayrajesh.musify.ui.theme.MusifyBackground
@@ -129,10 +130,11 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showNowPlaying by remember { mutableStateOf(false) }
     var showListeningStats by remember { mutableStateOf(false) }
-    var showWrappedStory by remember { mutableStateOf(false) }
+    var isVaultUnlocked by remember { mutableStateOf(!vm.hasVaultPin()) }
 
     val onboarding by vm.onboarding.collectAsState()
     val playerState by vm.playerState.collectAsState()
+    val openedArtistProfile by vm.openedArtistProfile.collectAsState()
     val snackbarMessage by vm.snackbarMessage.collectAsState()
     val availableUpdate by vm.availableUpdate.collectAsState()
     val isDownloadingUpdate by vm.isDownloadingUpdate.collectAsState()
@@ -176,7 +178,7 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
     }
 
     LaunchedEffect(Unit) {
-        delay(2000L)
+        delay(1700L)
         showSplash = false
     }
 
@@ -263,6 +265,7 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
                                 } else 0f,
                                 onTogglePlay = { vm.togglePlayPause() },
                                 onNext = { vm.skipNext() },
+                                onPrevious = { vm.skipPrevious() },
                                 onClick = { showNowPlaying = true }
                             )
                         }
@@ -278,7 +281,7 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
                                 selected = selected,
                                 onClick = {
                                     showListeningStats = false
-                                    showWrappedStory = false
+                                    vm.closeArtistProfile()
                                     selectedTab = index
                                 },
                                 icon = { Icon(tab.icon, contentDescription = tab.label) },
@@ -294,7 +297,7 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
                                     selectedTextColor = Color.White,
                                     unselectedIconColor = MusifyTextMuted,
                                     unselectedTextColor = MusifyTextMuted,
-                                    indicatorColor = MusifyAccent.copy(alpha = 0.22f)
+                                    indicatorColor = MusifyAccent.copy(alpha = 0.24f)
                                 )
                             )
                         }
@@ -313,17 +316,17 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
                             vm = vm,
                             onOpenPlayer = { showNowPlaying = true },
                             onOpenStats = { showListeningStats = true },
-                            onOpenWrappedStory = { showWrappedStory = true }
+                            onOpenArtist = { artist -> vm.openArtistProfile(artist) }
                         )
                         1 -> SearchScreen(
                             vm = vm,
-                            onOpenPlayer = { showNowPlaying = true }
+                            onOpenPlayer = { showNowPlaying = true },
+                            onOpenArtist = { artist -> vm.openArtistProfile(artist) }
                         )
                         2 -> LibraryScreen(
                             vm = vm,
                             onOpenPlayer = { showNowPlaying = true },
-                            onOpenStats = { showListeningStats = true },
-                            onOpenWrappedStory = { showWrappedStory = true }
+                            onOpenStats = { showListeningStats = true }
                         )
                         3 -> SettingsScreen(vm = vm)
                     }
@@ -344,18 +347,14 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
             WrappedStatsScreen(
                 vm = vm,
                 onBack = { showListeningStats = false },
-                onOpenPlayer = { showNowPlaying = true },
-                onOpenWrappedStory = {
-                    showListeningStats = false
-                    showWrappedStory = true
-                }
+                onOpenPlayer = { showNowPlaying = true }
             )
         }
 
-        if (showWrappedStory) {
-            SpotifyWrappedStoryScreen(
+        if (openedArtistProfile != null) {
+            ArtistProfileScreen(
                 vm = vm,
-                onClose = { showWrappedStory = false },
+                onBack = { vm.closeArtistProfile() },
                 onOpenPlayer = { showNowPlaying = true }
             )
         }
@@ -363,11 +362,19 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
         if (showNowPlaying && playerState.currentSong != null) {
             NowPlayingSheet(
                 vm = vm,
-                onDismiss = { showNowPlaying = false }
+                onDismiss = { showNowPlaying = false },
+                onOpenArtist = { artist -> vm.openArtistProfile(artist) }
             )
         }
 
-        if (!showSplash && availableUpdate != null) {
+        if (!showSplash && !isVaultUnlocked && vm.hasVaultPin()) {
+            VaultLockOverlay(
+                onVerifyPin = { pin -> vm.verifyVaultPin(pin) },
+                onUnlocked = { isVaultUnlocked = true }
+            )
+        }
+
+        if (!showSplash && isVaultUnlocked && availableUpdate != null) {
             val info = availableUpdate!!
             val sizeMb = if (info.sizeBytes > 0) {
                 String.format(" • %.2f MB", info.sizeBytes / (1024.0 * 1024.0))
