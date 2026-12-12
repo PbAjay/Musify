@@ -83,13 +83,13 @@ fun VaultLockOverlay(
                 .border(1.5.dp, MusifyAccent.copy(alpha = 0.65f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Rounded.Lock, contentDescription = "Vault Locked", tint = MusifyEmerald, modifier = Modifier.size(30.dp))
+            Icon(Icons.Rounded.Lock, contentDescription = "Locked", tint = MusifyEmerald, modifier = Modifier.size(30.dp))
         }
         Spacer(Modifier.height(16.dp))
-        Text("Musify Encrypted Vault", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
+        Text("Musify", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
         Spacer(Modifier.height(4.dp))
         Text(
-            text = if (wrongAttempt) "Incorrect PIN • Try again" else "Enter your 4-digit Vault PIN",
+            text = if (wrongAttempt) "Incorrect PIN • Try again" else "Enter your 4-digit PIN",
             color = if (wrongAttempt) MusifyMagenta else MusifyTextMuted,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold
