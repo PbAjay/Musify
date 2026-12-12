@@ -398,7 +398,7 @@ fun DownloadQualityPickerSheet(
                 )
             }
             Text(
-                text = "${song.title} • Saves to Music/Musify for offline playback",
+                text = "${song.title} • AES-256 Encrypted Vault (hidden from file managers)",
                 color = MusifyTextMuted,
                 fontSize = 12.sp,
                 maxLines = 1,
