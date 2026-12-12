@@ -1,0 +1,152 @@
+name: Build & Release Musify APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: musify-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    name: Build Musify APK & Publish Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      APK_NAME: Musify-By-Ajay-Rajesh.apk
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Set up Gradle 8.10.2
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Read version from app/build.gradle.kts
+        id: version
+        run: |
+          VER_NAME=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
+          VER_CODE=$(grep -m1 'versionCode' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/')
+          {
+            echo "name=${VER_NAME}"
+            echo "code=${VER_CODE}"
+            echo "tag=v${VER_NAME}+${VER_CODE}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check whether this version is already released
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Release $TAG already exists. Bump versionName/versionCode to publish a new one."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Decode release keystore
+        id: keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.MUSIFY_KEYSTORE_BASE64 }}
+        run: |
+          CLEAN_B64=$(printf '%s' "$KEYSTORE_B64" | tr -d ' \n\r\t')
+          if [ -n "$CLEAN_B64" ] && printf '%s' "$CLEAN_B64" | base64 -d > app/musify-release.jks 2>/dev/null && [ -s app/musify-release.jks ]; then
+            echo "has_keystore=true" >> "$GITHUB_OUTPUT"
+          else
+            rm -f app/musify-release.jks
+            echo "has_keystore=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build APK
+        env:
+          MUSIFY_KEYSTORE_PASSWORD: ${{ secrets.MUSIFY_KEYSTORE_PASSWORD }}
+          MUSIFY_KEY_ALIAS: ${{ secrets.MUSIFY_KEY_ALIAS }}
+          MUSIFY_KEY_PASSWORD: ${{ secrets.MUSIFY_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.keystore.outputs.has_keystore }}" = "true" ]; then
+            VARIANT=release
+          else
+            echo "::warning::No release keystore configured. Building a debug APK (not published)."
+            VARIANT=debug
+          fi
+          gradle "assemble${VARIANT^}" --no-daemon --stacktrace
+          mkdir -p release-output
+          cp "app/build/outputs/apk/${VARIANT}/app-${VARIANT}.apk" "release-output/${APK_NAME}"
+          echo "VARIANT=${VARIANT}" >> "$GITHUB_ENV"
+
+      - name: Prepare release notes
+        id: notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          APK_BYTES=$(wc -c < "release-output/${APK_NAME}" | tr -d ' ')
+          APK_MB=$(awk "BEGIN {printf \"%.2f\", ${APK_BYTES} / 1048576}")
+          PREV_TAG=$(gh release view --json tagName -q .tagName 2>/dev/null || true)
+          if [ -n "$PREV_TAG" ] && git rev-parse -q --verify "refs/tags/${PREV_TAG}" > /dev/null; then
+            COMMITS=$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:'- %s' | head -n 20)
+          else
+            COMMITS=$(git log -n 10 --no-merges --pretty=format:'- %s')
+          fi
+          [ -z "$COMMITS" ] && COMMITS="- Performance and stability improvements"
+          {
+            echo "title=Musify v${{ steps.version.outputs.name }} (${APK_MB} MB)"
+            echo "notes<<NOTES_EOF"
+            echo "What's new in Musify v${{ steps.version.outputs.name }}:"
+            echo "$COMMITS"
+            echo "NOTES_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APK_NAME }}
+          path: release-output/${{ env.APK_NAME }}
+          retention-days: 30
+
+      - name: Publish GitHub Release (source for in-app updater)
+        if: steps.keystore.outputs.has_keystore == 'true' && steps.existing.outputs.exists == 'false'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: ${{ steps.notes.outputs.title }}
+          body: ${{ steps.notes.outputs.notes }}
+          files: release-output/${{ env.APK_NAME }}
+          draft: false
+          prerelease: false
+          make_latest: true
+
+      - name: Write job summary
+        if: always()
+        run: |
+          {
+            echo "### Musify build"
+            echo "- Version: \`${{ steps.version.outputs.tag }}\`"
+            echo "- Variant: \`${VARIANT:-unknown}\`"
+            if [ "${{ steps.keystore.outputs.has_keystore }}" != "true" ]; then
+              echo "- Release **not** published: keystore secret missing. Debug APKs have a different signature and would break in-app updates."
+            elif [ "${{ steps.existing.outputs.exists }}" = "true" ]; then
+              echo "- Release **not** published: this version already exists. Bump versionCode and versionName."
+            else
+              echo "- Published to GitHub Releases."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
