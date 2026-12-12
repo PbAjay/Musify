@@ -98,7 +98,27 @@ jobs:
             echo "Gradle wrapper not found; using installed Gradle 8.10.2."
             GRADLE_CMD="gradle"
           fi
-          $GRADLE_CMD "assemble${VARIANT^}" --no-daemon --stacktrace
+          # Retry only for network/repository hiccups (e.g. Maven Central HTTP 429),
+          # never for real compile errors.
+          for ATTEMPT in 1 2 3; do
+            set +e
+            $GRADLE_CMD "assemble${VARIANT^}" --no-daemon --console=plain \
+              -Dorg.gradle.internal.repository.max.retries=6 \
+              -Dorg.gradle.internal.repository.initial.backoff=2000 2>&1 | tee build.log
+            STATUS=${PIPESTATUS[0]}
+            set -e
+            [ "$STATUS" -eq 0 ] && break
+            if grep -qE "Received status code (429|5[0-9][0-9])|Could not (GET|HEAD|resolve)|Read timed out|Connection reset" build.log \
+               && ! grep -qE "^e: " build.log && [ "$ATTEMPT" -lt 3 ]; then
+              echo "::warning::Dependency download failed (attempt $ATTEMPT/3). Retrying in $((ATTEMPT * 60))s..."
+              sleep $((ATTEMPT * 60))
+            else
+              echo "::group::Kotlin / Gradle errors"
+              grep -E "^e: |What went wrong" -A3 build.log | head -n 80 || true
+              echo "::endgroup::"
+              exit "$STATUS"
+            fi
+          done
           mkdir -p release-output
           cp "app/build/outputs/apk/${VARIANT}/app-${VARIANT}.apk" "release-output/${APK_NAME}"
           echo "VARIANT=${VARIANT}" >> "$GITHUB_ENV"
