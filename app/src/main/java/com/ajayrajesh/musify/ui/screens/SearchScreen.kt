@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.ajayrajesh.musify.model.Song
+import com.ajayrajesh.musify.ui.components.SongThreeDotSheets
 import com.ajayrajesh.musify.ui.components.formatTime
 import com.ajayrajesh.musify.ui.theme.MusifyAccent
 import com.ajayrajesh.musify.ui.theme.MusifyBackground
@@ -638,132 +639,11 @@ fun SearchScreen(
         }
     }
 
-    val targetSong = menuSong
-    if (targetSong != null) {
-        val isLiked = likedSongs.any { it.id == targetSong.id }
-        ModalBottomSheet(
-            onDismissRequest = { menuSong = null },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = MusifySurface
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 18.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 10.dp)) {
-                    AsyncImage(
-                        model = targetSong.thumbnailUrl,
-                        contentDescription = targetSong.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).background(MusifySurfaceElevated)
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(targetSong.title, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(targetSong.artist, color = MusifyTextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable {
-                            vm.toggleLike(targetSong)
-                            menuSong = null
-                        }
-                        .padding(vertical = 12.dp, horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        contentDescription = null,
-                        tint = if (isLiked) MusifyEmerald else Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(Modifier.width(14.dp))
-                    Text(
-                        if (isLiked) "Remove from Liked Songs" else "Like song",
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable {
-                            playlistPickerSong = targetSong
-                            menuSong = null
-                        }
-                        .padding(vertical = 12.dp, horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Rounded.PlaylistAdd, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
-                    Spacer(Modifier.width(14.dp))
-                    Text("Add to playlist", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable {
-                            vm.addSongToQueue(targetSong, playNext = false)
-                            menuSong = null
-                        }
-                        .padding(vertical = 12.dp, horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Rounded.QueueMusic, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
-                    Spacer(Modifier.width(14.dp))
-                    Text("Add to queue", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                }
-                Spacer(Modifier.height(12.dp))
-            }
-        }
-    }
-
-    val pickerSong = playlistPickerSong
-    if (pickerSong != null) {
-        AlertDialog(
-            onDismissRequest = { playlistPickerSong = null },
-            containerColor = MusifySurface,
-            title = { Text("Add to Playlist", color = Color.White, fontWeight = FontWeight.Bold) },
-            text = {
-                if (playlists.isEmpty()) {
-                    Text("No playlists yet. Create one in Library first.", color = MusifyTextMuted)
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        playlists.forEach { pl ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        vm.addSongToPlaylist(pl.id, pickerSong)
-                                        playlistPickerSong = null
-                                    }
-                                    .padding(10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(pl.name, color = Color.White, fontWeight = FontWeight.Medium)
-                                Text("${pl.songs.size} songs", color = MusifyTextMuted, fontSize = 12.sp)
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { playlistPickerSong = null }) {
-                    Text("Close", color = MusifyAccent)
-                }
-            }
-        )
-    }
+    SongThreeDotSheets(
+        song = menuSong,
+        vm = vm,
+        onDismiss = { menuSong = null }
+    )
 }
 
 @Composable
