@@ -89,6 +89,8 @@ fun HomeScreen(
     val isLoading by vm.isLoadingHome.collectAsState()
     val mixCoverMap by vm.mixCoverMap.collectAsState()
     val personalMixes by vm.personalMixes.collectAsState()
+    val artistRadios by vm.artistRadios.collectAsState()
+    val artistImageMap by vm.artistImageMap.collectAsState()
     val openedStation by vm.openedStation.collectAsState()
     val stationSongs by vm.stationSongs.collectAsState()
     val isLoadingStation by vm.isLoadingStation.collectAsState()
@@ -96,7 +98,7 @@ fun HomeScreen(
     val history by vm.history.collectAsState()
     val wrappedSnapshot by vm.wrappedSnapshot.collectAsState()
 
-    val filterPills = listOf("All", "Wrapped", "Today's AI", "Moods", "Tamil", "Malayalam", "Vibe", "Global", "Classics", "Hindi")
+    val filterPills = listOf("All", "Artist Radio", "Wrapped", "Today's AI", "Moods", "Tamil", "Malayalam", "Vibe", "Global", "Classics", "Hindi")
     var selectedFilter by remember { mutableStateOf("All") }
 
     val recentSongs = remember(history) {
@@ -373,6 +375,44 @@ fun HomeScreen(
             }
         }
 
+        // Dedicated Artist Radio Section (strict artist tracks + real artist portrait photos)
+        if (artistRadios.isNotEmpty() && (selectedFilter == "All" || selectedFilter == "Artist Radio")) {
+            item {
+                Column(modifier = Modifier.padding(bottom = 22.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        Text(
+                            text = "Artist Radio",
+                            color = Color.White,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = "Pure artist-only radio • Anirudh, A.R. Rahman & your top artists",
+                            color = MusifyTextMuted,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Spacer(Modifier.height(11.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(artistRadios, key = { it.id }) { radio ->
+                            val portrait = artistImageMap[radio.artistName.lowercase()]
+                                ?.takeIf { it.isNotBlank() }
+                                ?: radio.artistImageUrl.takeIf { it.isNotBlank() }
+                            StationRadioCard(
+                                preset = radio,
+                                badgeText = "ARTIST",
+                                coverUrl = portrait,
+                                onClick = { vm.openMixPreset(radio) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Dedicated Mood Playlists Section
         if (selectedFilter == "All" || selectedFilter == "Moods") {
             item {
@@ -408,7 +448,7 @@ fun HomeScreen(
             }
         }
 
-        if (selectedFilter != "Today's AI" && selectedFilter != "Moods") {
+        if (selectedFilter != "Today's AI" && selectedFilter != "Moods" && selectedFilter != "Artist Radio") {
             item {
                 Column(modifier = Modifier.padding(bottom = 22.dp)) {
                     Column(modifier = Modifier.padding(horizontal = 16.dp)) {
