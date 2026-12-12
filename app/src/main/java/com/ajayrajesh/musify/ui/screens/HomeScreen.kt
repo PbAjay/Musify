@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
@@ -69,6 +70,7 @@ import coil.compose.AsyncImage
 import com.ajayrajesh.musify.R
 import com.ajayrajesh.musify.model.MixPreset
 import com.ajayrajesh.musify.model.Song
+import com.ajayrajesh.musify.ui.components.SongThreeDotSheets
 import com.ajayrajesh.musify.ui.theme.MusifyAccent
 import com.ajayrajesh.musify.ui.theme.MusifyBackground
 import com.ajayrajesh.musify.ui.theme.MusifyEmerald
@@ -100,6 +102,7 @@ fun HomeScreen(
 
     val filterPills = listOf("All", "Artist Radio", "Wrapped", "Today's AI", "Moods", "Tamil", "Malayalam", "Vibe", "Global", "Classics", "Hindi")
     var selectedFilter by remember { mutableStateOf("All") }
+    var menuSong by remember { mutableStateOf<Song?>(null) }
 
     val recentSongs = remember(history) {
         history.map { it.song }.distinctBy { it.id }.take(6)
@@ -499,6 +502,7 @@ fun HomeScreen(
                         items(section.songs) { song ->
                             AlbumTrackCard(
                                 song = song,
+                                onMoreClick = { menuSong = song },
                                 onClick = {
                                     vm.playSong(song, section.songs, contextLabel = section.title, lockToPlaylist = true)
                                     onOpenPlayer()
@@ -634,12 +638,13 @@ fun HomeScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = "Play",
-                                    tint = MusifyEmerald,
-                                    modifier = Modifier.size(22.dp)
-                                )
+                                IconButton(onClick = { menuSong = song }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MoreVert,
+                                        contentDescription = "More options",
+                                        tint = MusifyTextMuted
+                                    )
+                                }
                             }
                         }
                     }
@@ -647,6 +652,12 @@ fun HomeScreen(
             }
         }
     }
+
+    SongThreeDotSheets(
+        song = menuSong,
+        vm = vm,
+        onDismiss = { menuSong = null }
+    )
 }
 
 @Composable
@@ -754,7 +765,7 @@ private fun StationRadioCard(
 }
 
 @Composable
-private fun AlbumTrackCard(song: Song, onClick: () -> Unit) {
+private fun AlbumTrackCard(song: Song, onMoreClick: () -> Unit = {}, onClick: () -> Unit) {
     Column(modifier = Modifier.width(146.dp).clickable { onClick() }) {
         AsyncImage(
             model = song.thumbnailUrl,
@@ -763,8 +774,23 @@ private fun AlbumTrackCard(song: Song, onClick: () -> Unit) {
             modifier = Modifier.size(146.dp).clip(RoundedCornerShape(12.dp)).background(MusifySurface)
         )
         Spacer(Modifier.height(8.dp))
-        Text(song.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(song.artist, color = MusifyTextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(song.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(song.artist, color = MusifyTextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            IconButton(
+                onClick = onMoreClick,
+                modifier = Modifier.size(28.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = "More options",
+                    tint = MusifyTextMuted,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
     }
 }
 
