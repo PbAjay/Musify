@@ -413,15 +413,6 @@ fun NowPlayingSheet(
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    val fxOn = audioFx.preset != AudioFxPreset.ORIGINAL
-                    IconButton(onClick = { modal = NowPlayingModal.FX_STUDIO }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = "Live FX Studio",
-                            tint = if (fxOn) MusifyEmerald else Color.White.copy(0.78f),
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
                     IconButton(onClick = { vm.toggleAiUpcomingMode() }) {
                         Icon(
                             imageVector = if (aiUpcomingMode) Icons.Rounded.AutoAwesome else Icons.Rounded.LowPriority,
@@ -456,7 +447,6 @@ fun NowPlayingSheet(
                 HorizontalDivider(color = Color.White.copy(0.1f))
                 Spacer(Modifier.height(6.dp))
                 SheetActionRow(Icons.Rounded.Download, "Download audio", "AES-256 Encrypted Vault • Lossless 24-bit/44.1kHz FLAC") { modal = NowPlayingModal.DOWNLOAD_QUALITY }
-                SheetActionRow(Icons.Rounded.Tune, "Live Audio FX Studio", "Slowed + Reverb, 8D Orbital, Nightcore & Lo-Fi Tape") { modal = NowPlayingModal.FX_STUDIO }
                 SheetActionRow(Icons.Rounded.Person, "Go to artist", track.artist) {
                     modal = NowPlayingModal.NONE
                     onDismiss()
@@ -471,110 +461,6 @@ fun NowPlayingSheet(
                 ) { vm.cycleRepeatMode(); modal = NowPlayingModal.NONE }
                 SheetActionRow(Icons.Rounded.Timer, "Sleep timer", "Auto-pause playback") { modal = NowPlayingModal.TIMER }
                 SheetActionRow(Icons.Rounded.Info, "Song credits & audio info", "Composer, lyricist, codec & bitrate") { modal = NowPlayingModal.CREDITS }
-                Spacer(Modifier.height(14.dp))
-            }
-        }
-    }
-
-    if (modal == NowPlayingModal.FX_STUDIO) {
-        ModalBottomSheet(
-            onDismissRequest = { modal = NowPlayingModal.NONE },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = MusifySurface
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Tune, contentDescription = null, tint = MusifyEmerald, modifier = Modifier.size(22.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Live Audio FX Studio", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Black)
-                    }
-                    TextButton(onClick = { vm.applyAudioFxPreset(AudioFxPreset.ORIGINAL) }) {
-                        Text("Reset", color = MusifyMagenta, fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                val presets = AudioFxPreset.entries.filter { it != AudioFxPreset.CUSTOM }
-                presets.chunked(2).forEach { pair ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        pair.forEach { preset ->
-                            val selected = audioFx.preset == preset
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(if (selected) MusifyAccent.copy(alpha = 0.28f) else MusifySurfaceElevated)
-                                    .border(
-                                        1.dp,
-                                        if (selected) MusifyEmerald.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.06f),
-                                        RoundedCornerShape(14.dp)
-                                    )
-                                    .clickable { vm.applyAudioFxPreset(preset) }
-                                    .padding(12.dp)
-                            ) {
-                                Text(preset.label, color = if (selected) MusifyEmerald else Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
-                                Text(preset.subtitle, color = MusifyTextMuted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                }
-
-                HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-
-                Text("Speed: ${String.format(Locale.US, "%.2fx", audioFx.speed)}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                Slider(
-                    value = audioFx.speed,
-                    onValueChange = { vm.updateCustomAudioFx(speed = it) },
-                    valueRange = 0.65f..1.50f,
-                    colors = SliderDefaults.colors(thumbColor = MusifyEmerald, activeTrackColor = MusifyEmerald)
-                )
-
-                Text("Pitch: ${String.format(Locale.US, "%.2fx", audioFx.pitch)}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                Slider(
-                    value = audioFx.pitch,
-                    onValueChange = { vm.updateCustomAudioFx(pitch = it) },
-                    valueRange = 0.75f..1.35f,
-                    colors = SliderDefaults.colors(thumbColor = MusifyAccent, activeTrackColor = MusifyAccent)
-                )
-
-                Text("Hall Reverb: ${(audioFx.reverbMix * 100).toInt()}%", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                Slider(
-                    value = audioFx.reverbMix,
-                    onValueChange = { vm.updateCustomAudioFx(reverbMix = it) },
-                    valueRange = 0f..0.85f,
-                    colors = SliderDefaults.colors(thumbColor = MusifyMagenta, activeTrackColor = MusifyMagenta)
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text("8D Orbital 360° Rotation", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        Text("Best with TWS Earbuds or Headphones", color = MusifyTextMuted, fontSize = 11.sp)
-                    }
-                    Switch(
-                        checked = audioFx.orbital8D,
-                        onCheckedChange = { vm.updateCustomAudioFx(orbital8D = it) },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = MusifyEmerald)
-                    )
-                }
-
                 Spacer(Modifier.height(14.dp))
             }
         }
