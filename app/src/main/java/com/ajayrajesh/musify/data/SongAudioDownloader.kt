@@ -36,7 +36,7 @@ import javax.crypto.spec.SecretKeySpec
  * Fully encrypted offline downloader (Spotify / Apple Music vault model).
  *
  * - Every download is stored ONLY inside Musify's private AES-256-CTR + HMAC-SHA256 vault
- *   (filesDir/encrypted_vault/*.msfy) — never exposed in Internal storage > Music > Musify.
+ *   (filesDir/encrypted_vault/<id>.msfy) — never exposed in Internal storage > Music > Musify.
  * - For Lossless quality, audio is decoded via native Android MediaCodec, mastered through
  *   Musify's 64-bit MusifyMasterRack non-EQ DSP, resampled to 44.1 kHz, dithered to 24-bit,
  *   and encoded into genuine RFC 9639 24-bit/44.1kHz FLAC directly inside the AES-256 vault.
