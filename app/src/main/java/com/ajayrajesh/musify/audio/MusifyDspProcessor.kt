@@ -6,7 +6,8 @@ import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import com.ajayrajesh.musify.audio.engine.MusifyMasterRack
-import com.ajayrajesh.musify.audio.engine.NeuralAudioMasterStage
+import com.ajayrajesh.musify.audio.engine.MusifyAiRestorationEngine
+import com.ajayrajesh.musify.model.AudioQuality
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicReference
@@ -35,9 +36,13 @@ class DspParams(
     val noiseShaping: Boolean = true,
     val fxReverbMix: Float = 0f,
     val fxOrbital8D: Boolean = false,
+    val fxOrbitalSpeakerFlow: Boolean = false,
+    val fxOrbitalSpeedHz: Float = 0.16f,
+    val fxSpatialDimension: Int = 8,
     val fxLofiWarmth: Float = 0f,
     val aiIntensity: Float = 0.85f,
-    val normalizeLoudness: Boolean = true
+    val normalizeLoudness: Boolean = true,
+    val qualityTier: AudioQuality = AudioQuality.LOSSLESS_DAC
 ) {
     companion object {
         val BYPASS = DspParams(
@@ -62,9 +67,13 @@ class DspParams(
             noiseShaping = true,
             fxReverbMix = 0f,
             fxOrbital8D = false,
+            fxOrbitalSpeakerFlow = false,
+            fxOrbitalSpeedHz = 0.16f,
+            fxSpatialDimension = 8,
             fxLofiWarmth = 0f,
             aiIntensity = 0f,
-            normalizeLoudness = false
+            normalizeLoudness = false,
+            qualityTier = AudioQuality.HIGH
         )
     }
 }
@@ -85,7 +94,7 @@ class MusifyDspProcessor : BaseAudioProcessor() {
     private var channels: Int = 2
     private var floatInput: Boolean = false
 
-    val neuralMaster = NeuralAudioMasterStage()
+    val neuralMaster = MusifyAiRestorationEngine()
     private val rack = MusifyMasterRack()
     private val frame = DoubleArray(2)
     private var preGain: Double = 1.0
@@ -237,6 +246,7 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         preGain = 10.0.pow(params.preGainDb.toDouble() / 20.0)
         neuralMaster.setMasterConfig(
             enabled = params.enabled && params.aiIntensity > 0.01f,
+            qualityTier = params.qualityTier,
             aiIntensity = params.aiIntensity,
             bassBias = params.bassAmount,
             airBias = params.exciterAmount,
