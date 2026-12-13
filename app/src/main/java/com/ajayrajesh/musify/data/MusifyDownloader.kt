@@ -16,6 +16,7 @@ class MusifyDownloader private constructor() : Downloader() {
         .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
         .followRedirects(true)
+        .retryOnConnectionFailure(true)
         .build()
 
     @Throws(IOException::class, ReCaptchaException::class)
@@ -31,6 +32,11 @@ class MusifyDownloader private constructor() : Downloader() {
             .method(httpMethod, requestBody)
             .url(url)
             .addHeader("User-Agent", USER_AGENT)
+            .addHeader("Accept-Language", "en-US,en;q=0.9")
+
+        if (url.contains("youtube.com", ignoreCase = true) || url.contains("youtu.be", ignoreCase = true)) {
+            requestBuilder.addHeader("Cookie", "CONSENT=YES+cb.20240101-00-p0.en+FX+999; SOCS=CAI")
+        }
 
         for ((headerName, headerValues) in headers) {
             requestBuilder.removeHeader(headerName)
@@ -39,27 +45,27 @@ class MusifyDownloader private constructor() : Downloader() {
             }
         }
 
-        val response = client.newCall(requestBuilder.build()).execute()
-        if (response.code == 429) {
-            response.close()
-            throw ReCaptchaException("reCaptcha Challenge requested", url)
+        client.newCall(requestBuilder.build()).execute().use { response ->
+            if (response.code == 429) {
+                throw ReCaptchaException("reCaptcha Challenge requested", url)
+            }
+
+            val responseBody = response.body?.string() ?: ""
+            val latestUrl = response.request.url.toString()
+
+            return Response(
+                response.code,
+                response.message,
+                response.headers.toMultimap(),
+                responseBody,
+                latestUrl
+            )
         }
-
-        val responseBody = response.body?.string() ?: ""
-        val latestUrl = response.request.url.toString()
-
-        return Response(
-            response.code,
-            response.message,
-            response.headers.toMultimap(),
-            responseBody,
-            latestUrl
-        )
     }
 
     companion object {
         private const val USER_AGENT =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:131.0) Gecko/20100101 Firefox/131.0"
 
         val instance: MusifyDownloader by lazy { MusifyDownloader() }
     }
