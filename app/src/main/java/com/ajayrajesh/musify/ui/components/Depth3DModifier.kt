@@ -23,13 +23,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-/**
- * Reusable 3D depth modifiers and tactile elevated surfaces for Musify.
- *
- * Uses Compose `graphicsLayer` with `cameraDistance` perspective, specular rim highlights,
- * and spring-animated press/tilt depression so cards, chips, and sheets feel physically layered
- * while keeping scroll physics and touch targets responsive on Android.
- */
 fun Modifier.depth3DSurface(
     shape: Shape = RoundedCornerShape(16.dp),
     elevation: Dp = 8.dp,
