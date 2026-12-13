@@ -70,19 +70,19 @@ fun MiniPlayer(
 ) {
     var dragAccum by remember { mutableFloatStateOf(0f) }
 
-    Column(
+        Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 10.dp, vertical = 4.dp)
             .depth3DSurface(
                 shape = RoundedCornerShape(18.dp),
                 elevation = 10.dp,
-                rimColor = Color.White.copy(alpha = 0.18f)
+                rimColor = MusifyAccent.copy(alpha = 0.42f)
             )
             .clip(RoundedCornerShape(18.dp))
             .background(
                 Brush.horizontalGradient(
-                    colors = listOf(Color(0xFF23163D), Color(0xFF171626), Color(0xFF141824))
+                    colors = listOf(Color(0xFF230E45), Color(0xFF130B24), Color(0xFF0E081C))
                 )
             )
             .pointerInput(song.id) {
