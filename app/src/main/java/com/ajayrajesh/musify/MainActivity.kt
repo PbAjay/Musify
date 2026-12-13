@@ -15,6 +15,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,21 +34,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -60,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -82,11 +86,14 @@ import com.ajayrajesh.musify.ui.screens.SettingsScreen
 import com.ajayrajesh.musify.ui.screens.WrappedStatsScreen
 import com.ajayrajesh.musify.ui.theme.MusifyAccent
 import com.ajayrajesh.musify.ui.theme.MusifyBackground
+import com.ajayrajesh.musify.ui.theme.MusifyCardBorder
 import com.ajayrajesh.musify.ui.theme.MusifyEmerald
 import com.ajayrajesh.musify.ui.theme.MusifyMagenta
 import com.ajayrajesh.musify.ui.theme.MusifySurface
+import com.ajayrajesh.musify.ui.theme.MusifySurfaceElevated
 import com.ajayrajesh.musify.ui.theme.MusifyTextMuted
 import com.ajayrajesh.musify.ui.theme.MusifyTheme
+import com.ajayrajesh.musify.ui.theme.MusifyVioletGlow
 import com.ajayrajesh.musify.viewmodel.MusifyViewModel
 import kotlinx.coroutines.delay
 
@@ -192,7 +199,7 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
     val tabs = remember {
         listOf(
             NavTab("Home", Icons.Rounded.Home),
-            NavTab("Search", Icons.Rounded.Search),
+            NavTab("Explore", Icons.Rounded.Explore),
             NavTab("Library", Icons.Rounded.LibraryMusic),
             NavTab("Settings", Icons.Rounded.Settings)
         )
@@ -205,11 +212,28 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
     ) {
         Scaffold(
             containerColor = MusifyBackground,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
+            snackbarHost = {
+                SnackbarHost(hostState = snackbarHostState) { data ->
+                    Snackbar(
+                        snackbarData = data,
+                        containerColor = MusifySurfaceElevated,
+                        contentColor = Color.White,
+                        actionColor = MusifyVioletGlow,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .border(1.dp, MusifyCardBorder, RoundedCornerShape(14.dp))
+                    )
+                }
+            },
             bottomBar = {
                 Column(
                     modifier = Modifier
-                        .background(Color(0xF50B0B12))
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xF00A0716), Color(0xFF06040D))
+                            )
+                        )
                         .navigationBarsPadding()
                 ) {
                     if (downloadingTitle != null) {
@@ -217,12 +241,13 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 4.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(12.dp))
                                 .background(MusifySurface)
+                                .border(1.dp, MusifyCardBorder, RoundedCornerShape(12.dp))
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.Download, contentDescription = null, tint = MusifyEmerald, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.Download, contentDescription = null, tint = MusifyVioletGlow, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text(
                                     text = "Downloading ${downloadingTitle.orEmpty()} (${(songDownloadProgress * 100).toInt()}%)",
@@ -243,7 +268,7 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
                             Spacer(Modifier.height(4.dp))
                             LinearProgressIndicator(
                                 progress = { songDownloadProgress },
-                                color = MusifyEmerald,
+                                color = MusifyAccent,
                                 trackColor = Color.White.copy(alpha = 0.14f),
                                 modifier = Modifier.fillMaxWidth().height(3.dp)
                             )
@@ -271,35 +296,61 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
                         }
                     }
 
-                    NavigationBar(
-                        containerColor = Color.Transparent,
-                        tonalElevation = 0.dp
+                    HorizontalDivider(color = MusifyAccent.copy(alpha = 0.16f), thickness = 0.8.dp)
+
+                    // Obsidian Neon-Violet Bottom Bar with Glowing Active Underline
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceAround,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         tabs.forEachIndexed { index, tab ->
                             val selected = selectedTab == index
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = {
-                                    showListeningStats = false
-                                    vm.closeArtistProfile()
-                                    selectedTab = index
-                                },
-                                icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                label = {
-                                    Text(
-                                        text = tab.label,
-                                        fontSize = 11.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                    )
-                                },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = Color.White,
-                                    selectedTextColor = Color.White,
-                                    unselectedIconColor = MusifyTextMuted,
-                                    unselectedTextColor = MusifyTextMuted,
-                                    indicatorColor = MusifyAccent.copy(alpha = 0.24f)
+                            val interaction = remember { MutableInteractionSource() }
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable(
+                                        interactionSource = interaction,
+                                        indication = null
+                                    ) {
+                                        showListeningStats = false
+                                        vm.closeArtistProfile()
+                                        selectedTab = index
+                                    }
+                                    .padding(vertical = 2.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = tab.label,
+                                    tint = if (selected) MusifyVioletGlow else MusifyTextMuted,
+                                    modifier = Modifier.size(25.dp)
                                 )
-                            )
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    text = tab.label,
+                                    color = if (selected) MusifyVioletGlow else MusifyTextMuted,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                                Spacer(Modifier.height(5.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .width(if (selected) 36.dp else 0.dp)
+                                        .height(3.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(
+                                            if (selected) {
+                                                Brush.horizontalGradient(listOf(MusifyAccent, MusifyMagenta))
+                                            } else {
+                                                Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
+                                            }
+                                        )
+                                )
+                            }
                         }
                     }
                 }
@@ -316,7 +367,14 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
                             vm = vm,
                             onOpenPlayer = { showNowPlaying = true },
                             onOpenStats = { showListeningStats = true },
-                            onOpenArtist = { artist -> vm.openArtistProfile(artist) }
+                            onOpenArtist = { artist -> vm.openArtistProfile(artist) },
+                            onOpenExplore = { query ->
+                                if (query != null) {
+                                    vm.executeSearch(query)
+                                }
+                                selectedTab = 1
+                            },
+                            onOpenSettings = { selectedTab = 3 }
                         )
                         1 -> SearchScreen(
                             vm = vm,
@@ -399,7 +457,7 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
                     Column {
                         Text(
                             text = "Direct GitHub APK$sizeMb",
-                            color = MusifyEmerald,
+                            color = MusifyVioletGlow,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 13.sp
                         )
