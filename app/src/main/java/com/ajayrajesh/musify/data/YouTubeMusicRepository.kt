@@ -18,14 +18,15 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.playlist.PlaylistInfo
 import org.schabi.newpipe.extractor.search.SearchInfo
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
 import org.schabi.newpipe.extractor.stream.AudioStream
-import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -35,7 +36,8 @@ class YouTubeMusicRepository {
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .followRedirects(true)
         .build()
 
     private class StreamBundle(
@@ -55,6 +57,14 @@ class YouTubeMusicRepository {
     private val prefetchGate = Semaphore(2)
     private val artistPortraitCache = ConcurrentHashMap<String, String>()
 
+    private fun ensureExtractorReady() {
+        if (NewPipe.getDownloader() == null) {
+            throw IllegalStateException(
+                "NewPipe downloader is not initialized. Call NewPipe.init(MusifyHttpDownloader) in MusifyApp.onCreate()."
+            )
+        }
+    }
+
     suspend fun searchMusicOnly(
         rawQuery: String,
         optionalApiKey: String = ""
@@ -67,7 +77,9 @@ class YouTubeMusicRepository {
             return@withContext if (direct != null) listOf(direct) else emptyList()
         }
 
+        ensureExtractorReady()
         val songs = mutableListOf<Song>()
+        var lastError: Throwable? = null
 
         try {
             val service = ServiceList.YouTube
@@ -79,71 +91,75 @@ class YouTubeMusicRepository {
             val searchInfo = SearchInfo.getInfo(service, qh)
             val items = searchInfo.relatedItems
                 .filterIsInstance<StreamInfoItem>()
-                .filter { it.duration in 45..900 }
-                .map { item -> item.toSong(query) }
+                .filter { it.duration in 20..1800 }
+                .map { it.toSong(query) }
             songs.addAll(items)
-        } catch (_: Exception) {
-        }
-
-        if (songs.isEmpty() && optionalApiKey.isNotBlank()) {
-            songs.addAll(searchViaYouTubeDataApi(query, optionalApiKey))
+        } catch (e: Throwable) {
+            lastError = e
         }
 
         if (songs.isEmpty()) {
             try {
                 val service = ServiceList.YouTube
                 val qh = service.searchQHFactory.fromQuery(
-                    "$query official audio",
+                    query,
                     listOf(YoutubeSearchQueryHandlerFactory.MUSIC_VIDEOS),
                     ""
                 )
                 val searchInfo = SearchInfo.getInfo(service, qh)
                 val items = searchInfo.relatedItems
                     .filterIsInstance<StreamInfoItem>()
-                    .filter { it.duration in 50..720 }
-                    .map { item -> item.toSong(query) }
+                    .filter { it.duration in 20..1800 }
+                    .map { it.toSong(query) }
                 songs.addAll(items)
-            } catch (_: Exception) {
+            } catch (e: Throwable) {
+                lastError = e
             }
         }
 
-        songs.distinctBy { it.id }
+        if (songs.isEmpty() && optionalApiKey.isNotBlank()) {
+            songs.addAll(searchViaYouTubeDataApi(query, optionalApiKey))
+        }
+
+        val unique = songs.distinctBy { it.id }
+        if (unique.isEmpty() && lastError != null) {
+            throw IOException("Search extraction failed for '$query': ${lastError.message}", lastError)
+        }
+        unique
     }
 
     private fun searchViaYouTubeDataApi(query: String, apiKey: String): List<Song> {
-        return try {
-            val encoded = URLEncoder.encode(query, "UTF-8")
-            val url = "https://www.googleapis.com/youtube/v3/search" +
-                "?part=snippet&type=video&videoCategoryId=10&maxResults=30" +
-                "&q=$encoded&key=${URLEncoder.encode(apiKey.trim(), "UTF-8")}"
-            val req = Request.Builder().url(url).get().build()
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return emptyList()
-                val body = resp.body?.string() ?: return emptyList()
-                val root = JsonParser.parseString(body).asJsonObject
-                val items = root.getAsJsonArray("items") ?: return emptyList()
-                items.mapNotNull { el ->
-                    val obj = el.asJsonObject
-                    val videoId = obj.getAsJsonObject("id")?.get("videoId")?.asString ?: return@mapNotNull null
-                    val snippet = obj.getAsJsonObject("snippet") ?: return@mapNotNull null
-                    val title = snippet.get("title")?.asString ?: "Unknown Track"
-                    val channel = cleanArtistName(snippet.get("channelTitle")?.asString ?: "Unknown Artist")
-                    val thumb = snippet.getAsJsonObject("thumbnails")
-                        ?.getAsJsonObject("high")
-                        ?.get("url")?.asString
-                        ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
-                    Song(
-                        id = videoId,
-                        title = cleanTrackTitle(title),
-                        artist = channel,
-                        thumbnailUrl = thumb,
-                        youtubeUrl = "https://www.youtube.com/watch?v=$videoId",
-                        tags = extractTags(title, channel, query)
-                    )
-                }
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val url = "https://www.googleapis.com/youtube/v3/search" +
+            "?part=snippet&type=video&videoCategoryId=10&maxResults=25" +
+            "&q=$encoded&key=${URLEncoder.encode(apiKey.trim(), "UTF-8")}"
+        val req = Request.Builder().url(url).get().build()
+        httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw IOException("YouTube Data API returned HTTP ${resp.code}")
             }
-        } catch (_: Exception) {
-            emptyList()
+            val body = resp.body?.string().orEmpty()
+            val root = JsonParser.parseString(body).asJsonObject
+            val items = root.getAsJsonArray("items") ?: return emptyList()
+            return items.mapNotNull { el ->
+                val obj = el.asJsonObject
+                val videoId = obj.getAsJsonObject("id")?.get("videoId")?.asString ?: return@mapNotNull null
+                val snippet = obj.getAsJsonObject("snippet") ?: return@mapNotNull null
+                val title = snippet.get("title")?.asString ?: "Unknown Track"
+                val channel = cleanArtistName(snippet.get("channelTitle")?.asString ?: "Unknown Artist")
+                val thumb = snippet.getAsJsonObject("thumbnails")
+                    ?.getAsJsonObject("high")
+                    ?.get("url")?.asString
+                    ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+                Song(
+                    id = videoId,
+                    title = cleanTrackTitle(title),
+                    artist = channel,
+                    thumbnailUrl = thumb,
+                    youtubeUrl = "https://www.youtube.com/watch?v=$videoId",
+                    tags = extractTags(title, channel, query)
+                )
+            }
         }
     }
 
@@ -155,7 +171,6 @@ class YouTubeMusicRepository {
         return withContext(Dispatchers.Default) { buildResolved(bundle, quality) }
     }
 
-    /** Forces a fresh stream lookup (bypassing cache) for reliable downloads. */
     suspend fun extractFreshAudioStream(
         song: Song,
         quality: AudioQuality = AudioQuality.LOSSLESS_DAC
@@ -170,7 +185,9 @@ class YouTubeMusicRepository {
         val cached = bundleCache[song.id]
         if (cached != null && isFresh(cached)) return
         repoScope.launch {
-            prefetchGate.withPermit { getBundle(song) }
+            prefetchGate.withPermit {
+                runCatching { getBundle(song) }
+            }
         }
     }
 
@@ -191,10 +208,8 @@ class YouTubeMusicRepository {
             httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@runCatching null
                 val body = resp.body?.string() ?: return@runCatching null
-                val root = JsonParser.parseString(body).asJsonObject
-                val data = root.getAsJsonArray("data") ?: return@runCatching null
+                val data = JsonParser.parseString(body).asJsonObject.getAsJsonArray("data") ?: return@runCatching null
                 if (data.size() == 0) return@runCatching null
-
                 val bestObj = data.mapNotNull { it.takeIf { el -> el.isJsonObject }?.asJsonObject }
                     .firstOrNull { obj ->
                         val n = obj.get("name")?.asString.orEmpty()
@@ -202,7 +217,6 @@ class YouTubeMusicRepository {
                             n.contains(clean, ignoreCase = true) ||
                             clean.contains(n, ignoreCase = true)
                     } ?: data[0].asJsonObject
-
                 listOf("picture_xl", "picture_big", "picture_medium")
                     .firstNotNullOfOrNull { field ->
                         bestObj.get(field)?.asString?.takeIf { u ->
@@ -218,26 +232,22 @@ class YouTubeMusicRepository {
 
     suspend fun fetchLiveSearchSuggestions(prefix: String): List<String> = withContext(Dispatchers.IO) {
         val q = prefix.trim()
-        if (q.isBlank()) return@withContext emptyList<String>()
+        if (q.isBlank()) return@withContext emptyList()
         runCatching {
             val encoded = URLEncoder.encode(q, "UTF-8")
             val url = "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=$encoded"
-            val req = Request.Builder()
-                .url(url)
-                .header("User-Agent", "Mozilla/5.0")
-                .get()
-                .build()
+            val req = Request.Builder().url(url).header("User-Agent", "Mozilla/5.0").get().build()
             httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@runCatching emptyList<String>()
-                val body = resp.body?.string() ?: return@runCatching emptyList<String>()
+                if (!resp.isSuccessful) return@runCatching emptyList()
+                val body = resp.body?.string() ?: return@runCatching emptyList()
                 val arr = JsonParser.parseString(body).asJsonArray
-                if (arr.size() < 2 || !arr[1].isJsonArray) return@runCatching emptyList<String>()
+                if (arr.size() < 2 || !arr[1].isJsonArray) return@runCatching emptyList()
                 arr[1].asJsonArray
                     .mapNotNull { it.asString?.trim()?.takeIf { s -> s.isNotBlank() } }
                     .distinct()
                     .take(8)
             }
-        }.getOrDefault(emptyList<String>())
+        }.getOrDefault(emptyList())
     }
 
     suspend fun searchArtistTracksStrict(
@@ -246,30 +256,19 @@ class YouTubeMusicRepository {
     ): List<Song> = withContext(Dispatchers.IO) {
         val clean = artistName.trim()
         if (clean.isBlank()) return@withContext emptyList()
-
-        val tokens = clean.lowercase()
-            .replace(".", " ")
-            .split(Regex("\\s+"))
-            .filter { it.length >= 2 }
-
-        val queries = listOf(
-            "$clean best hit songs official audio",
-            "$clean top songs"
-        )
+        val tokens = clean.lowercase().replace(".", " ").split(Regex("\\s+")).filter { it.length >= 2 }
         val combined = mutableListOf<Song>()
-        for (q in queries) {
-            combined.addAll(searchMusicOnly(q, optionalApiKey))
+        for (q in listOf("$clean best hit songs official audio", "$clean top songs")) {
+            combined.addAll(runCatching { searchMusicOnly(q, optionalApiKey) }.getOrDefault(emptyList()))
             if (combined.size >= 30) break
         }
         val unique = combined.distinctBy { it.id }
-
         val strictMatches = unique.filter { song ->
             val hay = "${song.artist} ${song.title}".lowercase().replace(".", " ")
             hay.contains(clean.lowercase().replace(".", " ")) ||
                 (tokens.isNotEmpty() && tokens.all { hay.contains(it) }) ||
                 (tokens.size >= 2 && tokens.any { it.length >= 4 && song.artist.lowercase().contains(it) })
         }
-
         if (strictMatches.size >= 5) strictMatches else unique
     }
 
@@ -303,47 +302,42 @@ class YouTubeMusicRepository {
     }
 
     private fun fetchBundle(song: Song): StreamBundle? {
-        return try {
-            val targetUrl = song.youtubeUrl.ifBlank { "https://www.youtube.com/watch?v=${song.id}" }
-            val info = StreamInfo.getInfo(ServiceList.YouTube, targetUrl)
-            val usable = info.audioStreams.filter { it.isUrl && it.content.isNotBlank() }
-            // Plain progressive HTTP streams are what ExoPlayer plays reliably here; DASH/HLS
-            // manifests are only used as a last resort.
-            val valid = usable.filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
-                .ifEmpty { usable }
-            if (valid.isEmpty()) return null
-
-            val related = info.relatedItems
-                .filterIsInstance<StreamInfoItem>()
-                .filter { it.duration in 45..900 }
-                .take(40)
-                .map { it.toSong(song.artist) }
-
-            val bestThumb = info.thumbnails.lastOrNull()?.url?.takeIf { it.isNotBlank() }
-                ?: song.thumbnailUrl.ifBlank { "https://i.ytimg.com/vi/${song.id}/hqdefault.jpg" }
-
-            val enriched = song.copy(
-                title = cleanTrackTitle(info.name ?: song.title),
-                artist = cleanArtistName(info.uploaderName ?: song.artist),
-                durationSec = if (info.duration > 0) info.duration else song.durationSec,
-                thumbnailUrl = bestThumb
-            )
-
-            val bundle = StreamBundle(
-                fetchedAt = System.currentTimeMillis(),
-                song = enriched,
-                streams = valid,
-                description = runCatching { info.description?.content ?: "" }.getOrDefault(""),
-                viewCount = info.viewCount,
-                uploadDate = info.textualUploadDate ?: "Unknown",
-                related = related
-            )
-            bundleCache[song.id] = bundle
-            pruneCache()
-            bundle
-        } catch (_: Exception) {
-            null
+        ensureExtractorReady()
+        val targetUrl = song.youtubeUrl.ifBlank { "https://www.youtube.com/watch?v=${song.id}" }
+        val info = StreamInfo.getInfo(ServiceList.YouTube, targetUrl)
+        val valid = info.audioStreams.filter { it.isUrl && it.content.isNotBlank() }
+        if (valid.isEmpty()) {
+            throw IOException("No playable audio streams found for ${song.id}")
         }
+
+        val related = info.relatedItems
+            .filterIsInstance<StreamInfoItem>()
+            .filter { it.duration in 20..1800 }
+            .take(40)
+            .map { it.toSong(song.artist) }
+
+        val bestThumb = info.thumbnails.lastOrNull()?.url?.takeIf { it.isNotBlank() }
+            ?: song.thumbnailUrl.ifBlank { "https://i.ytimg.com/vi/${song.id}/hqdefault.jpg" }
+
+        val enriched = song.copy(
+            title = cleanTrackTitle(info.name ?: song.title),
+            artist = cleanArtistName(info.uploaderName ?: song.artist),
+            durationSec = if (info.duration > 0) info.duration else song.durationSec,
+            thumbnailUrl = bestThumb
+        )
+
+        val bundle = StreamBundle(
+            fetchedAt = System.currentTimeMillis(),
+            song = enriched,
+            streams = valid,
+            description = runCatching { info.description?.content ?: "" }.getOrDefault(""),
+            viewCount = info.viewCount,
+            uploadDate = info.textualUploadDate ?: "Unknown",
+            related = related
+        )
+        bundleCache[song.id] = bundle
+        pruneCache()
+        return bundle
     }
 
     private fun pruneCache() {
@@ -366,35 +360,30 @@ class YouTubeMusicRepository {
             uploadDate = bundle.uploadDate,
             quality = quality
         )
-        val realMime = chosen.format?.mimeType.orEmpty()
-        val realExt = chosen.format?.suffix.orEmpty()
         return ResolvedAudio(
             song = bundle.song,
             streamUrl = chosen.content,
             credits = credits,
             relatedSongs = bundle.related,
-            containerMime = realMime,
-            containerExt = realExt
+            containerMime = chosen.format?.mimeType.orEmpty(),
+            containerExt = chosen.format?.suffix.orEmpty()
         )
     }
 
     private fun resolveSongFromUrl(url: String): Song? {
-        return try {
-            val info = StreamInfo.getInfo(ServiceList.YouTube, url)
-            val videoId = extractVideoId(info.url) ?: info.id
-            Song(
-                id = videoId,
-                title = cleanTrackTitle(info.name ?: "YouTube Audio"),
-                artist = cleanArtistName(info.uploaderName ?: "Unknown Artist"),
-                durationSec = info.duration,
-                thumbnailUrl = info.thumbnails.lastOrNull()?.url
-                    ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
-                youtubeUrl = info.url,
-                tags = extractTags(info.name ?: "", info.uploaderName ?: "", "")
-            )
-        } catch (_: Exception) {
-            null
-        }
+        ensureExtractorReady()
+        val info = StreamInfo.getInfo(ServiceList.YouTube, url)
+        val videoId = extractVideoId(info.url) ?: info.id
+        return Song(
+            id = videoId,
+            title = cleanTrackTitle(info.name ?: "YouTube Audio"),
+            artist = cleanArtistName(info.uploaderName ?: "Unknown Artist"),
+            durationSec = info.duration,
+            thumbnailUrl = info.thumbnails.lastOrNull()?.url
+                ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+            youtubeUrl = info.url,
+            tags = extractTags(info.name ?: "", info.uploaderName ?: "", "")
+        )
     }
 
     private fun bitrateOf(stream: AudioStream): Int =
@@ -406,42 +395,24 @@ class YouTubeMusicRepository {
     private fun isOpus(stream: AudioStream): Boolean =
         stream.format?.name?.contains("OPUS", ignoreCase = true) == true
 
-    private fun flacFirst(streams: List<AudioStream>): List<AudioStream> {
-        val flacStreams = streams.filter { isFlac(it) }
-        return flacStreams.ifEmpty { streams }
-    }
-
-    private fun closestTo(streams: List<AudioStream>, targetKbps: Int): AudioStream? {
-        val pool = flacFirst(streams)
-        return pool.minWithOrNull(
+    private fun closestTo(streams: List<AudioStream>, targetKbps: Int): AudioStream? =
+        streams.minWithOrNull(
             compareBy<AudioStream> { abs(bitrateOf(it) - targetKbps) }
-                .thenBy { if (isFlac(it)) 0 else if (!isOpus(it)) 1 else 2 }
+                .thenByDescending { bitrateOf(it) }
         )
-    }
 
     private fun pickAudioStream(streams: List<AudioStream>, quality: AudioQuality): AudioStream? {
         if (streams.isEmpty()) return null
         return when (quality) {
             AudioQuality.LOW -> {
-                val under56 = streams.filter { bitrateOf(it) in 16..56 }
-                val pool = under56.ifEmpty { streams }
-                pool.minWithOrNull(
-                    compareBy<AudioStream> { bitrateOf(it) }.thenBy { if (isOpus(it)) 0 else 1 }
-                )
+                val under64 = streams.filter { bitrateOf(it) in 16..64 }
+                (under64.ifEmpty { streams }).minByOrNull { bitrateOf(it) }
             }
             AudioQuality.NORMAL -> closestTo(streams, 70)
             AudioQuality.HIGH, AudioQuality.AUTO -> closestTo(streams, 128)
-            AudioQuality.VERY_HIGH -> {
-                val pool = flacFirst(streams)
-                pool.maxWithOrNull(
-                    compareBy<AudioStream> { bitrateOf(it) }.thenBy { if (isFlac(it)) 1 else 0 }
-                )
-            }
-            AudioQuality.LOSSLESS_DAC -> {
-                streams.firstOrNull { isFlac(it) }
-                    ?: streams.filterNot { isOpus(it) }.maxByOrNull { bitrateOf(it) }
-                    ?: streams.maxByOrNull { bitrateOf(it) }
-            }
+            AudioQuality.VERY_HIGH -> streams.maxByOrNull { bitrateOf(it) }
+            AudioQuality.LOSSLESS_DAC -> streams.firstOrNull { isFlac(it) }
+                ?: streams.maxByOrNull { bitrateOf(it) }
         }
     }
 
@@ -460,7 +431,6 @@ class YouTubeMusicRepository {
             .replace("&amp;", "&")
             .replace("&quot;", "\"")
             .replace("&#39;", "'")
-
         val lines = normalized.lines().map { it.trim() }.filter { it.isNotBlank() }
 
         fun findCredit(vararg keys: String): String {
@@ -470,8 +440,7 @@ class YouTubeMusicRepository {
                 if (colonIdx <= 0) continue
                 val rolePart = line.substring(0, colonIdx).trim()
                 val valuePart = line.substring(colonIdx + 1).trim()
-                if (valuePart.isBlank()) continue
-                if (keys.any { rolePart.contains(it, ignoreCase = true) }) {
+                if (valuePart.isNotBlank() && keys.any { rolePart.contains(it, ignoreCase = true) }) {
                     found.add(valuePart)
                 }
             }
@@ -479,28 +448,20 @@ class YouTubeMusicRepository {
         }
 
         val labelLine = lines.firstOrNull { it.startsWith("Provided to YouTube by", ignoreCase = true) }
-            ?.substringAfter("by", "")
-            ?.trim()
-            ?.takeIf { it.isNotBlank() }
-            ?: lines.firstOrNull { it.startsWith("℗") }
-                ?.removePrefix("℗")
-                ?.trim()
-                ?.takeIf { it.isNotBlank() }
+            ?.substringAfter("by", "")?.trim()?.takeIf { it.isNotBlank() }
+            ?: lines.firstOrNull { it.startsWith("℗") }?.removePrefix("℗")?.trim()?.takeIf { it.isNotBlank() }
             ?: "YouTube Music"
 
         val rawRelease = lines.firstOrNull { it.startsWith("Released on:", ignoreCase = true) }
-            ?.substringAfter(":", "")
-            ?.trim()
-            ?.takeIf { it.isNotBlank() }
+            ?.substringAfter(":", "")?.trim()?.takeIf { it.isNotBlank() }
             ?: uploadDate
-        val cleanRelease = rawRelease.substringBefore("T").trim()
 
         val rawCodec = audioStream.format?.name.orEmpty()
         val codecLabel = when {
             rawCodec.contains("FLAC", ignoreCase = true) -> "FLAC"
-            quality == AudioQuality.LOSSLESS_DAC || quality == AudioQuality.VERY_HIGH || quality == AudioQuality.HIGH -> "FLAC (24-bit DSP)"
+            quality == AudioQuality.LOSSLESS_DAC -> "24-bit/44.1kHz FLAC DSP"
             rawCodec.isNotBlank() -> rawCodec
-            else -> "FLAC / PCM"
+            else -> "PCM / AAC / Opus"
         }
 
         return TrackCredits(
@@ -510,7 +471,7 @@ class YouTubeMusicRepository {
             lyricist = findCredit("Lyricist", "Lyrics by", "Lyrics", "Writer"),
             producer = findCredit("Producer", "Music Producer", "Arranged by", "Mastering", "Mixing"),
             label = labelLine,
-            releaseDate = cleanRelease,
+            releaseDate = rawRelease.substringBefore("T").trim(),
             audioCodec = codecLabel,
             bitrateKbps = if (audioStream.averageBitrate > 0) audioStream.averageBitrate else 128,
             viewCount = viewCount,
@@ -536,37 +497,30 @@ class YouTubeMusicRepository {
         )
     }
 
-    private fun isYouTubeUrl(input: String): Boolean {
-        return input.contains("youtube.com/watch", ignoreCase = true) ||
+    private fun isYouTubeUrl(input: String): Boolean =
+        input.contains("youtube.com/watch", ignoreCase = true) ||
             input.contains("youtu.be/", ignoreCase = true) ||
             input.contains("music.youtube.com/watch", ignoreCase = true)
-    }
 
     private fun extractVideoId(url: String): String? {
-        val vRegex = Regex("[?&]v=([a-zA-Z0-9_-]{11})")
-        vRegex.find(url)?.groupValues?.getOrNull(1)?.let { return it }
-        val shortRegex = Regex("youtu\\.be/([a-zA-Z0-9_-]{11})")
-        return shortRegex.find(url)?.groupValues?.getOrNull(1)
+        Regex("[?&]v=([a-zA-Z0-9_-]{11})").find(url)?.groupValues?.getOrNull(1)?.let { return it }
+        return Regex("youtu\\.be/([a-zA-Z0-9_-]{11})").find(url)?.groupValues?.getOrNull(1)
     }
 
-    private fun cleanArtistName(name: String): String {
-        return name
-            .replace(" - Topic", "", ignoreCase = true)
+    private fun cleanArtistName(name: String): String =
+        name.replace(" - Topic", "", ignoreCase = true)
             .replace("VEVO", "", ignoreCase = true)
             .trim()
             .ifBlank { "Unknown Artist" }
-    }
 
-    private fun cleanTrackTitle(title: String): String {
-        return title
-            .replace(Regex("\\(Official\\s*(Music\\s*)?Video\\)", RegexOption.IGNORE_CASE), "")
+    private fun cleanTrackTitle(title: String): String =
+        title.replace(Regex("\\(Official\\s*(Music\\s*)?Video\\)", RegexOption.IGNORE_CASE), "")
             .replace(Regex("\\[Official\\s*(Music\\s*)?Video\\]", RegexOption.IGNORE_CASE), "")
             .replace(Regex("\\(Official\\s*Audio\\)", RegexOption.IGNORE_CASE), "")
             .replace(Regex("\\[Official\\s*Audio\\]", RegexOption.IGNORE_CASE), "")
             .replace(Regex("\\(Lyric\\s*Video\\)", RegexOption.IGNORE_CASE), "")
             .trim()
             .ifBlank { title }
-    }
 
     private fun extractTags(title: String, artist: String, query: String): List<String> {
         val combined = "$title $artist $query".lowercase()
@@ -579,27 +533,20 @@ class YouTubeMusicRepository {
         return knownGenres.filter { combined.contains(it) }
     }
 
-    /**
-     * Imports any public YouTube / YouTube Music playlist URL directly into a saved Musify playlist.
-     */
     suspend fun importYouTubePlaylist(playlistUrl: String): Pair<String, List<Song>>? = withContext(Dispatchers.IO) {
         val clean = playlistUrl.trim()
         if (clean.isBlank()) return@withContext null
-        runCatching {
-            val info = PlaylistInfo.getInfo(ServiceList.YouTube, clean)
-            val title = info.name?.trim().takeUnless { it.isNullOrBlank() } ?: "Imported Playlist"
-            val tracks = info.relatedItems
-                .filterIsInstance<StreamInfoItem>()
-                .filter { it.duration in 30..1200 }
-                .map { it.toSong(title) }
-                .distinctBy { it.id }
-            if (tracks.isEmpty()) null else title to tracks
-        }.getOrNull()
+        ensureExtractorReady()
+        val info = PlaylistInfo.getInfo(ServiceList.YouTube, clean)
+        val title = info.name?.trim().takeUnless { it.isNullOrBlank() } ?: "Imported Playlist"
+        val tracks = info.relatedItems
+            .filterIsInstance<StreamInfoItem>()
+            .filter { it.duration in 20..1800 }
+            .map { it.toSong(title) }
+            .distinctBy { it.id }
+        if (tracks.isEmpty()) null else title to tracks
     }
 
-    /**
-     * Fetches related/similar artists for Artist Profile pages via Deezer's keyless public catalog.
-     */
     suspend fun fetchSimilarArtists(artistName: String): List<String> = withContext(Dispatchers.IO) {
         val clean = artistName.trim()
         if (clean.length < 2) return@withContext emptyList()
@@ -634,7 +581,7 @@ class YouTubeMusicRepository {
     }
 
     private companion object {
-        const val BUNDLE_TTL_MS = 60L * 60L * 1000L
+        const val BUNDLE_TTL_MS = 30L * 60L * 1000L
         const val MAX_CACHED_BUNDLES = 40
     }
 }
