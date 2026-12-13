@@ -9,25 +9,31 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-val MusifyBackground = Color(0xFF09090F)
-val MusifySurface = Color(0xFF13131E)
-val MusifySurfaceElevated = Color(0xFF1C1C2B)
-val MusifyAccent = Color(0xFF8B5CF6)
-val MusifyMagenta = Color(0xFFEC4899)
-val MusifyEmerald = Color(0xFF1DB954)
-val MusifyBlue = Color(0xFF3B82F6)
-val MusifyTextPrimary = Color(0xFFF8FAFC)
-val MusifyTextMuted = Color(0xFF94A3B8)
+val MusifyBackground = Color(0xFF07050E)
+val MusifySurface = Color(0xFF110D1E)
+val MusifySurfaceElevated = Color(0xFF1B1430)
+val MusifySurfaceGlass = Color(0xCC161028)
+val MusifyAccent = Color(0xFF9327FF)
+val MusifyVioletGlow = Color(0xFFB35CFF)
+val MusifyVioletDeep = Color(0xFF3E1478)
+val MusifyCardBorder = Color(0x3D9D4EDD)
+val MusifyMagenta = Color(0xFFE040FB)
+// Re-themed globally to Neon Electric Violet so every screen matches the obsidian-violet design
+val MusifyEmerald = Color(0xFFA855F7)
+val MusifyBlue = Color(0xFF5B8CFF)
+val MusifyTextPrimary = Color(0xFFF8F7FF)
+val MusifyTextMuted = Color(0xFF9B92B8)
 
 private val MusifyColorScheme = darkColorScheme(
     primary = MusifyAccent,
     secondary = MusifyMagenta,
-    tertiary = MusifyEmerald,
+    tertiary = MusifyVioletGlow,
     background = MusifyBackground,
     surface = MusifySurface,
     surfaceVariant = MusifySurfaceElevated,
     onPrimary = Color.White,
     onSecondary = Color.White,
+    onTertiary = Color.White,
     onBackground = MusifyTextPrimary,
     onSurface = MusifyTextPrimary,
     onSurfaceVariant = MusifyTextMuted
