@@ -68,9 +68,14 @@ import com.ajayrajesh.musify.data.DataUsageTracker
 import com.ajayrajesh.musify.model.Playlist
 import com.ajayrajesh.musify.model.Song
 import com.ajayrajesh.musify.ui.components.SongThreeDotSheets
+import com.ajayrajesh.musify.ui.components.SpecularSheenOverlay
+import com.ajayrajesh.musify.ui.components.Tactile3DCard
+import com.ajayrajesh.musify.ui.components.depth3DSurface
 import com.ajayrajesh.musify.ui.theme.MusifyAccent
 import com.ajayrajesh.musify.ui.theme.MusifyBackground
 import com.ajayrajesh.musify.ui.theme.MusifyBlue
+import com.ajayrajesh.musify.ui.theme.MusifyCardBorder
+import com.ajayrajesh.musify.ui.theme.MusifyVioletGlow
 import com.ajayrajesh.musify.ui.theme.MusifyEmerald
 import com.ajayrajesh.musify.ui.theme.MusifyMagenta
 import com.ajayrajesh.musify.ui.theme.MusifySurface
@@ -120,7 +125,11 @@ fun LibraryScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MusifyBackground)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFF130828), Color(0xFF0A0616), MusifyBackground, MusifyBackground)
+                )
+            )
             .statusBarsPadding()
             .padding(horizontal = 16.dp)
     ) {
@@ -211,7 +220,7 @@ fun LibraryScreen(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(MusifySurface)
-                                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                                .border(1.dp, MusifyCardBorder, RoundedCornerShape(16.dp))
                                 .padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -219,7 +228,7 @@ fun LibraryScreen(
                                 modifier = Modifier
                                     .size(68.dp)
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(Brush.linearGradient(listOf(Color(0xFF065F46), Color(0xFF047857)))),
+                                    .background(Brush.linearGradient(listOf(Color(0xFF4C1D95), Color(0xFF9327FF)))),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(Icons.Rounded.Lock, contentDescription = null, tint = Color.White, modifier = Modifier.size(32.dp))
@@ -238,16 +247,23 @@ fun LibraryScreen(
                             if (dlSongs.isNotEmpty()) {
                                 Box(
                                     modifier = Modifier
-                                        .size(46.dp)
+                                        .size(48.dp)
+                                        .depth3DSurface(
+                                            shape = CircleShape,
+                                            elevation = 10.dp,
+                                            spotColor = MusifyAccent,
+                                            ambientColor = MusifyAccent,
+                                            rimColor = Color.White.copy(alpha = 0.35f)
+                                        )
                                         .clip(CircleShape)
-                                        .background(MusifyEmerald)
+                                        .background(Brush.linearGradient(listOf(MusifyAccent, MusifyVioletGlow)))
                                         .clickable {
                                             vm.playSong(dlSongs.first(), dlSongs, contextLabel = "Offline Vault")
                                             onOpenPlayer()
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Rounded.PlayArrow, contentDescription = "Play All", tint = Color.Black, modifier = Modifier.size(28.dp))
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = "Play All", tint = Color.White, modifier = Modifier.size(28.dp))
                                 }
                             }
                         }
@@ -268,8 +284,9 @@ fun LibraryScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(MusifySurface)
+                                    .border(1.dp, MusifyCardBorder, RoundedCornerShape(14.dp))
                                     .clickable {
                                         vm.playSong(item.song, dlSongs, contextLabel = "Offline Vault")
                                         onOpenPlayer()
@@ -322,7 +339,7 @@ fun LibraryScreen(
                             Spacer(Modifier.height(6.dp))
                             Button(
                                 onClick = { vm.scanLocalDeviceMusic() },
-                                colors = ButtonDefaults.buttonColors(containerColor = MusifyEmerald, contentColor = Color.Black)
+                                colors = ButtonDefaults.buttonColors(containerColor = MusifyEmerald, contentColor = Color.White)
                             ) {
                                 Text("Scan Device Storage", fontWeight = FontWeight.Bold)
                             }
@@ -408,8 +425,8 @@ fun LibraryScreen(
                                     icon = Icons.Rounded.Lock,
                                     title = "Offline Vault",
                                     subtitle = if (downloadedTracks.isEmpty()) "AES-256 ready" else "${downloadedTracks.size} • ${DataUsageTracker.formatBytes(totalDlBytes)}",
-                                    gradStart = Color(0xFF065F46),
-                                    gradEnd = Color(0xFF0D9488),
+                                    gradStart = Color(0xFF4C1D95),
+                                    gradEnd = Color(0xFF7C3AED),
                                     modifier = Modifier.weight(1f),
                                     onClick = { subView = LibrarySubView.DOWNLOADS }
                                 )
@@ -422,8 +439,8 @@ fun LibraryScreen(
                                     icon = Icons.Rounded.Folder,
                                     title = "On This Device",
                                     subtitle = if (localSongs.isEmpty()) "Scan MP3/FLAC" else "${localSongs.size} local files",
-                                    gradStart = Color(0xFF1D4ED8),
-                                    gradEnd = Color(0xFF312E81),
+                                    gradStart = Color(0xFF3730A3),
+                                    gradEnd = Color(0xFF1E1B4B),
                                     modifier = Modifier.weight(1f),
                                     onClick = { subView = LibrarySubView.LOCAL_DEVICE }
                                 )
@@ -431,8 +448,8 @@ fun LibraryScreen(
                                     icon = Icons.Rounded.BarChart,
                                     title = "Listening Stats",
                                     subtitle = "${tasteProfile.totalPlays} plays • ${tasteProfile.totalMinutesListened}m",
-                                    gradStart = Color(0xFF9A3412),
-                                    gradEnd = Color(0xFF7C2D12),
+                                    gradStart = Color(0xFF86198F),
+                                    gradEnd = Color(0xFF4A044E),
                                     modifier = Modifier.weight(1f),
                                     onClick = onOpenStats
                                 )
@@ -455,16 +472,25 @@ fun LibraryScreen(
                                                 onOpenPlayer()
                                             }
                                     ) {
-                                        AsyncImage(
-                                            model = song.thumbnailUrl,
-                                            contentDescription = song.title,
-                                            contentScale = ContentScale.Crop,
+                                        Box(
                                             modifier = Modifier
-                                                .size(108.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                                                .size(110.dp)
+                                                .depth3DSurface(
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    elevation = 8.dp,
+                                                    rimColor = MusifyCardBorder
+                                                )
+                                                .clip(RoundedCornerShape(14.dp))
                                                 .background(MusifySurfaceElevated)
-                                        )
+                                        ) {
+                                            AsyncImage(
+                                                model = song.thumbnailUrl,
+                                                contentDescription = song.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                            SpecularSheenOverlay(modifier = Modifier.matchParentSize(), topAlpha = 0.12f)
+                                        }
                                         Spacer(Modifier.height(6.dp))
                                         Text(song.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(song.artist, color = MusifyTextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -507,27 +533,34 @@ fun LibraryScreen(
                         }
                     } else {
                         items(playlists) { pl ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(MusifySurface)
-                                    .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(14.dp))
-                                    .clickable {
-                                        openedPlaylist = pl
-                                        subView = LibrarySubView.PLAYLIST
-                                    }
-                                    .padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                PlaylistCoverCollage(songs = pl.songs, size = 58.dp, isLikedBadge = false)
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(pl.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                                    Text("Playlist • ${pl.songs.size} tracks", color = MusifyTextMuted, fontSize = 12.sp)
+                            Tactile3DCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(16.dp),
+                                baseColor = MusifySurface,
+                                rimColor = MusifyCardBorder,
+                                elevation = 6.dp,
+                                pressTiltX = -1.6f,
+                                pressTiltY = 2.0f,
+                                onClick = {
+                                    openedPlaylist = pl
+                                    subView = LibrarySubView.PLAYLIST
                                 }
-                                IconButton(onClick = { vm.deletePlaylist(pl.id) }) {
-                                    Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = MusifyTextMuted)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    PlaylistCoverCollage(songs = pl.songs, size = 58.dp, isLikedBadge = false)
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(pl.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                        Text("Playlist • ${pl.songs.size} tracks", color = MusifyTextMuted, fontSize = 12.sp)
+                                    }
+                                    IconButton(onClick = { vm.deletePlaylist(pl.id) }) {
+                                        Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = MusifyTextMuted)
+                                    }
                                 }
                             }
                         }
@@ -618,26 +651,29 @@ private fun LibraryVaultTile(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(Brush.linearGradient(listOf(gradStart, gradEnd)))
-            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(16.dp))
-            .clickable { onClick() }
-            .padding(14.dp)
+    Tactile3DCard(
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        highlightGradient = Brush.linearGradient(listOf(gradStart, gradEnd)),
+        rimColor = MusifyVioletGlow.copy(alpha = 0.36f),
+        elevation = 9.dp,
+        onClick = onClick
     ) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.24f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(icon, contentDescription = title, tint = Color.White, modifier = Modifier.size(20.dp))
+        SpecularSheenOverlay(modifier = Modifier.matchParentSize(), topAlpha = 0.18f)
+        Column(modifier = Modifier.padding(14.dp)) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.24f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = title, tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(title, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = Color.White.copy(alpha = 0.80f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Spacer(Modifier.height(12.dp))
-        Text(title, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(subtitle, color = Color.White.copy(alpha = 0.80f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -662,7 +698,12 @@ private fun PlaylistDetailView(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
+                    .depth3DSurface(
+                        shape = RoundedCornerShape(18.dp),
+                        elevation = 8.dp,
+                        rimColor = MusifyCardBorder
+                    )
+                    .clip(RoundedCornerShape(18.dp))
                     .background(MusifySurface)
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -677,13 +718,20 @@ private fun PlaylistDetailView(
                     if (songs.isNotEmpty()) {
                         Box(
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(50.dp)
+                                .depth3DSurface(
+                                    shape = CircleShape,
+                                    elevation = 10.dp,
+                                    spotColor = MusifyAccent,
+                                    ambientColor = MusifyAccent,
+                                    rimColor = Color.White.copy(alpha = 0.35f)
+                                )
                                 .clip(CircleShape)
-                                .background(MusifyEmerald)
+                                .background(Brush.linearGradient(listOf(MusifyAccent, MusifyVioletGlow)))
                                 .clickable { onPlayAll() },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = "Play All", tint = Color.Black, modifier = Modifier.size(30.dp))
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = "Play All", tint = Color.White, modifier = Modifier.size(30.dp))
                         }
                     }
                 }
@@ -691,10 +739,11 @@ private fun PlaylistDetailView(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(12.dp))
                             .background(MusifySurfaceElevated)
+                            .border(1.dp, MusifyCardBorder, RoundedCornerShape(12.dp))
                             .clickable { onDownloadAll() }
-                            .padding(vertical = 9.dp, horizontal = 12.dp),
+                            .padding(vertical = 10.dp, horizontal = 12.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -742,7 +791,7 @@ fun PlaylistCoverCollage(songs: List<Song>, size: Dp, isLikedBadge: Boolean) {
             .background(
                 Brush.linearGradient(
                     if (isLikedBadge) listOf(MusifyAccent, MusifyMagenta)
-                    else listOf(Color(0xFF312E81), Color(0xFF581C87))
+                    else listOf(Color(0xFF1E1B4B), Color(0xFF581C87))
                 )
             ),
         contentAlignment = Alignment.Center
