@@ -115,8 +115,8 @@ object LyricCardExporter {
             canvas.restore()
 
             // Footer badge
-            val badgePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = 0xFF1DB954.toInt()
+                        val badgePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFFA855F7.toInt()
                 textSize = 30f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 letterSpacing = 0.08f
