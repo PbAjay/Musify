@@ -173,7 +173,8 @@ object MusifyAudioEnhancer {
     fun describeActiveChain(): String {
         if (activeMode == SpatialAudioMode.OFF) return chainSummary
         val nm = processor.neuralMaster
-        return "${nm.liveAiScene} • 32-bit Float • Sub ${nm.liveSubPct}% • Air ${nm.liveAirPct}% • Punch ${nm.livePunchPct}% • Stage ${nm.liveStagePct}%"
+        val dimTag = if (activeFx.orbital8D) " • ${activeFx.spatialDimension}D" else ""
+        return "${nm.liveAiScene} (${nm.liveTierLabel}) • Sub ${nm.liveSubPct}% • Air ${nm.liveAirPct}% • Punch ${nm.livePunchPct}% • Stage ${nm.liveStagePct}%$dimTag"
     }
 
     fun getOutputDeviceLabel(context: Context): String {
@@ -257,9 +258,15 @@ object MusifyAudioEnhancer {
             noiseShaping = true,
             fxReverbMix = fx.reverbMix,
             fxOrbital8D = fx.orbital8D,
+            fxOrbitalSpeakerFlow = fx.orbitalSpeakerFlow ||
+                cal.type == OutputHardwareType.BLUETOOTH_SPEAKER ||
+                cal.type == OutputHardwareType.HOME_THEATER,
+            fxOrbitalSpeedHz = fx.orbitalSpeed,
+            fxSpatialDimension = fx.spatialDimension,
             fxLofiWarmth = fx.lofiWarmth,
             aiIntensity = finalAiDrive,
-            normalizeLoudness = normalizeVolume
+            normalizeLoudness = normalizeVolume,
+            qualityTier = activeQuality
         )
         processor.setParams(params)
 
