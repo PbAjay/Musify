@@ -1,5 +1,7 @@
 package com.ajayrajesh.musify.ui.screens
 
+import com.ajayrajesh.musify.ui.components.SpecularSheenOverlay
+import com.ajayrajesh.musify.ui.components.depth3DSurface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
