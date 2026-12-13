@@ -74,13 +74,17 @@ fun MiniPlayer(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 10.dp, vertical = 4.dp)
+            .depth3DSurface(
+                shape = RoundedCornerShape(18.dp),
+                elevation = 10.dp,
+                rimColor = Color.White.copy(alpha = 0.18f)
+            )
             .clip(RoundedCornerShape(18.dp))
             .background(
                 Brush.horizontalGradient(
                     colors = listOf(Color(0xFF23163D), Color(0xFF171626), Color(0xFF141824))
                 )
             )
-            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(18.dp))
             .pointerInput(song.id) {
                 detectHorizontalDragGestures(
                     onDragStart = { dragAccum = 0f },
