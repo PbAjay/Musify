@@ -153,15 +153,20 @@ enum class AudioFxPreset(
     val pitch: Float,
     val reverbMix: Float,
     val orbital8D: Boolean,
-    val lofiWarmth: Float
+    val lofiWarmth: Float,
+    val orbitalSpeakerFlow: Boolean = false,
+    val orbitalSpeed: Float = 0.16f,
+    val spatialDimension: Int = 8
 ) {
-    ORIGINAL("Original", "Pure studio tempo & acoustics", 1.0f, 1.0f, 0.0f, false, 0.0f),
-    SLOWED_REVERB("Slowed + Reverb", "Dreamy 0.84× pitch-down & lush hall", 0.84f, 0.86f, 0.62f, false, 0.15f),
-    ORBITAL_8D("8D Orbital", "360° rotating head-tracked soundfield", 1.0f, 1.0f, 0.28f, true, 0.0f),
-    NIGHTCORE("Nightcore", "High-energy 1.22× sped-up boost", 1.22f, 1.18f, 0.12f, false, 0.0f),
-    LOFI_VINYL("Lo-Fi Tape", "Warm analog roll-off & midnight chill", 0.94f, 0.95f, 0.34f, false, 0.75f),
-    CONCERT_HALL("Arena Hall", "Expansive live stadium reverb", 1.0f, 1.0f, 0.54f, false, 0.0f),
-    CUSTOM("Custom FX", "Manual speed, pitch & reverb sliders", 1.0f, 1.0f, 0.0f, false, 0.0f)
+    ORIGINAL("Original", "Pure studio tempo & acoustics", 1.0f, 1.0f, 0.0f, false, 0.0f, false, 0.16f, 8),
+    ORBITAL_8D("8D Binaural", "True ITD + head-shadow 360° orbit", 1.0f, 1.0f, 0.24f, true, 0.0f, false, 0.16f, 8),
+    HOLO_128D("128D Holographic", "4-stem counter-orbit dome + overhead elevation", 1.0f, 1.0f, 0.28f, true, 0.0f, false, 0.18f, 128),
+    BUS_8D_FLOW("128D Bus / PA Flow", "Deep L↔R cabin sweep + counter highs + solid sub-bass", 1.0f, 1.0f, 0.22f, true, 0.0f, true, 0.20f, 128),
+    SLOWED_REVERB("Slowed + Reverb", "Dreamy 0.84× pitch-down & lush hall", 0.84f, 0.86f, 0.62f, false, 0.15f, false, 0.16f, 8),
+    NIGHTCORE("Nightcore", "High-energy 1.22× sped-up boost", 1.22f, 1.18f, 0.12f, false, 0.0f, false, 0.16f, 8),
+    LOFI_VINYL("Lo-Fi Tape", "Warm analog roll-off & midnight chill", 0.94f, 0.95f, 0.34f, false, 0.75f, false, 0.16f, 8),
+    CONCERT_HALL("Arena Hall", "Expansive live stadium reverb", 1.0f, 1.0f, 0.54f, false, 0.0f, false, 0.16f, 32),
+    CUSTOM("Custom FX", "Manual 8D-128D, speed, pitch & reverb", 1.0f, 1.0f, 0.0f, false, 0.0f, false, 0.16f, 8)
 }
 
 data class AudioFxState(
@@ -170,7 +175,10 @@ data class AudioFxState(
     val pitch: Float = 1.0f,
     val reverbMix: Float = 0.0f,
     val orbital8D: Boolean = false,
-    val lofiWarmth: Float = 0.0f
+    val lofiWarmth: Float = 0.0f,
+    val orbitalSpeakerFlow: Boolean = false,
+    val orbitalSpeed: Float = 0.16f,
+    val spatialDimension: Int = 8
 )
 
 enum class RepeatModeState {
