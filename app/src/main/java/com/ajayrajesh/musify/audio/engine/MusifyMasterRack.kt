@@ -37,7 +37,7 @@ class MusifyMasterRack {
         transientPunch.setParams(params.transientPunch)
         vocalFocus.setParams(params.vocalFocus)
         spatialDome.setParams(params.width, params.bassMonoHz, params.ambience)
-        liveFx.setFx(params.fxReverbMix, params.fxOrbital8D, params.fxLofiWarmth)
+        liveFx.setFx(params.fxReverbMix, params.fxOrbital8D, params.fxLofiWarmth, params.fxOrbitalSpeakerFlow, params.fxOrbitalSpeedHz, params.fxSpatialDimension)
         multibandDynamics.setParams(
             thresholdDb = params.compThresholdDb,
             ratio = params.compRatio,
