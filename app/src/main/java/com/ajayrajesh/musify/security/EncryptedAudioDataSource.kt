@@ -97,7 +97,8 @@ class EncryptedAudioDataSource(
                 val probeCipher = MusifyVaultCrypto.createSeekableAudioCipher(context, iv, 0L)
                 val decHead = probeCipher.update(encHead)
                 if (decHead != null && decHead.size == FLAC_HEADER_LEN) {
-                    repairedFlacHeader = buildRepairedFlacHeaderIfCorrupted(decHead)
+                    repairedFlacHeader = 
+buildRepairedFlacHeaderIfCorrupted(decHead)
                 }
             }
 
@@ -135,7 +136,8 @@ class EncryptedAudioDataSource(
         val readCount = handle.read(encBuf, 0, toRead)
         if (readCount == -1) return C.RESULT_END_OF_INPUT
 
-        val decrypted = activeCipher.update(encBuf, 0, readCount) ?: ByteArray(0)
+        val decrypted = activeCipher.update(encBuf, 0, readCount) ?: 
+ByteArray(0)
         val copyLen = minOf(decrypted.size, length)
         System.arraycopy(decrypted, 0, buffer, offset, copyLen)
 
@@ -155,12 +157,8 @@ class EncryptedAudioDataSource(
         return copyLen
     }
 
-    /**
-     * Detects v1.4.0 FLAC files where `ByteBuffer.wrap(out, 8, 34)` + `putLong(10, packed)`
-     * accidentally wrote the sample-rate/channels/bps/totalSamples field at bytes [10..17]
-     * and left bytes [18..25] all zero (causing `sampleRate == 0` -> divide by zero).
-     */
-    private fun buildRepairedFlacHeaderIfCorrupted(hdr: ByteArray): ByteArray? {
+    private fun 
+buildRepairedFlacHeaderIfCorrupted(hdr: ByteArray): ByteArray? {
         if (hdr.size < FLAC_HEADER_LEN) return null
         if (hdr[0] != 'f'.code.toByte() ||
             hdr[1] != 'L'.code.toByte() ||
@@ -226,11 +224,6 @@ class EncryptedAudioDataSource(
     }
 }
 
-/**
- * Routing DataSource.Factory that sends msfy:// URIs through [EncryptedAudioDataSource]
- * and all network URIs through an HTTP DataSource whose User-Agent dynamically matches
- * the exact client that extracted the URL (preventing HTTP 403 Forbidden).
- */
 @UnstableApi
 class MusifyRoutingDataSourceFactory(
     private val context: Context
@@ -256,7 +249,8 @@ class MusifyRoutingDataSourceFactory(
             encryptedSource.addTransferListener(transferListener)
         }
 
-        override fun open(dataSpec: DataSpec): Long {
+        override fun open(dataSpec: DataSpec): 
+Long {
             val uri = dataSpec.uri
             val chosen: DataSource = if (uri.scheme.equals(SCHEME_MSFY, ignoreCase = true)) {
                 encryptedSource
@@ -275,7 +269,8 @@ class MusifyRoutingDataSourceFactory(
             return chosen.open(dataSpec)
         }
 
-        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        override fun read(buffer: ByteArray, offset: 
+Int, length: Int): Int {
             return active?.read(buffer, offset, length) ?: C.RESULT_END_OF_INPUT
         }
 
