@@ -95,7 +95,8 @@ enum class AudioQuality(
 ) {
     AUTO("Automatic", "Wi-Fi: Lossless/FLAC • Mobile: High FLAC/DSP", 160, 1.2f),
     LOW("Low", "Data Saver • ~1 MB per 3–4 min song", 40, 0.30f),
-    NORMAL("Medium", "Balanced stream • lightweight data use", 70, 0.5f),
+    NORMAL("Medium", "Balanced stream • 
+lightweight data use", 70, 0.5f),
     HIGH("High", "Clear, full sound • FLAC preferred", 128, 1.0f),
     VERY_HIGH("Very High", "High-bitrate stream • FLAC preferred", 160, 1.2f),
     LOSSLESS_DAC("Lossless", "Studio AI Master • Full 64-bit Real-Time DSP", 320, 1.5f)
@@ -115,7 +116,8 @@ enum class SpatialAudioMode(val label: String, val shortBadge: String, val descr
     CONCERT_3D(
         "3D Atmos Dome",
         "3D Atmos",
-        "Wide spatial stage with room ambience around you"
+        "Wide spatial stage with room ambience 
+around you"
     ),
     DEEP_BASS(
         "Sub-Bass & Punch",
@@ -140,7 +142,8 @@ enum class EnhancerLevel(
     val intensity: Float,
     val description: String
 ) {
-    X1("1× • Low", 1, 0.35f, "Light enhancement with subtle clarity & bass"),
+    X1("1× • Low", 1, 0.35f, "Light enhancement 
+with subtle clarity & bass"),
     X10("10× • Medium", 10, 0.70f, "Balanced enhancement for everyday listening"),
     X100("100× • High", 100, 1.05f, "Stronger bass, crisp highs & wide stereo punch"),
     X1000("1000× • Lossless", 1000, 1.45f, "Peak 1000× Top Notch FLAC-tuned DSP with soft limiter guard")
@@ -159,7 +162,8 @@ enum class AudioFxPreset(
     val spatialDimension: Int = 8
 ) {
     ORIGINAL("Original", "Pure studio tempo & acoustics", 1.0f, 1.0f, 0.0f, false, 0.0f, false, 0.16f, 8),
-    ORBITAL_8D("8D Binaural", "True ITD + head-shadow 360° orbit", 1.0f, 1.0f, 0.24f, true, 0.0f, false, 0.16f, 8),
+    ORBITAL_8D("8D Binaural", "True ITD + head-shadow 360° orbit", 1.0f, 1.0f, 0.24f, true, 
+0.0f, false, 0.16f, 8),
     HOLO_128D("128D Holographic", "4-stem counter-orbit dome + overhead elevation", 1.0f, 1.0f, 0.28f, true, 0.0f, false, 0.18f, 128),
     BUS_8D_FLOW("128D Bus / PA Flow", "Deep L↔R cabin sweep + counter highs + solid sub-bass", 1.0f, 1.0f, 0.22f, true, 0.0f, true, 0.20f, 128),
     SLOWED_REVERB("Slowed + Reverb", "Dreamy 0.84× pitch-down & lush hall", 0.84f, 0.86f, 0.62f, false, 0.15f, false, 0.16f, 8),
@@ -170,7 +174,8 @@ enum class AudioFxPreset(
 }
 
 data class AudioFxState(
-    val preset: AudioFxPreset = AudioFxPreset.ORIGINAL,
+    val preset: AudioFxPreset = 
+AudioFxPreset.ORIGINAL,
     val speed: Float = 1.0f,
     val pitch: Float = 1.0f,
     val reverbMix: Float = 0.0f,
