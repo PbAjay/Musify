@@ -20,7 +20,7 @@ data class TrackCredits(
     val composer: String = "Not listed",
     val lyricist: String = "Not listed",
     val producer: String = "Not listed",
-    val label: String = "YouTube Music",
+    val label: String = "Musify",
     val releaseDate: String = "Unknown",
     val audioCodec: String = "FLAC / PCM",
     val bitrateKbps: Int = 128,
@@ -98,19 +98,22 @@ enum class AudioQuality(
     NORMAL("Medium", "Balanced stream • lightweight data use", 70, 0.5f),
     HIGH("High", "Clear, full sound • FLAC preferred", 128, 1.0f),
     VERY_HIGH("Very High", "High-bitrate stream • FLAC preferred", 160, 1.2f),
-    LOSSLESS_DAC("Lossless", "Studio AI Master • Full 64-bit Real-Time DSP", 320, 1.5f)
+    LOSSLESS_DAC("Lossless", "10000× Dual-AI Peak Restoration • Full 4-Stem Master", 320, 1.5f);
+
+    fun linkedEnhancerLevel(): EnhancerLevel = when (this) {
+        LOW -> EnhancerLevel.X1
+        NORMAL -> EnhancerLevel.X10
+        HIGH, AUTO -> EnhancerLevel.X100
+        VERY_HIGH -> EnhancerLevel.X1000
+        LOSSLESS_DAC -> EnhancerLevel.X10000
+    }
 }
 
 enum class SpatialAudioMode(val label: String, val shortBadge: String, val description: String) {
-    FLAC_DAC_24BIT(
-        "Hi-Res 24-bit DAC (FLAC)",
-        "24-bit FLAC",
-        "FLAC-first reference sound: tight bass, open air & 24-bit DSP clarity"
-    ),
-    ADAPTIVE_ATMOS(
-        "Spatial AI (Adaptive)",
-        "Spatial AI",
-        "Adapts EQ, emotion & stage per track, genre & mood"
+    MUSIFY_AI(
+        "Musify AI (Adaptive)",
+        "Musify AI",
+        "Dual-AI real-time restoration, emotion-aware acoustics & 4-stem clarity"
     ),
     CONCERT_3D(
         "3D Atmos Dome",
@@ -143,7 +146,8 @@ enum class EnhancerLevel(
     X1("1× • Low", 1, 0.35f, "Light enhancement with subtle clarity & bass"),
     X10("10× • Medium", 10, 0.70f, "Balanced enhancement for everyday listening"),
     X100("100× • High", 100, 1.05f, "Stronger bass, crisp highs & wide stereo punch"),
-    X1000("1000× • Lossless", 1000, 1.45f, "Peak 1000× Top Notch FLAC-tuned DSP with soft limiter guard")
+    X1000("1000× • Very High", 1000, 1.45f, "Studio 1000× Dual-AI clarity, punch & wide stage"),
+    X10000("10000× • Lossless AI", 10000, 1.85f, "Maximum 10000× Dual-AI Restoration + 4-Stem Mastering")
 }
 
 enum class AudioFxPreset(
@@ -198,9 +202,9 @@ data class UserSettings(
     val gaplessPlayback: Boolean = true,
     val autoQueueRecommendations: Boolean = true,
     val personalAiEnabled: Boolean = true,
-    val spatialAudioMode: SpatialAudioMode = SpatialAudioMode.FLAC_DAC_24BIT,
+    val spatialAudioMode: SpatialAudioMode = SpatialAudioMode.MUSIFY_AI,
     val dacHighRes24BitEnabled: Boolean = true,
-    val enhancerLevel: EnhancerLevel = EnhancerLevel.X10,
+    val enhancerLevel: EnhancerLevel = EnhancerLevel.X10000,
     val crossfadeSeconds: Int = 3,
     val encryptedVaultDownloads: Boolean = true,
     val vaultPinHash: String = ""
@@ -306,3 +310,36 @@ data class DownloadedTrack(
     val isEncryptedVault: Boolean = true,
     val downloadedAt: Long = System.currentTimeMillis()
 )
+
+data class UserAccount(
+    val username: String,
+    val displayName: String,
+    val dob: String,
+    val passwordHash: String,
+    val avatarUri: String = "",
+    val languages: List<String> = emptyList(),
+    val favoriteArtists: List<String> = emptyList(),
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+data class DevNotification(
+    val id: String,
+    val title: String,
+    val message: String,
+    val timestamp: String = ""
+)
+
+enum class DetectedEmotion(
+    val label: String,
+    val tagline: String,
+    val queryHint: String,
+    val accentHex: Long,
+    val secondaryHex: Long
+) {
+    EUPHORIC("Euphoric & Hype", "High-energy beats matching your momentum", "high energy party mass hit songs", 0xFF9327FF, 0xFFEC4899),
+    ROMANTIC("Romantic & Soulful", "Warm melodies tuned to your heart", "romantic soulful melody songs", 0xFFDB2777, 0xFF7C3AED),
+    MELANCHOLIC("Late-Night & Deep", "Atmospheric tracks for quiet reflection", "sad emotional acoustic midnight songs", 0xFF4F46E5, 0xFF1E1B4B),
+    FOCUS("Deep Focus & Calm", "Distraction-free flow & soft grooves", "chill lofi instrumental focus music", 0xFF0EA5E9, 0xFF312E81),
+    ENERGETIC("Drive & Adrenaline", "Punchy bass & cruising rhythm", "night drive bass workout songs", 0xFFEF4444, 0xFF7C3AED),
+    CHILL("Chill & Balanced", "Smooth everyday listening vibe", "feel good chill hit songs", 0xFF8B5CF6, 0xFF3B0764)
+}
