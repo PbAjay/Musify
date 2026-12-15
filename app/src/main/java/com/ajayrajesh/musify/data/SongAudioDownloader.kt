@@ -246,8 +246,7 @@ class SongAudioDownloader(
         out: OutputStream,
         onProgress: (Float) -> Unit
     ): Long {
-        if (!supportsRange || knownTotalBytes <= 
-0L) {
+        if (!supportsRange || knownTotalBytes <= 0L) {
             return downloadSingleGet(url, knownTotalBytes, out, onProgress)
         }
 
@@ -355,8 +354,7 @@ class SongAudioDownloader(
         val combined = "${resolved.containerMime} $httpContentType $urlMime ${resolved.containerExt}".lowercase()
         return when {
             combined.contains("flac") -> Triple("flac", "audio/flac", "FLAC")
-            combined.contains("mp4") 
-|| combined.contains("m4a") || combined.contains("aac") -> Triple("m4a", "audio/mp4", "M4A / AAC")
+            combined.contains("mp4") || combined.contains("m4a") || combined.contains("aac") -> Triple("m4a", "audio/mp4", "M4A / AAC")
             combined.contains("webm") -> Triple("webm", "audio/webm", "WebM / Opus")
             combined.contains("ogg") || combined.contains("opus") -> Triple("ogg", "audio/ogg", "Ogg / Opus")
             else -> Triple("m4a", "audio/mp4", "M4A / AAC")
