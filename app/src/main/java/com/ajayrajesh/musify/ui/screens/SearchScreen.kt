@@ -1,3 +1,4 @@
+```kotlin
 package com.ajayrajesh.musify.ui.screens
 
 import com.ajayrajesh.musify.ui.components.SpecularSheenOverlay
@@ -170,13 +171,17 @@ fun SearchScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MusifyBackground)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFF130828), Color(0xFF0A0616), MusifyBackground, MusifyBackground)
+                )
+            )
             .statusBarsPadding()
             .padding(horizontal = 16.dp)
     ) {
         Spacer(modifier = Modifier.height(12.dp))
         Text(
-            text = "Search",
+            text = "Explore",
             color = Color.White,
             fontSize = 26.sp,
             fontWeight = FontWeight.Black
@@ -416,7 +421,7 @@ fun SearchScreen(
                                 Spacer(Modifier.width(8.dp))
                                 Text(
                                     text = "PLAY",
-                                    color = Color.Black,
+                                    color = Color.White,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Black,
                                     modifier = Modifier
@@ -524,9 +529,14 @@ fun SearchScreen(
                                 val artUrl = mixCoverMap[card.presetId]
                                 Box(
                                     modifier = Modifier
-                                        .width(126.dp)
-                                        .height(190.dp)
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .width(128.dp)
+                                        .height(192.dp)
+                                        .depth3DSurface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            elevation = 8.dp,
+                                            rimColor = Color.White.copy(alpha = 0.18f)
+                                        )
+                                        .clip(RoundedCornerShape(16.dp))
                                         .background(Brush.verticalGradient(listOf(card.colorTop, card.colorBottom)))
                                         .clickable {
                                             focusManager.clearFocus()
@@ -587,8 +597,13 @@ fun SearchScreen(
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(92.dp)
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .height(94.dp)
+                                        .depth3DSurface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            elevation = 7.dp,
+                                            rimColor = Color.White.copy(alpha = 0.18f)
+                                        )
+                                        .clip(RoundedCornerShape(14.dp))
                                         .background(Brush.linearGradient(listOf(cat.start, cat.end)))
                                         .clickable {
                                             focusManager.clearFocus()
@@ -728,3 +743,4 @@ fun SongResultRow(
         }
     }
 }
+```
