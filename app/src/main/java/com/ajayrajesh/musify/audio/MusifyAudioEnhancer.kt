@@ -30,7 +30,7 @@ object MusifyAudioEnhancer {
     private var currentSessionId: Int = 0
     private var loudnessEnhancer: LoudnessEnhancer? = null
 
-    private var activeMode: SpatialAudioMode = SpatialAudioMode.FLAC_DAC_24BIT
+    private var activeMode: SpatialAudioMode = SpatialAudioMode.MUSIFY_AI
     private var activeLevel: EnhancerLevel = EnhancerLevel.X10
     private var activeQuality: AudioQuality = AudioQuality.LOSSLESS_DAC
     private var activeFx: AudioFxState = AudioFxState()
@@ -144,7 +144,7 @@ object MusifyAudioEnhancer {
     }
 
     fun buildOfflineMasteringParams(song: Song, sourceBitrateKbps: Int): DspParams {
-        val base = studioProfileFor(SpatialAudioMode.FLAC_DAC_24BIT, song)
+        val base = studioProfileFor(SpatialAudioMode.MUSIFY_AI, song)
         return DspParams(
             enabled = true,
             eqDb = FloatArray(10),
@@ -233,13 +233,13 @@ object MusifyAudioEnhancer {
         val finalPunch = (base.transientPunch * i * cal.transientScale).coerceIn(0f, 1.25f)
         val finalVocal = (base.vocalFocus * i * cal.vocalScale).coerceIn(0f, 1.20f)
         val finalBassMonoHz = maxOf(base.bassMonoHz, cal.bassMonoHzOverride).coerceIn(70f, 180f)
-        val finalRatio = (1f + (base.ratio - 1f) * i.coerceAtMost(1.3f) * cal.compRatioScale).coerceIn(1f, 4.5f)
-        val finalMakeupDb = if (activeMode == SpatialAudioMode.OFF) 0f else (base.makeupDb * i.coerceAtMost(1.25f) + cal.makeupOffsetDb).coerceIn(-2f, 5f)
+        val finalRatio = (1f + (base.ratio - 1f) * i.coerceAtMost(1.1f) * cal.compRatioScale).coerceIn(1f, 1.45f)
+        val finalMakeupDb = if (activeMode == SpatialAudioMode.OFF) 0f else (base.makeupDb * i.coerceAtMost(1.25f) + cal.makeupOffsetDb).coerceIn(0f, 3.0f)
 
         val params = DspParams(
             enabled = activeMode != SpatialAudioMode.OFF || fxActive,
             eqDb = FloatArray(10), // Strictly Zero-EQ
-            preGainDb = -1.0f, // Headroom for 64-bit harmonic synthesis
+            preGainDb = 0.0f, // Unity-gain Zero-EQ pass (never drops loudness vs flat)
             bassAmount = finalBass,
             bassCutoffHz = base.bassFc,
             exciterAmount = finalAir,
@@ -276,75 +276,72 @@ object MusifyAudioEnhancer {
 
     private fun studioProfileFor(mode: SpatialAudioMode, song: Song?): StudioProfile {
         return when (mode) {
-            SpatialAudioMode.FLAC_DAC_24BIT -> StudioProfile(
-                aiDrive = 1.15f,
-                bass = 0.62f, bassFc = 92f,
-                airRestore = 0.88f, airFc = 5800f,
-                transientPunch = 0.72f, vocalFocus = 0.62f,
-                width = 1.40f, ambience = 0.12f,
-                thresholdDb = -16f, ratio = 1.85f, attackMs = 10f, releaseMs = 120f, makeupDb = 1.2f
-            )
-            SpatialAudioMode.ADAPTIVE_ATMOS -> {
+            SpatialAudioMode.MUSIFY_AI -> {
                 val text = "${song?.title.orEmpty()} ${song?.artist.orEmpty()}".lowercase()
                 when {
                     listOf("phonk", "mass", "kuthu", "rap", "hip hop", "workout", "party").any { text.contains(it) } -> StudioProfile(
-                        aiDrive = 1.25f,
-                        bass = 0.84f, bassFc = 96f,
-                        airRestore = 0.76f, airFc = 6000f,
-                        transientPunch = 0.88f, vocalFocus = 0.48f,
-                        width = 1.44f, ambience = 0.14f,
-                        thresholdDb = -17f, ratio = 2.15f, attackMs = 12f, releaseMs = 130f, makeupDb = 1.5f
+                        aiDrive = 1.15f,
+                        bass = 0.62f, bassFc = 85f,
+                        airRestore = 0.45f, airFc = 7500f,
+                        transientPunch = 0.58f, vocalFocus = 0.35f,
+                        width = 1.22f, ambience = 0.0f,
+                        thresholdDb = -5.5f, ratio = 1.18f, attackMs = 22f, releaseMs = 140f, makeupDb = 1.0f,
+                        bassMonoHz = 110f
                     )
                     listOf("melody", "acoustic", "romantic", "sad", "piano", "flute", "lofi").any { text.contains(it) } -> StudioProfile(
-                        aiDrive = 1.05f,
-                        bass = 0.42f, bassFc = 88f,
-                        airRestore = 0.85f, airFc = 6200f,
-                        transientPunch = 0.48f, vocalFocus = 0.82f,
-                        width = 1.52f, ambience = 0.22f,
-                        thresholdDb = -15f, ratio = 1.55f, attackMs = 12f, releaseMs = 145f, makeupDb = 0.9f
+                        aiDrive = 0.95f,
+                        bass = 0.32f, bassFc = 80f,
+                        airRestore = 0.52f, airFc = 7800f,
+                        transientPunch = 0.34f, vocalFocus = 0.55f,
+                        width = 1.26f, ambience = 0.03f,
+                        thresholdDb = -5.0f, ratio = 1.12f, attackMs = 25f, releaseMs = 160f, makeupDb = 0.7f,
+                        bassMonoHz = 100f
                     )
                     else -> StudioProfile(
-                        aiDrive = 1.20f,
-                        bass = 0.68f, bassFc = 92f,
-                        airRestore = 0.86f, airFc = 5800f,
-                        transientPunch = 0.75f, vocalFocus = 0.65f,
-                        width = 1.48f, ambience = 0.16f,
-                        thresholdDb = -16f, ratio = 1.90f, attackMs = 10f, releaseMs = 125f, makeupDb = 1.2f
+                        aiDrive = 1.08f,
+                        bass = 0.48f, bassFc = 82f,
+                        airRestore = 0.48f, airFc = 7500f,
+                        transientPunch = 0.46f, vocalFocus = 0.44f,
+                        width = 1.24f, ambience = 0.0f,
+                        thresholdDb = -5.5f, ratio = 1.15f, attackMs = 22f, releaseMs = 145f, makeupDb = 0.9f,
+                        bassMonoHz = 105f
                     )
                 }
             }
             SpatialAudioMode.CONCERT_3D -> StudioProfile(
-                aiDrive = 1.15f,
-                bass = 0.52f, bassFc = 95f,
-                airRestore = 0.82f, airFc = 5600f,
-                transientPunch = 0.58f, vocalFocus = 0.55f,
-                width = 1.88f, ambience = 0.38f,
-                thresholdDb = -15f, ratio = 1.60f, attackMs = 12f, releaseMs = 140f, makeupDb = 0.9f
+                aiDrive = 1.05f,
+                bass = 0.42f, bassFc = 85f,
+                airRestore = 0.50f, airFc = 7200f,
+                transientPunch = 0.40f, vocalFocus = 0.42f,
+                width = 1.55f, ambience = 0.16f,
+                thresholdDb = -5.5f, ratio = 1.14f, attackMs = 24f, releaseMs = 150f, makeupDb = 0.8f,
+                bassMonoHz = 115f
             )
             SpatialAudioMode.DEEP_BASS -> StudioProfile(
-                aiDrive = 1.30f,
-                bass = 0.98f, bassFc = 98f,
-                airRestore = 0.62f, airFc = 6200f,
-                transientPunch = 0.85f, vocalFocus = 0.42f,
-                width = 1.24f, ambience = 0.08f,
-                thresholdDb = -17f, ratio = 2.40f, attackMs = 15f, releaseMs = 150f, makeupDb = 1.6f,
-                bassMonoHz = 130f
+                aiDrive = 1.18f,
+                bass = 0.82f, bassFc = 88f,
+                airRestore = 0.38f, airFc = 7800f,
+                transientPunch = 0.65f, vocalFocus = 0.30f,
+                width = 1.16f, ambience = 0.0f,
+                thresholdDb = -6.0f, ratio = 1.20f, attackMs = 25f, releaseMs = 160f, makeupDb = 1.2f,
+                bassMonoHz = 125f
             )
             SpatialAudioMode.CRYSTAL_VOCAL -> StudioProfile(
-                aiDrive = 1.10f,
-                bass = 0.35f, bassFc = 88f,
-                airRestore = 0.92f, airFc = 6000f,
-                transientPunch = 0.52f, vocalFocus = 0.96f,
-                width = 1.36f, ambience = 0.14f,
-                thresholdDb = -15f, ratio = 1.70f, attackMs = 10f, releaseMs = 120f, makeupDb = 1.0f
+                aiDrive = 1.00f,
+                bass = 0.25f, bassFc = 80f,
+                airRestore = 0.58f, airFc = 7200f,
+                transientPunch = 0.38f, vocalFocus = 0.72f,
+                width = 1.20f, ambience = 0.02f,
+                thresholdDb = -5.0f, ratio = 1.12f, attackMs = 22f, releaseMs = 140f, makeupDb = 0.8f,
+                bassMonoHz = 100f
             )
             SpatialAudioMode.OFF -> StudioProfile(
                 aiDrive = 0f,
                 bass = 0f, bassFc = 95f,
-                airRestore = 0f, airFc = 6200f,
+                airRestore = 0f, airFc = 6500f,
                 transientPunch = 0f, vocalFocus = 0f,
-                width = 1f, ambience = 0f,
-                thresholdDb = 0f, ratio = 1f, attackMs = 10f, releaseMs = 100f, makeupDb = 0f
+                width = 1.0f, ambience = 0f,
+                thresholdDb = 0f, ratio = 1.0f, attackMs = 12f, releaseMs = 120f, makeupDb = 0f
             )
         }
     }
