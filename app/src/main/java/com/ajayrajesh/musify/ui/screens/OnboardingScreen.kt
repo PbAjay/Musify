@@ -6,8 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,26 +17,25 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,312 +43,262 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import com.ajayrajesh.musify.ai.TasteEngine
-import com.ajayrajesh.musify.model.ArtistSeed
 import com.ajayrajesh.musify.ui.theme.MusifyAccent
 import com.ajayrajesh.musify.ui.theme.MusifyBackground
+import com.ajayrajesh.musify.ui.theme.MusifyCardBorder
 import com.ajayrajesh.musify.ui.theme.MusifyEmerald
 import com.ajayrajesh.musify.ui.theme.MusifySurface
-import com.ajayrajesh.musify.ui.theme.MusifySurfaceElevated
 import com.ajayrajesh.musify.ui.theme.MusifyTextMuted
+import com.ajayrajesh.musify.ui.theme.MusifyVioletGlow
 
-@OptIn(ExperimentalLayoutApi::class)
+private data class LanguageCardSpec(
+    val name: String,
+    val nativeScript: String,
+    val c1: Color,
+    val c2: Color
+)
+
+private data class ArtistPickSpec(
+    val name: String,
+    val language: String,
+    val c1: Color,
+    val c2: Color
+)
+
 @Composable
 fun OnboardingScreen(
-    onComplete: (List<String>, List<String>) -> Unit,
+    onComplete: (artists: List<String>, languages: List<String>) -> Unit,
     onSkip: () -> Unit
 ) {
+    var step by remember { mutableIntStateOf(0) }
+    val selectedLanguages = remember { mutableStateListOf<String>() }
     val selectedArtists = remember { mutableStateListOf<String>() }
-    val selectedStyles = remember { mutableStateListOf<String>() }
-    var regionFilter by remember { mutableStateOf("All") }
 
-    val visibleArtists = remember(regionFilter) {
-        when (regionFilter) {
-            "Indian" -> TasteEngine.ONBOARDING_ARTISTS.filter { it.region == "Indian" }
-            "Global" -> TasteEngine.ONBOARDING_ARTISTS.filter { it.region == "Global" }
-            else -> TasteEngine.ONBOARDING_ARTISTS
-        }
+    val languages = remember {
+        listOf(
+            LanguageCardSpec("Malayalam", "മലയാളം", Color(0xFF7C3AED), Color(0xFF2E1065)),
+            LanguageCardSpec("Tamil", "தமிழ்", Color(0xFFEC4899), Color(0xFF4C0519)),
+            LanguageCardSpec("Hindi", "हिन्दी", Color(0xFFEA580C), Color(0xFF431407)),
+            LanguageCardSpec("Telugu", "తెలుగు", Color(0xFF2563EB), Color(0xFF172554)),
+            LanguageCardSpec("Kannada", "ಕನ್ನಡ", Color(0xFFD97706), Color(0xFF451A03)),
+            LanguageCardSpec("Punjabi", "ਪੰਜਾਬੀ", Color(0xFFDC2626), Color(0xFF450A0A)),
+            LanguageCardSpec("Bengali", "বাংলা", Color(0xFF0D9488), Color(0xFF042F2E)),
+            LanguageCardSpec("Marathi", "मराठी", Color(0xFF9333EA), Color(0xFF3B0764)),
+            LanguageCardSpec("Gujarati", "ગુજરાતી", Color(0xFF4F46E5), Color(0xFF1E1B4B)),
+            LanguageCardSpec("English", "Global", Color(0xFF0EA5E9), Color(0xFF082F49))
+        )
+    }
+
+    val allArtists = remember {
+        listOf(
+            // Malayalam
+            ArtistPickSpec("Sushin Shyam", "Malayalam", Color(0xFF7C3AED), Color(0xFF1E1B4B)),
+            ArtistPickSpec("Jakes Bejoy", "Malayalam", Color(0xFF9333EA), Color(0xFF3B0764)),
+            ArtistPickSpec("ARJN", "Malayalam", Color(0xFF4F46E5), Color(0xFF0F172A)),
+            ArtistPickSpec("Dabzee", "Malayalam", Color(0xFFDB2777), Color(0xFF4C0519)),
+            ArtistPickSpec("Vineeth Sreenivasan", "Malayalam", Color(0xFF2563EB), Color(0xFF172554)),
+            ArtistPickSpec("Hesham Abdul Wahab", "Malayalam", Color(0xFF8B5CF6), Color(0xFF2E1065)),
+            // Tamil
+            ArtistPickSpec("Anirudh Ravichander", "Tamil", Color(0xFF9327FF), Color(0xFF2E1065)),
+            ArtistPickSpec("Sai Abhyankkar", "Tamil", Color(0xFFEC4899), Color(0xFF4C0519)),
+            ArtistPickSpec("A.R. Rahman", "Tamil", Color(0xFF6366F1), Color(0xFF1E1B4B)),
+            ArtistPickSpec("Yuvan Shankar Raja", "Tamil", Color(0xFFEA580C), Color(0xFF431407)),
+            ArtistPickSpec("Santhosh Narayanan", "Tamil", Color(0xFF0D9488), Color(0xFF042F2E)),
+            ArtistPickSpec("Paal Dabba", "Tamil", Color(0xFFDC2626), Color(0xFF450A0A)),
+            // Hindi
+            ArtistPickSpec("Arijit Singh", "Hindi", Color(0xFFDB2777), Color(0xFF4C0519)),
+            ArtistPickSpec("Pritam", "Hindi", Color(0xFF7C3AED), Color(0xFF2E1065)),
+            ArtistPickSpec("Vishal Mishra", "Hindi", Color(0xFFEA580C), Color(0xFF431407)),
+            ArtistPickSpec("Shreya Ghoshal", "Hindi", Color(0xFF9333EA), Color(0xFF3B0764)),
+            // Telugu / Kannada / Punjabi / Bengali / Marathi / Gujarati
+            ArtistPickSpec("Devi Sri Prasad", "Telugu", Color(0xFF2563EB), Color(0xFF172554)),
+            ArtistPickSpec("Thaman S", "Telugu", Color(0xFF7C3AED), Color(0xFF1E1B4B)),
+            ArtistPickSpec("Ravi Basrur", "Kannada", Color(0xFFD97706), Color(0xFF451A03)),
+            ArtistPickSpec("Diljit Dosanjh", "Punjabi", Color(0xFFDC2626), Color(0xFF450A0A)),
+            ArtistPickSpec("AP Dhillon", "Punjabi", Color(0xFF9327FF), Color(0xFF2E1065)),
+            ArtistPickSpec("Anupam Roy", "Bengali", Color(0xFF0D9488), Color(0xFF042F2E)),
+            ArtistPickSpec("Ajay-Atul", "Marathi", Color(0xFF9333EA), Color(0xFF3B0764)),
+            ArtistPickSpec("Aditya Gadhvi", "Gujarati", Color(0xFF4F46E5), Color(0xFF1E1B4B)),
+            // English
+            ArtistPickSpec("The Weeknd", "English", Color(0xFFDC2626), Color(0xFF1F070E)),
+            ArtistPickSpec("Billie Eilish", "English", Color(0xFF0EA5E9), Color(0xFF082F49)),
+            ArtistPickSpec("Travis Scott", "English", Color(0xFF7C3AED), Color(0xFF1E1B4B)),
+            ArtistPickSpec("Sabrina Carpenter", "English", Color(0xFFEC4899), Color(0xFF4C0519))
+        )
+    }
+
+    val filteredArtists = remember(selectedLanguages.toList()) {
+        if (selectedLanguages.isEmpty()) allArtists
+        else allArtists.filter { it.language in selectedLanguages }.ifEmpty { allArtists }
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFF1D0E36), MusifyBackground, Color(0xFF09080E))
-                )
+                Brush.verticalGradient(listOf(Color(0xFF170833), Color(0xFF0A0616), MusifyBackground))
             )
             .statusBarsPadding()
             .navigationBarsPadding()
+            .padding(horizontal = 16.dp)
     ) {
+        Spacer(Modifier.height(10.dp))
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MusifyEmerald, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Welcome to Musify", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black)
+                if (step == 1) {
+                    IconButton(onClick = { step = 0 }) {
+                        Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
+                    }
+                }
+                Column {
+                    Text(
+                        text = if (step == 0) "Step 1 of 2 • Languages" else "Step 2 of 2 • Favorite Artists",
+                        color = MusifyVioletGlow,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (step == 0) "Pick your music languages" else "Choose artists you love",
+                        color = Color.White,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                }
             }
             TextButton(onClick = onSkip) {
                 Text("Skip", color = MusifyTextMuted, fontWeight = FontWeight.SemiBold)
             }
         }
 
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
-        ) {
-            Column {
-                Text(
-                    text = "Shape your personal sound",
-                    color = Color.White,
-                    fontSize = 25.sp,
-                    fontWeight = FontWeight.Black
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Pick as many Indian or foreign artists and music styles as you want. Your Home feed adapts immediately.",
-                    color = MusifyTextMuted,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp
-                )
-            }
+        Text(
+            text = if (step == 0) "Taste AI uses your languages to build custom mixes every time."
+            else "Select as many artists as you want — Taste AI learns from every play.",
+            color = MusifyTextMuted,
+            fontSize = 13.sp,
+            modifier = Modifier.padding(top = 4.dp, bottom = 14.dp)
+        )
 
-            // Step 1: Artists (unlimited picks)
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "1. Favorite Artists (No limit)",
-                        color = Color.White,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                    Text(
-                        text = "${selectedArtists.size} picked",
-                        color = if (selectedArtists.isNotEmpty()) MusifyEmerald else MusifyTextMuted,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(listOf("All", "Indian", "Global")) { filter ->
-                        FilterChip(
-                            selected = regionFilter == filter,
-                            onClick = { regionFilter = filter },
-                            label = { Text(filter, fontSize = 12.sp, fontWeight = FontWeight.Bold) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MusifyEmerald,
-                                selectedLabelColor = Color.Black,
-                                containerColor = MusifySurfaceElevated,
-                                labelColor = Color.White
+        if (step == 0) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = 16.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                items(languages) { lang ->
+                    val chosen = lang.name in selectedLanguages
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(92.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Brush.linearGradient(listOf(lang.c1, lang.c2)))
+                            .border(
+                                width = if (chosen) 2.5.dp else 1.dp,
+                                color = if (chosen) Color.White else MusifyCardBorder,
+                                shape = RoundedCornerShape(18.dp)
                             )
-                        )
-                    }
-                }
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    visibleArtists.forEach { artist ->
-                        val picked = artist.name in selectedArtists
-                        ArtistSelectableCard(
-                            artist = artist,
-                            selected = picked,
-                            onToggle = {
-                                if (picked) selectedArtists.remove(artist.name)
-                                else selectedArtists.add(artist.name)
+                            .clickable {
+                                if (chosen) selectedLanguages.remove(lang.name)
+                                else selectedLanguages.add(lang.name)
                             }
-                        )
-                    }
-                }
-            }
-
-            // Step 2: Music styles & instruments (unlimited picks)
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "2. Vibes, Styles & Instruments",
-                        color = Color.White,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                    Text(
-                        text = "${selectedStyles.size} picked",
-                        color = if (selectedStyles.isNotEmpty()) MusifyEmerald else MusifyTextMuted,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    TasteEngine.ONBOARDING_STYLES.forEach { (styleName, hint) ->
-                        val picked = styleName in selectedStyles
-                        Column(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (picked) MusifyEmerald.copy(alpha = 0.20f) else MusifySurface)
-                                .border(
-                                    width = if (picked) 1.5.dp else 1.dp,
-                                    color = if (picked) MusifyEmerald else Color.White.copy(alpha = 0.10f),
-                                    shape = RoundedCornerShape(14.dp)
-                                )
-                                .clickable {
-                                    if (picked) selectedStyles.remove(styleName)
-                                    else selectedStyles.add(styleName)
-                                }
-                                .padding(horizontal = 13.dp, vertical = 9.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = styleName,
-                                    color = if (picked) MusifyEmerald else Color.White,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp
-                                )
-                                if (picked) {
-                                    Spacer(Modifier.width(5.dp))
-                                    Icon(Icons.Rounded.Check, contentDescription = null, tint = MusifyEmerald, modifier = Modifier.size(14.dp))
-                                }
+                            .padding(14.dp)
+                    ) {
+                        Column(modifier = Modifier.align(Alignment.BottomStart)) {
+                            Text(lang.nativeScript, color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text(lang.name, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Black)
+                        }
+                        if (chosen) {
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .align(Alignment.TopEnd)
+                                    .clip(CircleShape)
+                                    .background(MusifyEmerald),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                             }
-                            Text(
-                                text = hint,
-                                color = MusifyTextMuted,
-                                fontSize = 11.sp
-                            )
                         }
                     }
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MusifyBackground.copy(alpha = 0.96f))
-                .padding(horizontal = 18.dp, vertical = 12.dp)
-        ) {
             Button(
-                onClick = { onComplete(selectedArtists.toList(), selectedStyles.toList()) },
-                colors = ButtonDefaults.buttonColors(containerColor = MusifyEmerald, contentColor = Color.Black),
-                shape = RoundedCornerShape(50),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
+                onClick = { step = 1 },
+                enabled = selectedLanguages.isNotEmpty(),
+                colors = ButtonDefaults.buttonColors(containerColor = MusifyAccent, contentColor = Color.White),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp).height(52.dp)
             ) {
-                Text(
-                    text = if (selectedArtists.isEmpty() && selectedStyles.isEmpty()) {
-                        "Continue with Smart Defaults"
-                    } else {
-                        "Build My Home (${selectedArtists.size + selectedStyles.size} selected)"
-                    },
-                    fontWeight = FontWeight.Black,
-                    fontSize = 14.sp
-                )
+                Text("Next: Pick Artists (${selectedLanguages.size} selected)", fontWeight = FontWeight.Black, fontSize = 15.sp)
             }
-        }
-    }
-}
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = 16.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                items(filteredArtists) { artist ->
+                    val chosen = artist.name in selectedArtists
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Brush.linearGradient(listOf(artist.c1.copy(alpha = 0.75f), artist.c2)))
+                            .border(
+                                width = if (chosen) 2.2.dp else 1.dp,
+                                color = if (chosen) Color.White else MusifyCardBorder,
+                                shape = RoundedCornerShape(16.dp)
+                            )
+                            .clickable {
+                                if (chosen) selectedArtists.remove(artist.name)
+                                else selectedArtists.add(artist.name)
+                            }
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.35f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (chosen) {
+                                Icon(Icons.Rounded.Check, contentDescription = null, tint = MusifyEmerald, modifier = Modifier.size(22.dp))
+                            } else {
+                                Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(artist.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(artist.language, color = Color.White.copy(alpha = 0.72f), fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
 
-@Composable
-private fun ArtistSelectableCard(
-    artist: ArtistSeed,
-    selected: Boolean,
-    onToggle: () -> Unit
-) {
-    val c1 = Color(artist.accentHex)
-    Column(
-        modifier = Modifier
-            .width(104.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) c1.copy(alpha = 0.24f) else MusifySurface)
-            .border(
-                width = if (selected) 2.dp else 1.dp,
-                color = if (selected) MusifyEmerald else Color.White.copy(alpha = 0.08f),
-                shape = RoundedCornerShape(14.dp)
-            )
-            .clickable { onToggle() }
-            .padding(10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(contentAlignment = Alignment.BottomEnd) {
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(c1, c1.copy(alpha = 0.45f)))),
-                contentAlignment = Alignment.Center
+            Button(
+                onClick = { onComplete(selectedArtists.toList(), selectedLanguages.toList()) },
+                colors = ButtonDefaults.buttonColors(containerColor = MusifyAccent, contentColor = Color.White),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp).height(52.dp)
             ) {
-                Text(
-                    text = artist.name.split(" ").mapNotNull { it.firstOrNull()?.uppercaseChar() }.take(2).joinToString(""),
-                    color = Color.White,
-                    fontWeight = FontWeight.Black,
-                    fontSize = 17.sp
-                )
-                if (artist.imageUrl.isNotBlank()) {
-                    AsyncImage(
-                        model = artist.imageUrl,
-                        contentDescription = artist.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize().clip(CircleShape)
-                    )
-                }
-            }
-            if (selected) {
-                Box(
-                    modifier = Modifier
-                        .size(20.dp)
-                        .clip(CircleShape)
-                        .background(MusifyEmerald),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.Black, modifier = Modifier.size(13.dp))
-                }
+                Text("Start Listening (${selectedArtists.size} artists)", fontWeight = FontWeight.Black, fontSize = 15.sp)
             }
         }
-        Spacer(Modifier.height(7.dp))
-        Text(
-            text = artist.name,
-            color = Color.White,
-            fontWeight = FontWeight.Bold,
-            fontSize = 12.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
-        )
-        Text(
-            text = artist.region,
-            color = MusifyTextMuted,
-            fontSize = 10.sp,
-            textAlign = TextAlign.Center
-        )
     }
 }
