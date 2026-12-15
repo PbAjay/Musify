@@ -98,7 +98,7 @@ enum class AudioQuality(
     NORMAL("Medium", "Balanced stream • lightweight data use", 70, 0.5f),
     HIGH("High", "Clear, full sound • FLAC preferred", 128, 1.0f),
     VERY_HIGH("Very High", "High-bitrate stream • FLAC preferred", 160, 1.2f),
-    LOSSLESS_DAC("Lossless", "24-bit/44.1kHz Mastered FLAC • Full 64-bit DSP Vault", 1411, 10.5f)
+    LOSSLESS_DAC("Lossless", "Studio AI Master • Full 64-bit Real-Time DSP", 320, 1.5f)
 }
 
 enum class SpatialAudioMode(val label: String, val shortBadge: String, val description: String) {
