@@ -77,8 +77,7 @@ fun SettingsScreen(vm: MusifyViewModel) {
         ) {
             if (activePage != SettingsPage.ROOT) {
                 IconButton(onClick = { activePage = SettingsPage.ROOT }) {
-                    Icon(Icons.Rounded.ArrowBack, 
-contentDescription = "Back", tint = Color.White)
+                    Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
                 }
             }
             Text(
@@ -96,8 +95,7 @@ contentDescription = "Back", tint = Color.White)
                 SettingsPage.ACCOUNT -> AccountSettingsPage(vm = vm)
                 SettingsPage.MEDIA_QUALITY -> MediaQualitySettingsPage(vm = vm)
                 SettingsPage.PLAYBACK -> PlaybackSettingsPage(vm = vm)
-                SettingsPage.DATA_USAGE -> 
-DataUsageSettingsPage(vm = vm)
+                SettingsPage.DATA_USAGE -> DataUsageSettingsPage(vm = vm)
                 SettingsPage.AI_PRIVACY -> AiPrivacySettingsPage(vm = vm)
                 SettingsPage.ABOUT -> AboutSettingsPage(vm = vm)
             }
@@ -236,8 +234,7 @@ private fun SecurityVaultSettingsPage(vm: MusifyViewModel) {
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
                 .background(MusifySurface)
-                .border(1.dp, MusifyEmerald.copy(alpha = 0.35f), 
-RoundedCornerShape(16.dp))
+                .border(1.dp, MusifyEmerald.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -396,8 +393,7 @@ RoundedCornerShape(16.dp))
         )
     }
 
-    if (showRestorePassDialog && 
-pendingRestoreBytes != null) {
+    if (showRestorePassDialog && pendingRestoreBytes != null) {
         AlertDialog(
             onDismissRequest = { showRestorePassDialog = false },
             containerColor = MusifySurface,
@@ -439,8 +435,7 @@ private fun QuickSettingCard(
     Tactile3DCard(
         modifier = modifier,
         shape = RoundedCornerShape(16.dp),
-        baseColor = if (active) MusifyAccent.copy(alpha = 0.30f) else 
-MusifySurface,
+        baseColor = if (active) MusifyAccent.copy(alpha = 0.30f) else MusifySurface,
         rimColor = if (active) MusifyEmerald.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.14f),
         elevation = 7.dp,
         onClick = onClick
@@ -484,8 +479,7 @@ private fun SettingsTopicRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 14.dp),
-            verticalAlignment = 
-Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
@@ -547,8 +541,7 @@ private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
             title = "Wi-Fi streaming quality",
             description = "Choose audio quality when connected to Wi-Fi.",
             selected = settings.wifiQuality,
-            onSelect = 
-{ vm.updateSettings(wifiQuality = it) }
+            onSelect = { vm.updateSettings(wifiQuality = it) }
         )
 
         QualitySelectionCard(
@@ -672,8 +665,7 @@ private fun QualitySelectionCard(
                     .padding(vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) 
-{
+                Column(modifier = Modifier.weight(1f)) {
                     Text(q.label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     Text(q.subtitle, color = MusifyTextMuted, fontSize = 11.sp)
                     Spacer(Modifier.height(4.dp))
@@ -734,8 +726,7 @@ private fun PlaybackSettingsPage(vm: MusifyViewModel) {
                     fontWeight = FontWeight.Black
                 )
             }
-            Text("Smoothly fades out the ending track and fades into the next song.", color = 
-MusifyTextMuted, fontSize = 12.sp)
+            Text("Smoothly fades out the ending track and fades into the next song.", color = MusifyTextMuted, fontSize = 12.sp)
             Slider(
                 value = settings.crossfadeSeconds.toFloat(),
                 onValueChange = { vm.updateSettings(crossfadeSeconds = it.toInt()) },
@@ -792,8 +783,7 @@ private fun DataUsageSettingsPage(vm: MusifyViewModel) {
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = 
-Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Column(
             modifier = Modifier
@@ -825,8 +815,7 @@ Arrangement.spacedBy(14.dp)
 
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = 
-Arrangement.SpaceBetween) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Wi-Fi: ${DataUsageTracker.formatBytes(usage.wifiBytes)}", color = MusifyEmerald, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Text("Mobile Data: ${DataUsageTracker.formatBytes(usage.cellularBytes)}", color = MusifyMagenta, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
@@ -932,8 +921,7 @@ private fun AiPrivacySettingsPage(vm: MusifyViewModel) {
 @Composable
 private fun AccountSettingsPage(vm: MusifyViewModel) {
     val settings by vm.settings.collectAsState()
-    var listenerName by remember(settings.listenerName) 
-{ mutableStateOf(settings.listenerName) }
+    var listenerName by remember(settings.listenerName) { mutableStateOf(settings.listenerName) }
     var gmailProfile by remember(settings.gmailProfile) { mutableStateOf(settings.gmailProfile) }
     var youtubeApiKey by remember(settings.youtubeApiKey) { mutableStateOf(settings.youtubeApiKey) }
 
@@ -998,8 +986,7 @@ private fun AboutSettingsPage(vm: MusifyViewModel) {
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 
-8.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Column(
@@ -1015,8 +1002,7 @@ private fun AboutSettingsPage(vm: MusifyViewModel) {
             Text("By Ajay Rajesh", color = MusifyMagenta, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Text("Version ${BuildConfig.VERSION_NAME} • Studio Edition", color = MusifyEmerald, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Text(
-                "Direct GitHub APK release. If Google Play Protect warns on sideloaded updates, tap 
-More details -> Install anyway.",
+                "Direct GitHub APK release. If Google Play Protect warns on sideloaded updates, tap More details -> Install anyway.",
                 color = MusifyTextMuted,
                 fontSize = 11.sp
             )
