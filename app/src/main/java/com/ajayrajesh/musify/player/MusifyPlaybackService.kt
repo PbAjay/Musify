@@ -33,7 +33,8 @@ import com.ajayrajesh.musify.audio.MusifyAudioEnhancer
 import com.ajayrajesh.musify.security.MusifyRoutingDataSourceFactory
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
-import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.List
+enableFuture
 
 @OptIn(UnstableApi::class)
 class MusifyPlaybackService : MediaSessionService() {
@@ -87,7 +88,8 @@ class MusifyPlaybackService : MediaSessionService() {
             .build()
 
         if (rawPlayer.audioSessionId != 0) {
-            MusifyAudioEnhancer.attachToSession(this, rawPlayer.audioSessionId)
+            
+MusifyAudioEnhancer.attachToSession(this, rawPlayer.audioSessionId)
         }
 
         rawPlayer.addListener(object : Player.Listener {
@@ -103,7 +105,8 @@ class MusifyPlaybackService : MediaSessionService() {
                 forceRefreshNotification()
             }
 
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            override fun onMediaItemTransition(mediaItem: 
+MediaItem?, reason: Int) {
                 forceRefreshNotification()
             }
 
@@ -242,7 +245,8 @@ class MusifyPlaybackService : MediaSessionService() {
     }
 
     private fun refreshCustomButtons() {
-        mediaSession?.setCustomLayout(buildCustomButtons())
+        mediaSession?.setCustomLayout(buildCusto
+mButtons())
         mediaSession?.let { session ->
             runCatching { onUpdateNotification(session, true) }
         }
@@ -261,7 +265,8 @@ class MusifyPlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         MusifyPlaybackBridge.onNotificationButtonsUpdated = null
-        MusifyPlaybackBridge.onMetadataRefreshRequested = null
+        MusifyPlaybackBridge.onMetadataRefreshRequested = 
+null
         MusifyAudioEnhancer.releaseEffects()
         mediaSession?.run {
             player.release()
