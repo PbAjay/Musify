@@ -13,8 +13,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import 
-androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -174,8 +173,7 @@ fun LibraryScreen(
                     }
                 }
             } else if (subView == LibrarySubView.LOCAL_DEVICE) {
-                IconButton(onClick = 
-{ vm.scanLocalDeviceMusic() }) {
+                IconButton(onClick = { vm.scanLocalDeviceMusic() }) {
                     Icon(Icons.Rounded.Refresh, contentDescription = "Rescan Device", tint = MusifyEmerald)
                 }
             }
@@ -287,8 +285,7 @@ fun LibraryScreen(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(MusifySurface)
-                                    .border(1.dp, MusifyCardBorder, 
-RoundedCornerShape(14.dp))
+                                    .border(1.dp, MusifyCardBorder, RoundedCornerShape(14.dp))
                                     .clickable {
                                         vm.playSong(item.song, dlSongs, contextLabel = "Downloads")
                                         onOpenPlayer()
@@ -304,8 +301,7 @@ RoundedCornerShape(14.dp))
                                 )
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(item.song.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = 
-TextOverflow.Ellipsis)
+                                    Text(item.song.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(item.song.artist, color = MusifyTextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(
                                         "${item.qualityLabel} • ${item.audioCodec} • ${DataUsageTracker.formatBytes(item.fileSizeBytes)}",
@@ -358,8 +354,7 @@ TextOverflow.Ellipsis)
                                 "${localSongs.size} local tracks • Plays through Musify 64-bit DSP & FX Studio",
                                 color = MusifyEmerald,
                                 fontSize = 12.sp,
-                                fontWeight = 
-FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                         items(localSongs, key = { it.id }) { song ->
@@ -379,8 +374,7 @@ FontWeight.SemiBold
             }
             LibrarySubView.PLAYLIST -> {
                 val livePl = playlists.firstOrNull { it.id == openedPlaylist?.id }
-                val plSongs = livePl?.songs ?: 
-emptyList()
+                val plSongs = livePl?.songs ?: emptyList()
                 PlaylistDetailView(
                     title = livePl?.name ?: openedPlaylist?.name ?: "Playlist",
                     subtitle = "${plSongs.size} tracks",
@@ -420,8 +414,7 @@ emptyList()
                                 LibraryVaultTile(
                                     icon = Icons.Rounded.Favorite,
                                     title = "Liked Songs",
-                                    subtitle = "${likedSongs.size} 
-tracks",
+                                    subtitle = "${likedSongs.size} tracks",
                                     gradStart = Color(0xFF7C3AED),
                                     gradEnd = Color(0xFFDB2777),
                                     modifier = Modifier.weight(1f),
@@ -453,8 +446,7 @@ tracks",
                                 LibraryVaultTile(
                                     icon = Icons.Rounded.BarChart,
                                     title = "Listening Stats",
-                                    subtitle = "$
-{tasteProfile.totalPlays} plays • ${tasteProfile.totalMinutesListened}m",
+                                    subtitle = "${tasteProfile.totalPlays} plays • ${tasteProfile.totalMinutesListened}m",
                                     gradStart = Color(0xFF86198F),
                                     gradEnd = Color(0xFF4A044E),
                                     modifier = Modifier.weight(1f),
@@ -493,8 +485,7 @@ tracks",
                                             AsyncImage(
                                                 model = song.thumbnailUrl,
                                                 contentDescription = song.title,
-                                                contentScale = 
-ContentScale.Crop,
+                                                contentScale = ContentScale.Crop,
                                                 modifier = Modifier.fillMaxSize()
                                             )
                                             SpecularSheenOverlay(modifier = Modifier.matchParentSize(), topAlpha = 0.12f)
@@ -530,8 +521,7 @@ ContentScale.Crop,
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(1
-4.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(MusifySurface)
                                     .clickable { showCreateDialog = true }
                                     .padding(20.dp),
@@ -568,8 +558,7 @@ ContentScale.Crop,
                                         Text("Playlist • ${pl.songs.size} tracks", color = MusifyTextMuted, fontSize = 12.sp)
                                     }
                                     IconButton(onClick = { vm.deletePlaylist(pl.id) }) {
-                                        Icon(Icons.Rounded.Delete, 
-contentDescription = "Delete", tint = MusifyTextMuted)
+                                        Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = MusifyTextMuted)
                                     }
                                 }
                             }
@@ -678,8 +667,7 @@ private fun LibraryVaultTile(
                     .background(Color.Black.copy(alpha = 0.24f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = title, tint 
-= Color.White, modifier = Modifier.size(20.dp))
+                Icon(icon, contentDescription = title, tint = Color.White, modifier = Modifier.size(20.dp))
             }
             Spacer(Modifier.height(12.dp))
             Text(title, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -722,8 +710,7 @@ private fun PlaylistDetailView(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     PlaylistCoverCollage(songs = songs, size = 84.dp, isLikedBadge = isLikedCollection)
                     Spacer(Modifier.width(14.dp))
-                    Column(modifier = 
-Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black, maxLines = 2)
                         Text(subtitle, color = MusifyTextMuted, fontSize = 13.sp)
                     }
@@ -759,8 +746,7 @@ Modifier.weight(1f)) {
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, tint = MusifyEmerald, 
-modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Download, contentDescription = null, tint = MusifyEmerald, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Download All (${songs.size})", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
@@ -803,8 +789,7 @@ fun PlaylistCoverCollage(songs: List<Song>, size: Dp, isLikedBadge: Boolean) {
             .clip(RoundedCornerShape(10.dp))
             .background(
                 Brush.linearGradient(
-                    if (isLikedBadge) listOf(MusifyAccent, 
-MusifyMagenta)
+                    if (isLikedBadge) listOf(MusifyAccent, MusifyMagenta)
                     else listOf(Color(0xFF1E1B4B), Color(0xFF581C87))
                 )
             ),
@@ -818,8 +803,7 @@ MusifyMagenta)
                         AsyncImage(model = thumbs[1], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight())
                     }
                     Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        AsyncImage(model = thumbs[2], contentDescription = null, contentScale = ContentScale.Crop, modifier = 
-Modifier.weight(1f).fillMaxHeight())
+                        AsyncImage(model = thumbs[2], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight())
                         AsyncImage(model = thumbs[3], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight())
                     }
                 }
