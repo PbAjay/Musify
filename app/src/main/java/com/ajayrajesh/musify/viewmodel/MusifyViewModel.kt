@@ -83,7 +83,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private val _mixCoverMap = MutableStateFlow(mapOf("" to "").minus(""))
     val mixCoverMap = _mixCoverMap.asStateFlow()
 
-    private val _personalMixes = MutableStateFlow<List<MixPreset>>(emptyList())
+    private val _personalMixes = MutableStateFlo
+w<List<MixPreset>>(emptyList())
     val personalMixes: StateFlow<List<MixPreset>> = _personalMixes.asStateFlow()
 
     private val _artistRadios = MutableStateFlow<List<MixPreset>>(emptyList())
@@ -113,7 +114,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     val openedStation: StateFlow<MixPreset?> = _openedStation.asStateFlow()
 
     private val _stationSongs = MutableStateFlow<List<Song>>(emptyList())
-    val stationSongs: StateFlow<List<Song>> = _stationSongs.asStateFlow()
+    val stationSongs: StateFlow<List<Song>> = 
+_stationSongs.asStateFlow()
 
     private val _isLoadingStation = MutableStateFlow(false)
     val isLoadingStation: StateFlow<Boolean> = _isLoadingStation.asStateFlow()
@@ -144,7 +146,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     val likedSongs: StateFlow<List<Song>> = _likedSongs.asStateFlow()
 
     private val _downloadedTracks = MutableStateFlow(storage.getDownloadedTracks())
-    val downloadedTracks: StateFlow<List<DownloadedTrack>> = _downloadedTracks.asStateFlow()
+    val downloadedTracks: StateFlow<List<DownloadedTrack>> = 
+_downloadedTracks.asStateFlow()
 
     private val _localDeviceSongs = MutableStateFlow<List<Song>>(emptyList())
     val localDeviceSongs: StateFlow<List<Song>> = _localDeviceSongs.asStateFlow()
@@ -176,7 +179,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private val _history = MutableStateFlow(storage.getHistory())
     val history: StateFlow<List<ListeningRecord>> = _history.asStateFlow()
 
-    private val _tasteProfile = MutableStateFlow(TasteProfile())
+    private val _tasteProfile = 
+MutableStateFlow(TasteProfile())
     val tasteProfile: StateFlow<TasteProfile> = _tasteProfile.asStateFlow()
 
     private val _lyrics = MutableStateFlow<LyricsData?>(null)
@@ -205,21 +209,24 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
 
     val allMixPresets: List<MixPreset> = listOf(
         MixPreset("anirudh", "Anirudh & South Hits", "Anirudh, Sai Abhyankkar, Hiphop Tamizha", "Anirudh Ravichander hit songs mix", "Tamil", 0xFF8B5CF6, 0xFF3B82F6),
-        MixPreset("arjn", "ARJN & Mal-Rap", "ARJN, Aksomaniac, Dabzee, Vedan", "Malayalam rap hip hop songs mix", "Malayalam", 0xFF10B981, 0xFF065F46),
+        MixPreset("arjn", "ARJN & Mal-Rap", "ARJN, Aksomaniac, Dabzee, Vedan", "Malayalam rap 
+hip hop songs mix", "Malayalam", 0xFF10B981, 0xFF065F46),
         MixPreset("sai", "Fresh Indie & Pop Mix", "Sai Abhyankkar, Paal Dabba, indie & pop", "Indie pop hit songs mix 2026", "Tamil", 0xFFA855F7, 0xFFEC4899),
         MixPreset("swag", "Swag & Mass Bangers", "High-energy mass cinema anthems", "Tamil Malayalam swag mass banger songs 2026", "Vibe", 0xFFEF4444, 0xFFF97316),
         MixPreset("mal2026", "Malayalam Movie 2026", "Fresh Mollywood cinema soundtracks", "Malayalam new movie hit songs 2026", "Malayalam", 0xFF2563EB, 0xFF1D4ED8),
         MixPreset("tam2026", "Tamil Movie 2026", "Latest Kollywood movie releases", "Tamil new movie hit songs 2026", "Tamil", 0xFF0D9488, 0xFF0F766E),
         MixPreset("top2026", "Top 2026 Global", "Biggest chart hits streaming now", "Top trending hit songs 2026 official audio", "Global", 0xFFD97706, 0xFFB45309),
         MixPreset("mal_melody", "Malayalam Soul", "Jakes Bejoy, Hesham, Vineeth Sreenivasan", "Malayalam soulful melody hit songs", "Malayalam", 0xFF059669, 0xFF047857),
-        MixPreset("rahman", "A.R. Rahman & Classics", "Timeless Tamil, Hindi & Malayalam magic", "AR Rahman classic hit songs mix", "Classics", 0xFF6366F1, 0xFF4338CA),
+        MixPreset("rahman", "A.R. Rahman & 
+Classics", "Timeless Tamil, Hindi & Malayalam magic", "AR Rahman classic hit songs mix", "Classics", 0xFF6366F1, 0xFF4338CA),
         MixPreset("sushin", "Sushin & Jakes Radio", "Sushin Shyam, Jakes Bejoy, Rex Vijayan", "Sushin Shyam Jakes Bejoy hit songs", "Malayalam", 0xFF7C3AED, 0xFF5B21B6),
         MixPreset("night_drive", "Midnight Drive", "Synthwave, dark R&B & cruising beats", "Late night drive chill songs", "Vibe", 0xFF312E81, 0xFF6D28D9),
         MixPreset("gym_phonk", "Gym & Phonk Beast", "Heavy bass workout & Brazilian phonk", "Workout gym phonk bass music", "Vibe", 0xFFB91C1C, 0xFF7F1D1D),
         MixPreset("lofi", "Chill Lo-Fi Study", "Focus beats & soft ambient grooves", "Chill lofi study beats music", "Vibe", 0xFF0284C7, 0xFF0369A1),
         MixPreset("mollywood_indie", "Mollywood Indie", "Job Kurian, Thaikkudam Bridge, Avial", "Malayalam indie band hit songs", "Malayalam", 0xFF14B8A6, 0xFF0D9488),
         MixPreset("kuthu", "Kollywood Kuthu", "Non-stop dance floor Tamil bangers", "Tamil kuthu party dance hit songs", "Tamil", 0xFFDB2777, 0xFFBE185D),
-        MixPreset("hindi2026", "Bollywood Hits 2026", "Arijit Singh, Vishal Mishra, Pritam", "Hindi new movie hit songs 2026", "Hindi", 0xFFE11D48, 0xFF9F1239),
+        MixPreset("hindi2026", "Bollywood Hits 
+2026", "Arijit Singh, Vishal Mishra, Pritam", "Hindi new movie hit songs 2026", "Hindi", 0xFFE11D48, 0xFF9F1239),
         MixPreset("rainy_sad", "Rainy & Acoustic", "Unplugged heartbreak & monsoon moods", "Malayalam Tamil sad acoustic songs", "Vibe", 0xFF475569, 0xFF1E293B),
         MixPreset("mal2000s", "2000s Mollywood Gold", "Vidyasagar, Deepak Dev, Ouseppachan", "2000s Malayalam evergreen hit songs", "Classics", 0xFFCA8A04, 0xFFA16207),
         MixPreset("tam90s", "90s Tamil Evergreen", "Ilaiyaraaja, Harris Jayaraj, Yuvan", "Yuvan Harris Jayaraj Tamil hit songs", "Classics", 0xFF9333EA, 0xFF6B21A8),
@@ -243,7 +250,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private var plannedShuffleNextId: String? = null
     private var crossfadeTriggeredForId: String? = null
 
-        @Volatile private var lastPlayedStreamUrl: String? = null
+    @Volatile private var lastPlayedStreamUrl: String? = null
     @Volatile private var isCurrentTrackOffline: Boolean = false
 
     private val playerController = PlayerController(
@@ -320,10 +327,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         MusifyAudioEnhancer.setNormalizeVolume(_settings.value.normalizeVolume)
         if (_settings.value.spatialAudioMode == SpatialAudioMode.CONCERT_3D) {
             val p = AudioFxPreset.ORBITAL_8D
-            _audioFx.value = AudioFxState(
-                p, p.speed, p.pitch, p.reverbMix, p.orbital8D, p.lofiWarmth,
-                p.orbitalSpeakerFlow, p.orbitalSpeed, p.spatialDimension
-            )
+            _audioFx.value = AudioFxState(p, p.speed, p.pitch, p.reverbMix, p.orbital8D, p.lofiWarmth, p.orbitalSpeakerFlow, p.orbitalSpeed, p.spatialDimension)
         }
         MusifyAudioEnhancer.setLiveFx(_audioFx.value)
         recomputeTasteProfile()
@@ -357,7 +361,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         _snackbarMessage.value = "PIN Lock disabled"
     }
 
-    fun exportEncryptedLibraryBackup(passphrase: String) {
+    fun exportEncryptedLibraryBackup(passphrase: 
+String) {
         if (passphrase.length < 4) {
             _snackbarMessage.value = "Use a passphrase of at least 4 characters"
             return
@@ -375,7 +380,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             }
             res.onSuccess { file ->
                 val app = getApplication<Application>()
-                val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+                val uri = FileProvider.getUriForFile(app, 
+"${app.packageName}.fileprovider", file)
                 val share = Intent(Intent.ACTION_SEND).apply {
                     type = "application/octet-stream"
                     putExtra(Intent.EXTRA_STREAM, uri)
@@ -393,7 +399,28 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-        // Live FX Studio controls
+    fun importEncryptedLibraryBackup(bytes: ByteArray, passphrase: String) {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val plain = MusifyVaultCrypto.decryptBackupWithPassphrase(bytes, passphrase)
+                    storage.importLibraryBackupJson(plain)
+                }.getOrDefault(false)
+            }
+            if (ok) {
+                _likedSongs.value = storage.getLikedSongs()
+                _playlists.value = storage.getPlaylists()
+                _history.value = storage.getHistory()
+                _recentSearches.value = storage.getRecentSearches()
+                recomputeTasteProfile()
+                _snackbarMessage.value = "Backup restored successfully!"
+            } else {
+                _snackbarMessage.value = "Wrong passphrase or invalid backup file"
+            }
+        }
+    }
+
+    // Live FX Studio controls
     fun applyAudioFxPreset(preset: AudioFxPreset) {
         val next = AudioFxState(
             preset = preset,
@@ -432,26 +459,6 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             orbitalSpeakerFlow = orbitalSpeakerFlow,
             orbitalSpeed = orbitalSpeed.coerceIn(0.05f, 0.55f),
             spatialDimension = spatialDimension.coerceIn(8, 128)
-        )
-        _audioFx.value = next
-        playerController.setPlaybackSpeedAndPitch(next.speed, next.pitch)
-        MusifyAudioEnhancer.setLiveFx(next)
-    }
-
-    fun updateCustomAudioFx(
-        speed: Float = _audioFx.value.speed,
-        pitch: Float = _audioFx.value.pitch,
-        reverbMix: Float = _audioFx.value.reverbMix,
-        orbital8D: Boolean = _audioFx.value.orbital8D,
-        lofiWarmth: Float = _audioFx.value.lofiWarmth
-    ) {
-        val next = AudioFxState(
-            preset = AudioFxPreset.CUSTOM,
-            speed = speed.coerceIn(0.65f, 1.50f),
-            pitch = pitch.coerceIn(0.75f, 1.35f),
-            reverbMix = reverbMix.coerceIn(0f, 0.85f),
-            orbital8D = orbital8D,
-            lofiWarmth = lofiWarmth.coerceIn(0f, 1f)
         )
         _audioFx.value = next
         playerController.setPlaybackSpeedAndPitch(next.speed, next.pitch)
@@ -669,7 +676,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                         ?: (state.currentSong.durationSec * 1000L)
 
                     if (playingNow && !state.isLoadingStream && lastTickSampleMs > 0L) {
-                        val delta = (now - lastTickSampleMs).coerceIn(0L, 1_500L)
+                        val delta = (now - 
+lastTickSampleMs).coerceIn(0L, 1_500L)
                         val maxCap = if (dur > 0L) dur else 600_000L
                         accumulatedActiveMs = (accumulatedActiveMs + delta).coerceAtMost(maxCap)
                     }
@@ -684,7 +692,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                             val vol = (remainingMs.toFloat() / cfMs.toFloat()).coerceIn(0.08f, 1f)
                             playerController.setVolume(vol)
                             if (remainingMs <= 650L && crossfadeTriggeredForId != state.currentSong.id && state.queue.size > 1) {
-                                crossfadeTriggeredForId = state.currentSong.id
+                                crossfadeTriggeredForId = 
+state.currentSong.id
                                 onTrackCompleted()
                             }
                         } else if (fadeInJob?.isActive != true) {
@@ -709,7 +718,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-        private fun triggerFadeInIfCrossfadeEnabled(isAutoCrossfade: Boolean = false) {
+    private fun triggerFadeInIfCrossfadeEnabled(isAutoCrossfade: Boolean = false) {
         val cfSec = _settings.value.crossfadeSeconds
         fadeInJob?.cancel()
         if (!isAutoCrossfade || cfSec <= 0) {
@@ -730,7 +739,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     fun createPlaylistWithSongs(name: String, songs: List<Song>) {
         val clean = name.trim()
         if (clean.isBlank() || songs.isEmpty()) return
-        val playlist = Playlist(name = clean, songs = songs.distinctBy { it.id })
+        val playlist = Playlist(name = clean, songs = 
+songs.distinctBy { it.id })
         val updated = listOf(playlist) + _playlists.value
         _playlists.value = updated
         storage.savePlaylists(updated)
@@ -750,7 +760,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         val s = _settings.value
         if (s.dataSaverMode) return AudioQuality.LOW
         val onWifi = dataTracker.isOnWifi()
-        val chosen = if (onWifi) s.wifiQuality else s.cellularQuality
+        val chosen = if (onWifi) s.wifiQuality else 
+s.cellularQuality
         return if (chosen == AudioQuality.AUTO) {
             if (onWifi) AudioQuality.VERY_HIGH else AudioQuality.HIGH
         } else {
@@ -768,7 +779,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             val resolved = ytRepo.extractAudioStream(song, quality) ?: return@launch
             if (_playerState.value.currentSong?.id != song.id) return@launch
             val pos = playerController.currentPositionMs()
-            val wasPlaying = playerController.isPlaying()
+            val wasPlaying = 
+playerController.isPlaying()
             playerController.replaceCurrentStream(resolved.song, resolved.streamUrl, pos, wasPlaying)
             playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
             MusifyAudioEnhancer.adaptToTrack(getApplication(), resolved.song, resolved.credits.bitrateKbps)
@@ -966,7 +978,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
-    fun playSearchArtistMix(mix: SearchArtistMix) {
+    fun playSearchArtistMix(mix: 
+SearchArtistMix) {
         if (mix.tracks.isEmpty()) return
         lockedArtistRadioName = mix.artistName
         playSong(
@@ -1145,7 +1158,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             .mapNotNull { (id, c) -> songMap[id]?.let { it to c } }
         val topArtist = artistCounts.maxByOrNull { it.value }?.key
         val preferredArtistPic = topArtist?.let {
-            _artistImageMap.value[it.lowercase()]?.takeIf { u -> u.isNotBlank() } ?: artistArt[it]
+            
+_artistImageMap.value[it.lowercase()]?.takeIf { u -> u.isNotBlank() } ?: artistArt[it]
         }.orEmpty()
 
         return ListeningStatsSummary(
@@ -1208,7 +1222,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         suggestJob?.cancel()
         suggestJob = viewModelScope.launch {
             delay(220L)
-            if (_searchQuery.value.trim() != trimmed) return@launch
+            if (_searchQuery.value.trim() != trimmed) 
+return@launch
             val remote = ytRepo.fetchLiveSearchSuggestions(trimmed)
             val artistHint = if (trimmed.length >= 3) {
                 listOf("$trimmed mix", "$trimmed top songs")
@@ -1226,7 +1241,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         if (_settings.value.personalAiEnabled && !_settings.value.privateSession) {
             val updatedSearches = (listOf(q) + _recentSearches.value.filterNot { it.equals(q, true) }).take(12)
             _recentSearches.value = updatedSearches
-            storage.saveRecentSearches(updatedSearches)
+            
+storage.saveRecentSearches(updatedSearches)
             recomputeTasteProfile()
         }
 
@@ -1288,7 +1304,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             lockedArtistRadioName = null
         }
 
-        val newQueue = if (queueContext.isNotEmpty()) {
+        val newQueue = if 
+(queueContext.isNotEmpty()) {
             if (queueContext.any { it.id == song.id }) queueContext else listOf(song) + queueContext
         } else {
             val existing = _playerState.value.queue
@@ -1324,7 +1341,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             playerController.prefetchArtwork(song.thumbnailUrl)
         }
         playJob?.cancel()
-                playJob = viewModelScope.launch {
+        playJob = viewModelScope.launch {
           try {
             // 1. Local On-Device audio file
             if (song.localUri.isNotBlank()) {
@@ -1349,7 +1366,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 lastTickSampleMs = trackWallStartMs
                 playerController.playAudioStream(song, song.localUri, song.thumbnailUrl)
                 playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
-                triggerFadeInIfCrossfadeEnabled(isAutoCrossfade = false)
+                triggerFadeInIfCrossfadeEnabled(isAutoCrossfade = 
+false)
                 fetchLyricsForSong(song)
                 return@launch
             }
@@ -1381,7 +1399,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                         queue = updatedQueue,
                         currentIndex = updatedIdx,
                         currentCredits = offlineCredits,
-                        durationMs = offlineItem.song.durationSec * 1000L
+                        durationMs = 
+offlineItem.song.durationSec * 1000L
                     )
                 }
                 trackWallStartMs = System.currentTimeMillis()
@@ -1398,7 +1417,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             val quality = getActiveStreamQuality()
             val resolved = ytRepo.extractAudioStream(song, quality)
             if (resolved == null) {
-                _playerState.update { it.copy(isLoadingStream = false, isPlaying = false) }
+                _playerState.update { it.copy(isLoadingStream = false, isPlaying = 
+false) }
                 _snackbarMessage.value = "Track '${song.title}' is unavailable right now."
                 return@launch
             }
@@ -1415,7 +1435,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             baseUnrankedQueue = mergedRaw
 
             val finalQueue = if (_aiUpcomingMode.value && _settings.value.personalAiEnabled) {
-                val currentIdx = mergedRaw.indexOfFirst { it.id == resolved.song.id }.coerceAtLeast(0)
+                val currentIdx = 
+mergedRaw.indexOfFirst { it.id == resolved.song.id }.coerceAtLeast(0)
                 val head = mergedRaw.take(currentIdx + 1)
                 val tail = mergedRaw.drop(currentIdx + 1)
                 val rankedTail = tasteEngine.rankUpcomingCandidates(
@@ -1446,7 +1467,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             lastTickSampleMs = trackWallStartMs
             playerController.playAudioStream(resolved.song, resolved.streamUrl, song.thumbnailUrl)
             playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
-            triggerFadeInIfCrossfadeEnabled(isAutoCrossfade = false)
+            triggerFadeInIfCrossfadeEnabled()
             fetchLyricsForSong(resolved.song)
             schedulePrefetchNext()
             ensureEndlessQueue(resolved.song, finalQueue)
@@ -1473,7 +1494,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 return@launch
             }
-            val result = lyricsRepo.fetchLyrics(song.title, song.artist, song.durationSec)
+            val result = lyricsRepo.fetchLyrics(song.title, song.artist, 
+song.durationSec)
             if (result != null) {
                 storage.saveCachedLyrics(song.id, result)
             }
@@ -1517,7 +1539,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 val planned = plannedShuffleNextId
                     ?.let { id -> queue.indexOfFirst { it.id == id } }
                     ?.takeIf { it >= 0 && it != state.currentIndex }
-                planned ?: queue.indices.filter { it != state.currentIndex }.random()
+                planned ?: queue.indices.filter { it != 
+state.currentIndex }.random()
             }
             state.currentIndex + 1 < queue.size -> state.currentIndex + 1
             state.repeatMode == RepeatModeState.ALL -> 0
@@ -1561,7 +1584,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         _playerState.update { state ->
             val next = when (state.repeatMode) {
                 RepeatModeState.OFF -> RepeatModeState.ALL
-                RepeatModeState.ALL -> RepeatModeState.ONE
+                RepeatModeState.ALL -> 
+RepeatModeState.ONE
                 RepeatModeState.ONE -> RepeatModeState.OFF
             }
             state.copy(repeatMode = next)
@@ -1601,7 +1625,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             _playerState.value.durationMs.takeIf { it > 0L } ?: 600_000L
         }
 
-        val wallDeltaMs = if (trackWallStartMs > 0L) (now - trackWallStartMs).coerceIn(0L, maxTrackMs) else 0L
+        val wallDeltaMs = if (trackWallStartMs 
+> 0L) (now - trackWallStartMs).coerceIn(0L, maxTrackMs) else 0L
         val posMs = playerController.currentPositionMs().coerceIn(0L, maxTrackMs)
         val listenedMs = maxOf(accumulatedActiveMs, posMs).coerceAtMost(maxOf(maxTrackMs, wallDeltaMs)).coerceIn(0L, maxTrackMs)
 
@@ -1705,7 +1730,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         val updated = listOf(Playlist(name = clean)) + _playlists.value
         _playlists.value = updated
         storage.savePlaylists(updated)
-        _snackbarMessage.value = "Playlist '$clean' created"
+        _snackbarMessage.value = "Playlist '$clean' 
+created"
     }
 
     fun deletePlaylist(playlistId: String) {
@@ -1747,7 +1773,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             currentState.currentIndex
         }
         _playerState.update {
-            it.copy(queue = updated, currentIndex = adjustedIndex)
+            it.copy(queue = updated, currentIndex = 
+adjustedIndex)
         }
         _snackbarMessage.value = if (playNext) {
             "Will play '${song.title}' next"
@@ -1806,7 +1833,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                     if (previousDownload != null && previousDownload.mediaStoreUri != downloaded.mediaStoreUri) {
                         songDownloader.deleteDownloadedFile(previousDownload.mediaStoreUri)
                     }
-                    val labeled = downloaded.copy(quality = quality, qualityLabel = quality.label)
+                    val labeled = 
+downloaded.copy(quality = quality, qualityLabel = quality.label)
                     val updated = listOf(labeled) + _downloadedTracks.value.filterNot { it.song.id == labeled.song.id }
                     _downloadedTracks.value = updated
                     storage.saveDownloadedTracks(updated)
@@ -1841,7 +1869,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             _snackbarMessage.value = "Sleep timer cancelled"
             return
         }
-        _playerState.update { it.copy(sleepAfterCurrentTrack = false) }
+        _playerState.update 
+{ it.copy(sleepAfterCurrentTrack = false) }
         val totalSec = minutes * 60L
         _snackbarMessage.value = "Sleep timer set for $minutes min"
         sleepTimerJob = viewModelScope.launch {
@@ -1860,7 +1889,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     fun setSleepEndOfTrack() {
         sleepTimerJob?.cancel()
         _playerState.update { it.copy(sleepTimerRemainingSec = null, sleepAfterCurrentTrack = true) }
-        _snackbarMessage.value = "Playback will pause after this track"
+        _snackbarMessage.value = "Playback will 
+pause after this track"
     }
 
     fun updateSettings(
@@ -1875,7 +1905,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         normalizeVolume: Boolean = _settings.value.normalizeVolume,
         gaplessPlayback: Boolean = _settings.value.gaplessPlayback,
         autoQueue: Boolean = _settings.value.autoQueueRecommendations,
-        personalAiEnabled: Boolean = _settings.value.personalAiEnabled,
+        personalAiEnabled: Boolean = 
+_settings.value.personalAiEnabled,
         spatialAudioMode: SpatialAudioMode = _settings.value.spatialAudioMode,
         dacHighRes24BitEnabled: Boolean = _settings.value.dacHighRes24BitEnabled,
         enhancerLevel: EnhancerLevel = _settings.value.enhancerLevel,
