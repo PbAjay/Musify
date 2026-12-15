@@ -1,6 +1,7 @@
 package com.ajayrajesh.musify.ai
 
 import com.ajayrajesh.musify.model.ArtistSeed
+import com.ajayrajesh.musify.model.DetectedEmotion
 import com.ajayrajesh.musify.model.ListeningRecord
 import com.ajayrajesh.musify.model.MixPreset
 import com.ajayrajesh.musify.model.OnboardingPreferences
@@ -834,4 +835,116 @@ class TasteEngine {
             "Romantic" to "Love ballads & duets"
         )
     }
+
+    /**
+     * Live Emotion Detection from recent listening history, current track, and time of day.
+     */
+    fun detectCurrentEmotion(
+        history: List<ListeningRecord>,
+        currentSong: Song? = null
+    ): DetectedEmotion {
+        val recent = buildList {
+            if (currentSong != null) add(currentSong)
+            history.take(8).forEach { add(it.song) }
+        }
+        val text = recent.joinToString(" ") { "${it.title} ${it.artist} ${it.tags.joinToString(" ")}" }.lowercase()
+        val scores = mutableMapOf(
+            DetectedEmotion.EUPHORIC to 0,
+            DetectedEmotion.ROMANTIC to 0,
+            DetectedEmotion.MELANCHOLIC to 0,
+            DetectedEmotion.FOCUS to 0,
+            DetectedEmotion.ENERGETIC to 0,
+            DetectedEmotion.CHILL to 1
+        )
+        fun bump(e: DetectedEmotion, vararg kws: String) {
+            kws.forEach { if (text.contains(it)) scores[e] = (scores[e] ?: 0) + 3 }
+        }
+        bump(DetectedEmotion.EUPHORIC, "mass", "swag", "party", "kuthu", "dance", "edm", "banger", "remix")
+        bump(DetectedEmotion.ROMANTIC, "love", "romantic", "melody", "soul", "prema", "kaadhal", "ishq", "dil")
+        bump(DetectedEmotion.MELANCHOLIC, "sad", "rain", "heartbreak", "alone", "emotional", "unplugged", "acoustic")
+        bump(DetectedEmotion.FOCUS, "lofi", "lo-fi", "piano", "instrumental", "study", "focus", "ambient", "classical")
+        bump(DetectedEmotion.ENERGETIC, "phonk", "workout", "gym", "rap", "hip hop", "drive", "rock", "bass")
+
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        when (hour) {
+            in 22..23, in 0..4 -> scores[DetectedEmotion.MELANCHOLIC] = (scores[DetectedEmotion.MELANCHOLIC] ?: 0) + 2
+            in 5..9 -> scores[DetectedEmotion.FOCUS] = (scores[DetectedEmotion.FOCUS] ?: 0) + 2
+            in 17..21 -> scores[DetectedEmotion.ENERGETIC] = (scores[DetectedEmotion.ENERGETIC] ?: 0) + 1
+        }
+        return scores.maxByOrNull { it.value }?.key ?: DetectedEmotion.CHILL
+    }
+
+    /**
+     * 100% Dynamic Taste AI Mix Generator — zero hardcoded/pre-fixed mixes.
+     * Builds fresh custom mixes from the user's selected languages, favorite artists,
+     * detected live emotion, and listening history.
+     */
+    fun buildDynamicMixes(
+        languages: List<String>,
+        favoriteArtists: List<String>,
+        history: List<ListeningRecord>,
+        likedSongs: List<Song>,
+        emotion: DetectedEmotion
+    ): List<MixPreset> {
+        val activeLangs = languages.ifEmpty { listOf("Malayalam", "Tamil", "Hindi", "English") }
+        val primaryLang = activeLangs.first()
+        val topArtists = (favoriteArtists + history.take(15).map { it.song.artist.substringBefore(",").trim() } +
+            likedSongs.take(10).map { it.artist.substringBefore(",").trim() })
+            .filter { it.length >= 2 && !it.equals("Unknown Artist", ignoreCase = true) }
+            .distinct()
+
+        val result = mutableListOf<MixPreset>()
+        // 1. Live Emotion Mix
+        result.add(
+            MixPreset(
+                id = "ai_emotion_${emotion.name.lowercase()}",
+                title = "${emotion.label} Mix",
+                subtitle = "${emotion.tagline} • $primaryLang",
+                query = "$primaryLang ${emotion.queryHint}",
+                category = "Mood",
+                accentHex = emotion.accentHex,
+                secondaryHex = emotion.secondaryHex
+            )
+        )
+        // 2. Language-driven Dynamic Mixes
+        val palettes = listOf(
+            0xFF9327FFL to 0xFF3B0764L,
+            0xFFEC4899L to 0xFF4C0519L,
+            0xFF6366F1L to 0xFF1E1B4BL,
+            0xFF0EA5E9L to 0xFF0F172AL
+        )
+        activeLangs.take(4).forEachIndexed { idx, lang ->
+            val (c1, c2) = palettes[idx % palettes.size]
+            result.add(
+                MixPreset(
+                    id = "ai_lang_${lang.lowercase()}",
+                    title = "$lang Taste AI Mix",
+                    subtitle = "Freshly generated $lang picks for you",
+                    query = "$lang trending hit songs 2026 official audio",
+                    category = lang,
+                    accentHex = c1,
+                    secondaryHex = c2
+                )
+            )
+        }
+        // 3. Top Artist Fusion Mixes
+        topArtists.take(4).forEachIndexed { idx, artist ->
+            val (c1, c2) = palettes[(idx + 1) % palettes.size]
+            result.add(
+                MixPreset(
+                    id = "ai_artist_${artist.lowercase().replace(" ", "_")}",
+                    title = "$artist & Similar",
+                    subtitle = "Custom Taste AI blend around $artist",
+                    query = "$artist best hit songs official audio",
+                    category = "Artist",
+                    accentHex = c1,
+                    secondaryHex = c2,
+                    artistName = artist,
+                    strictArtistOnly = false
+                )
+            )
+        }
+        return result.distinctBy { it.id }
+    }
+
 }
