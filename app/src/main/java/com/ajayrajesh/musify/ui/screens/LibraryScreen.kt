@@ -166,7 +166,7 @@ fun LibraryScreen(
             if (subView == LibrarySubView.ROOT) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { showImportDialog = true }) {
-                        Icon(Icons.Rounded.Link, contentDescription = "Import YouTube Playlist", tint = MusifyEmerald, modifier = Modifier.size(24.dp))
+                        Icon(Icons.Rounded.Link, contentDescription = "Import Playlist", tint = MusifyEmerald, modifier = Modifier.size(24.dp))
                     }
                     IconButton(onClick = { showCreateDialog = true }) {
                         Icon(Icons.Rounded.Add, contentDescription = "New Playlist", tint = Color.White, modifier = Modifier.size(28.dp))
@@ -527,7 +527,7 @@ fun LibraryScreen(
                                     .padding(20.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text("Tap + to create a playlist or import a YouTube playlist URL", color = MusifyTextMuted, fontSize = 13.sp)
+                                Text("Tap + to create a playlist or import a playlist link", color = MusifyTextMuted, fontSize = 13.sp)
                             }
                         }
                     } else {
@@ -609,15 +609,15 @@ fun LibraryScreen(
         AlertDialog(
             onDismissRequest = { showImportDialog = false },
             containerColor = MusifySurface,
-            title = { Text("Import YouTube Playlist", color = Color.White, fontWeight = FontWeight.Bold) },
+            title = { Text("Import Playlist", color = Color.White, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Paste any public YouTube or YouTube Music playlist link.", color = MusifyTextMuted, fontSize = 12.sp)
+                    Text("Paste any public music playlist link.", color = MusifyTextMuted, fontSize = 12.sp)
                     OutlinedTextField(
                         value = importUrlText,
                         onValueChange = { importUrlText = it },
                         label = { Text("Playlist URL") },
-                        placeholder = { Text("https://youtube.com/playlist?list=...") },
+                        placeholder = { Text("Paste playlist link...") },
                         singleLine = true
                     )
                 }
