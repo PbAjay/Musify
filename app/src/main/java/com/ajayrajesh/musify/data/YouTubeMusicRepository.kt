@@ -146,7 +146,8 @@ class YouTubeMusicRepository {
             val url = "https://www.googleapis.com/youtube/v3/search" +
                 "?part=snippet&type=video&videoCategoryId=10&maxResults=30" +
                 "&q=$encoded&key=${URLEncoder.encode(apiKey.trim(), "UTF-8")}"
-            val req = Request.Builder().url(url).get().build()
+            val req = 
+Request.Builder().url(url).get().build()
             httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return emptyList()
                 val body = resp.body?.string() ?: return emptyList()
@@ -182,7 +183,8 @@ class YouTubeMusicRepository {
         quality: AudioQuality = AudioQuality.LOSSLESS_DAC
     ): ResolvedAudio? {
         val bundle = getBundle(song) ?: return null
-        return withContext(Dispatchers.Default) { buildResolved(bundle, quality) }
+        return withContext(Dispatchers.Default) 
+{ buildResolved(bundle, quality) }
     }
 
     suspend fun extractFreshAudioStream(
@@ -191,8 +193,11 @@ class YouTubeMusicRepository {
         excludeUrl: String? = null
     ): ResolvedAudio? = withContext(Dispatchers.IO) {
         bundleCache.remove(song.id)
-        val bundle = fetchBundleWithFullRescue(song, excludeUrl = excludeUrl, verifyHttpOk = excludeUrl != null)
-            ?: return@withContext null
+        val bundle = fetchBundleWithFullRescue(
+            song = song,
+            excludeUrl = excludeUrl,
+            verifyHttpOk = excludeUrl != null
+        ) ?: return@withContext null
         buildResolved(bundle, quality)
     }
 
@@ -278,7 +283,8 @@ class YouTubeMusicRepository {
         optionalApiKey: String = ""
     ): List<Song> = withContext(Dispatchers.IO) {
         val clean = artistName.trim()
-        if (clean.isBlank()) return@withContext emptyList()
+        if (clean.isBlank()) return@withContext 
+emptyList()
 
         val tokens = clean.lowercase()
             .replace(".", " ")
@@ -300,7 +306,8 @@ class YouTubeMusicRepository {
             val hay = "${song.artist} ${song.title}".lowercase().replace(".", " ")
             hay.contains(clean.lowercase().replace(".", " ")) ||
                 (tokens.isNotEmpty() && tokens.all { hay.contains(it) }) ||
-                (tokens.size >= 2 && tokens.any { it.length >= 4 && song.artist.lowercase().contains(it) })
+                (tokens.size >= 2 && 
+tokens.any { it.length >= 4 && song.artist.lowercase().contains(it) })
         }
 
         if (strictMatches.size >= 5) strictMatches else unique
@@ -328,15 +335,6 @@ class YouTubeMusicRepository {
         return deferred.await()
     }
 
-    /**
-     * 3-Layer Anti-UNPLAYABLE Stream Resolution Engine:
-     * 1. Direct NewPipe extraction on original video ID.
-     * 2. Direct YouTube Innertube player fallback (ANDROID_VR, IOS & TVHTML5_SIMPLY_EMBEDDED_PLAYER)
-     *    on original video ID, supporting both adaptive audio and progressive fallback formats.
-     * 3. Automatic Mirror Video-ID Rescue: if YouTube returns UNPLAYABLE ("This video is not available")
-     *    on a saved/topic video ID, automatically locates and resolves the closest playable mirror
-     *    for the exact same song & artist and caches it under the original song ID.
-     */
     private fun isStreamPlayableHttp(stream: CandidateStream): Boolean {
         return runCatching {
             val req = Request.Builder()
@@ -380,6 +378,16 @@ class YouTubeMusicRepository {
         )
     }
 
+    /**
+     * 3-Layer Anti-UNPLAYABLE & Anti-403 Stream Resolution Engine:
+     * 1. Direct NewPipe extraction (or Innertube first when recovering from HTTP 403).
+     * 2. Direct YouTube Innertube multi-client fallback (IOS 20.10.4 -> ANDROID_VR ->
+     *    WEB_EMBEDDED_PLAYER -> TVHTML5_SIMPLY_EMBEDDED_PLAYER) with exact User-Agent
+     *    registration in MusifyStreamHeaderRegistry and progressive fallback support.
+     * 3. Automatic Mirror Video-ID Rescue: if YouTube returns UNPLAYABLE ("This video is not available")
+     *    on a saved/topic video ID, locates and verifies the closest playable mirror for the same
+     *    song & artist and caches it under the original song ID.
+     */
     private suspend fun fetchBundleWithFullRescue(
         song: Song,
         excludeUrl: String? = null,
@@ -387,7 +395,6 @@ class YouTubeMusicRepository {
     ): StreamBundle? {
         val cleanId = extractVideoId(song.youtubeUrl) ?: song.id.takeIf { it.length == 11 }
 
-        // When recovering from an HTTP 403/source error, try Innertube clients FIRST (different client/UA)
         if (verifyHttpOk && !cleanId.isNullOrBlank()) {
             val fastInnertube = filterPlayableStreams(fetchBundleViaInnertube(cleanId, song), excludeUrl, true)
             if (fastInnertube != null) {
@@ -396,14 +403,12 @@ class YouTubeMusicRepository {
             }
         }
 
-        // Layer 1: Direct NewPipe extraction
         val direct = filterPlayableStreams(fetchBundleViaNewPipe(song), excludeUrl, verifyHttpOk)
         if (direct != null) {
             cacheBundle(song.id, direct)
             return direct
         }
 
-        // Layer 2: Direct Innertube ANDROID_VR / IOS / TV_EMBEDDED fallback on same videoId
         if (!cleanId.isNullOrBlank()) {
             val innertube = filterPlayableStreams(fetchBundleViaInnertube(cleanId, song), excludeUrl, verifyHttpOk)
             if (innertube != null) {
@@ -412,7 +417,6 @@ class YouTubeMusicRepository {
             }
         }
 
-        // Brief retry on NewPipe before searching mirrors
         delay(200L)
         val retryDirect = filterPlayableStreams(fetchBundleViaNewPipe(song), excludeUrl, verifyHttpOk)
         if (retryDirect != null) {
@@ -420,7 +424,6 @@ class YouTubeMusicRepository {
             return retryDirect
         }
 
-        // Layer 3: Automatic Mirror Video-ID Rescue (fixes UNPLAYABLE: "This video is not available")
         val rescued = filterPlayableStreams(rescueUnplayableSongViaMirror(song, cleanId), excludeUrl, true)
         if (rescued != null) {
             cacheBundle(song.id, rescued)
@@ -442,7 +445,8 @@ class YouTubeMusicRepository {
             val info = StreamInfo.getInfo(ServiceList.YouTube, targetUrl)
             val usable = info.audioStreams.filter { it.isUrl && it.content.isNotBlank() }
             val progressive = usable.filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
-            val chosenPool = progressive.ifEmpty { usable }
+            val chosenPool = progressive.ifEmpty 
+{ usable }
             if (chosenPool.isEmpty()) return null
 
             val mappedStreams = chosenPool.map { st ->
@@ -452,7 +456,8 @@ class YouTubeMusicRepository {
                     codecName = st.format?.name.orEmpty().ifBlank { "M4A" },
                     mimeType = st.format?.mimeType.orEmpty(),
                     ext = st.format?.suffix.orEmpty(),
-                    isProgressive = st.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP
+                    isProgressive = st.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP,
+                    userAgent = MusifyStreamHeaderRegistry.DEFAULT_USER_AGENT
                 )
             }
 
@@ -487,27 +492,22 @@ class YouTubeMusicRepository {
         }
     }
 
-    /**
-     * Direct YouTube Innertube player fallback using ANDROID_VR, IOS, and TV_EMBEDDED clients.
-     * Parses audio-only adaptiveFormats first, then falls back to progressive muxed formats
-     * (such as itag 18 MP4) if YouTube's SABR experiment strips adaptive audio formats.
-     */
     private fun fetchBundleViaInnertube(videoId: String, originalSong: Song): StreamBundle? {
         val clients = listOf(
+            Triple(
+                "IOS",
+                "20.10.4",
+                "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+            ),
             Triple(
                 "ANDROID_VR",
                 "1.60.19",
                 "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
             ),
             Triple(
-                "ANDROID_VR",
-                "1.43.32",
-                "com.google.android.apps.youtube.vr.oculus/1.43.32 (Linux; U; Android 12; eureka-user Build/SQ3A.220605.009.A1) gzip"
-            ),
-            Triple(
-                "IOS",
-                "20.10.4",
-                "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+                "WEB_EMBEDDED_PLAYER",
+                "1.20260101.00.00",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:131.0) Gecko/20100101 Firefox/131.0"
             ),
             Triple(
                 "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
@@ -529,6 +529,12 @@ class YouTubeMusicRepository {
                             addProperty("hl", "en")
                             addProperty("gl", "IN")
                             when (clientName) {
+                                "IOS" -> {
+                                    addProperty("deviceMake", "Apple")
+                                    addProperty("deviceModel", "iPhone16,2")
+                                    addProperty("osName", "iPhone")
+                                    addProperty("osVersion", "18.3.2.22D82")
+                                }
                                 "ANDROID_VR" -> {
                                     addProperty("androidSdkVersion", 32)
                                     addProperty("osName", "Android")
@@ -536,15 +542,9 @@ class YouTubeMusicRepository {
                                     addProperty("deviceMake", "Oculus")
                                     addProperty("deviceModel", "Quest 3")
                                 }
-                                "IOS" -> {
-                                    addProperty("deviceMake", "Apple")
-                                    addProperty("deviceModel", "iPhone16,2")
-                                    addProperty("osName", "iPhone")
-                                    addProperty("osVersion", "18.3.2.22D82")
-                                }
                             }
                         })
-                        if (clientName == "TVHTML5_SIMPLY_EMBEDDED_PLAYER") {
+                        if (clientName == "TVHTML5_SIMPLY_EMBEDDED_PLAYER" || clientName == "WEB_EMBEDDED_PLAYER") {
                             add("thirdParty", JsonObject().apply {
                                 addProperty("embedUrl", "https://www.youtube.com/")
                             })
@@ -570,7 +570,6 @@ class YouTubeMusicRepository {
                     val streamingData = root.getAsJsonObject("streamingData") ?: return@use
                     val parsed = mutableListOf<CandidateStream>()
 
-                    // 1. Prefer dedicated audio-only adaptiveFormats
                     parseInnertubeFormats(
                         array = streamingData.getAsJsonArray("adaptiveFormats"),
                         audioOnlyRequired = true,
@@ -578,10 +577,10 @@ class YouTubeMusicRepository {
                         out = parsed
                     )
 
-                    // 2. Fallback to progressive muxed formats (e.g., itag 18) if SABR stripped adaptive audio
                     if (parsed.isEmpty()) {
                         parseInnertubeFormats(
-                            array = streamingData.getAsJsonArray("formats"),
+                            array = 
+streamingData.getAsJsonArray("formats"),
                             audioOnlyRequired = false,
                             clientUa = ua,
                             out = parsed
@@ -625,7 +624,8 @@ class YouTubeMusicRepository {
             if (!el.isJsonObject) continue
             val obj = el.asJsonObject
             val mime = obj.get("mimeType")?.asString.orEmpty()
-            val isAudio = mime.startsWith("audio/", ignoreCase = true)
+            val isAudio = mime.startsWith("audio/", 
+ignoreCase = true)
             val isMuxedWithAudio = !audioOnlyRequired &&
                 mime.startsWith("video/", ignoreCase = true) &&
                 obj.has("audioChannels")
@@ -657,10 +657,6 @@ class YouTubeMusicRepository {
         }
     }
 
-    /**
-     * Searches alternate YouTube audio mirrors when the stored video ID is UNPLAYABLE
-     * ("This video is not available", deleted Topic track, or region-restricted upload).
-     */
     private suspend fun rescueUnplayableSongViaMirror(song: Song, brokenVideoId: String?): StreamBundle? {
         val cleanTitle = cleanTrackTitle(song.title)
             .replace(Regex("\\([^)]*\\)|\\[[^]]*]"), " ")
@@ -690,7 +686,8 @@ class YouTubeMusicRepository {
                     val hay = "${cand.title} ${cand.artist}".lowercase()
                     var score = 0
                     score += titleTokens.count { hay.contains(it) } * 12
-                    score += artistTokens.count { hay.contains(it) } * 8
+                    score += artistTokens.count 
+{ hay.contains(it) } * 8
                     if (song.durationSec > 0 && cand.durationSec > 0) {
                         val diff = abs(song.durationSec - cand.durationSec)
                         if (diff <= 12) score += 15 else if (diff <= 30) score += 6
@@ -789,7 +786,8 @@ class YouTubeMusicRepository {
                 val under56 = streams.filter { it.bitrateKbps in 16..56 }
                 val pool = under56.ifEmpty { streams }
                 pool.minWithOrNull(
-                    compareBy<CandidateStream> { it.bitrateKbps }.thenBy { if (isOpus(it)) 0 else 1 }
+                    compareBy<CandidateStream> 
+{ it.bitrateKbps }.thenBy { if (isOpus(it)) 0 else 1 }
                 )
             }
             AudioQuality.NORMAL -> closestTo(streams, 70)
@@ -926,7 +924,8 @@ class YouTubeMusicRepository {
             .replace(Regex("\\[Official\\s*(Music\\s*)?Video\\]", RegexOption.IGNORE_CASE), "")
             .replace(Regex("\\(Official\\s*Audio\\)", RegexOption.IGNORE_CASE), "")
             .replace(Regex("\\[Official\\s*Audio\\]", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("\\(Lyric\\s*Video\\)", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\(Lyric\\s*Video\\)", 
+RegexOption.IGNORE_CASE), "")
             .trim()
             .ifBlank { title }
     }
@@ -942,7 +941,8 @@ class YouTubeMusicRepository {
         return knownGenres.filter { combined.contains(it) }
     }
 
-    suspend fun importYouTubePlaylist(playlistUrl: String): Pair<String, List<Song>>? = withContext(Dispatchers.IO) {
+    suspend fun importYouTubePlaylist(playlistUrl: String): Pair<String, List<Song>>? = 
+withContext(Dispatchers.IO) {
         val clean = playlistUrl.trim()
         if (clean.isBlank()) return@withContext null
         runCatching {
@@ -979,7 +979,8 @@ class YouTubeMusicRepository {
                 .header("User-Agent", "Musify-Android")
                 .get()
                 .build()
-            httpClient.newCall(relReq).execute().use { resp ->
+            httpClient.newCall(relReq).execute().use 
+{ resp ->
                 if (!resp.isSuccessful) return@use emptyList()
                 val body = resp.body?.string() ?: return@use emptyList()
                 val data = JsonParser.parseString(body).asJsonObject.getAsJsonArray("data") ?: return@use emptyList()
