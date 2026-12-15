@@ -78,6 +78,7 @@ import com.ajayrajesh.musify.ui.components.NowPlayingSheet
 import com.ajayrajesh.musify.ui.components.SplashScreen
 import com.ajayrajesh.musify.ui.components.VaultLockOverlay
 import com.ajayrajesh.musify.ui.screens.ArtistProfileScreen
+import com.ajayrajesh.musify.ui.screens.AuthScreen
 import com.ajayrajesh.musify.ui.screens.HomeScreen
 import com.ajayrajesh.musify.ui.screens.LibraryScreen
 import com.ajayrajesh.musify.ui.screens.OnboardingScreen
@@ -137,6 +138,10 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showNowPlaying by remember { mutableStateOf(false) }
     var showListeningStats by remember { mutableStateOf(false) }
+    var showMiniSettings by remember { mutableStateOf(false) }
+    var showDevNotifs by remember { mutableStateOf(false) }
+    val currentUser by vm.currentUser.collectAsState()
+    val devNotifs by vm.devNotifications.collectAsState()
     var isVaultUnlocked by remember { mutableStateOf(!vm.hasVaultPin()) }
 
     val onboarding by vm.onboarding.collectAsState()
@@ -200,8 +205,7 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
         listOf(
             NavTab("Home", Icons.Rounded.Home),
             NavTab("Explore", Icons.Rounded.Explore),
-            NavTab("Library", Icons.Rounded.LibraryMusic),
-            NavTab("Settings", Icons.Rounded.Settings)
+            NavTab("Library", Icons.Rounded.LibraryMusic)
         )
     }
 
@@ -374,7 +378,7 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
                                 }
                                 selectedTab = 1
                             },
-                            onOpenSettings = { selectedTab = 3 }
+                            onOpenSettings = { showMiniSettings = true }
                         )
                         1 -> SearchScreen(
                             vm = vm,
@@ -386,13 +390,31 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
                             onOpenPlayer = { showNowPlaying = true },
                             onOpenStats = { showListeningStats = true }
                         )
-                        3 -> SettingsScreen(vm = vm)
                     }
                 }
             }
         }
 
-        if (!showSplash && !onboarding.completed) {
+        if (showMiniSettings) {
+            SettingsScreen(
+                vm = vm,
+                onBack = { showMiniSettings = false },
+                onSignOut = {
+                    showMiniSettings = false
+                    vm.logoutAccount()
+                }
+            )
+        }
+
+        if (!showSplash && currentUser == null) {
+            AuthScreen(
+                onLogin = { u, p -> vm.loginWithUsername(u, p) },
+                onSignUp = { u, p, d, n -> vm.signUpWithUsername(u, p, d, n) },
+                onRecoverWithDob = { u, d, np -> vm.recoverPasswordWithDob(u, d, np) }
+            )
+        }
+
+        if (!showSplash && currentUser != null && !onboarding.completed) {
             OnboardingScreen(
                 onComplete = { artists, styles ->
                     vm.completeOnboarding(artists, styles)
