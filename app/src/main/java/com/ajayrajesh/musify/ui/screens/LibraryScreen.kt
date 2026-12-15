@@ -1,3 +1,4 @@
+```kotlin
 package com.ajayrajesh.musify.ui.screens
 
 import androidx.compose.foundation.background
@@ -31,7 +32,6 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -151,7 +151,7 @@ fun LibraryScreen(
                 Text(
                     text = when (subView) {
                         LibrarySubView.LIKED -> "Liked Songs"
-                        LibrarySubView.DOWNLOADS -> "Encrypted Vault"
+                        LibrarySubView.DOWNLOADS -> "Downloads"
                         LibrarySubView.LOCAL_DEVICE -> "On This Device"
                         LibrarySubView.PLAYLIST -> openedPlaylist?.name ?: "Playlist"
                         LibrarySubView.ROOT -> "Your Library"
@@ -231,18 +231,18 @@ fun LibraryScreen(
                                     .background(Brush.linearGradient(listOf(Color(0xFF4C1D95), Color(0xFF9327FF)))),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Rounded.Lock, contentDescription = null, tint = Color.White, modifier = Modifier.size(32.dp))
+                                Icon(Icons.Rounded.Download, contentDescription = null, tint = Color.White, modifier = Modifier.size(32.dp))
                             }
                             Spacer(Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Encrypted Offline Vault", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Black)
+                                Text("Downloads", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Black)
                                 Text(
                                     "${downloadedTracks.size} offline songs • ${DataUsageTracker.formatBytes(totalBytes)}",
                                     color = MusifyEmerald,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
-                                Text("AES-256-CTR protected • Synced lyrics cached", color = MusifyTextMuted, fontSize = 11.sp)
+                                Text("Available offline • Instant playback", color = MusifyTextMuted, fontSize = 11.sp)
                             }
                             if (dlSongs.isNotEmpty()) {
                                 Box(
@@ -258,7 +258,7 @@ fun LibraryScreen(
                                         .clip(CircleShape)
                                         .background(Brush.linearGradient(listOf(MusifyAccent, MusifyVioletGlow)))
                                         .clickable {
-                                            vm.playSong(dlSongs.first(), dlSongs, contextLabel = "Offline Vault")
+                                            vm.playSong(dlSongs.first(), dlSongs, contextLabel = "Downloads")
                                             onOpenPlayer()
                                         },
                                     contentAlignment = Alignment.Center
@@ -288,7 +288,7 @@ fun LibraryScreen(
                                     .background(MusifySurface)
                                     .border(1.dp, MusifyCardBorder, RoundedCornerShape(14.dp))
                                     .clickable {
-                                        vm.playSong(item.song, dlSongs, contextLabel = "Offline Vault")
+                                        vm.playSong(item.song, dlSongs, contextLabel = "Downloads")
                                         onOpenPlayer()
                                     }
                                     .padding(10.dp),
@@ -405,7 +405,6 @@ fun LibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     contentPadding = PaddingValues(bottom = 26.dp)
                 ) {
-                    // Premium 2x2 Obsidian Vault Grid
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(
@@ -422,9 +421,9 @@ fun LibraryScreen(
                                     onClick = { subView = LibrarySubView.LIKED }
                                 )
                                 LibraryVaultTile(
-                                    icon = Icons.Rounded.Lock,
-                                    title = "Offline Vault",
-                                    subtitle = if (downloadedTracks.isEmpty()) "AES-256 ready" else "${downloadedTracks.size} • ${DataUsageTracker.formatBytes(totalDlBytes)}",
+                                    icon = Icons.Rounded.Download,
+                                    title = "Downloads",
+                                    subtitle = if (downloadedTracks.isEmpty()) "Offline music" else "${downloadedTracks.size} • ${DataUsageTracker.formatBytes(totalDlBytes)}",
                                     gradStart = Color(0xFF4C1D95),
                                     gradEnd = Color(0xFF7C3AED),
                                     modifier = Modifier.weight(1f),
@@ -749,7 +748,7 @@ private fun PlaylistDetailView(
                     ) {
                         Icon(Icons.Rounded.Download, contentDescription = null, tint = MusifyEmerald, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Download All (${songs.size}) to Encrypted Vault", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("Download All (${songs.size})", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -823,3 +822,4 @@ fun PlaylistCoverCollage(songs: List<Song>, size: Dp, isLikedBadge: Boolean) {
         }
     }
 }
+```
