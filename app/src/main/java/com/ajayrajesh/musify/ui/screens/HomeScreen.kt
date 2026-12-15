@@ -159,6 +159,9 @@ fun HomeScreen(
     val settings by vm.settings.collectAsState()
     val history by vm.history.collectAsState()
     val activeOutput by MusifyAudioEnhancer.activeOutputLabel.collectAsState()
+    val currentUser by vm.currentUser.collectAsState()
+    val detectedEmotion by vm.detectedEmotion.collectAsState()
+    val hasUnreadNotifs by vm.hasUnreadDevNotifs.collectAsState()
 
     var menuSong by remember { mutableStateOf<Song?>(null) }
 
@@ -168,7 +171,7 @@ fun HomeScreen(
                 line1 = "Music",
                 line2Prefix = "for Every ",
                 line2Highlight = "Mood",
-                subtitle = "Feel it. Play it.",
+                subtitle = "Detected Vibe: ${detectedEmotion.label}",
                 moonColor = Color(0xFFE0A3FF),
                 bgTop = Color(0xFF190B3A),
                 bgBottom = Color(0xFF0B051A),
@@ -326,12 +329,22 @@ fun HomeScreen(
                             .clickable { onOpenSettings() },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Person,
-                            contentDescription = "Profile & Settings",
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp)
-                        )
+                        val avatar = currentUser?.avatarUri.orEmpty()
+                        if (avatar.isNotBlank()) {
+                            AsyncImage(
+                                model = avatar,
+                                contentDescription = "Profile & Settings",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Person,
+                                contentDescription = "Profile & Settings",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     }
                 }
             }
