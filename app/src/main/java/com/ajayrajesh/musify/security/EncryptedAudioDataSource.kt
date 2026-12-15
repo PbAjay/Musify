@@ -12,11 +12,41 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
 
 /**
- * Seekable Media3 DataSource that decrypts AES-256-CTR .msfy audio files on the fly
+ * Maps each extracted stream URL to the exact User-Agent used to extract it,
+ * preventing googlevideo.com HTTP 403 Forbidden responses caused by client UA mismatch.
+ */
+object MusifyStreamHeaderRegistry {
+    const val DEFAULT_USER_AGENT =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:131.0) Gecko/20100101 Firefox/131.0"
+
+    private val urlUserAgents = ConcurrentHashMap<String, String>()
+
+    fun register(url: String, userAgent: String) {
+        if (url.isBlank() || userAgent.isBlank()) return
+        if (urlUserAgents.size > 160) {
+            urlUserAgents.clear()
+        }
+        urlUserAgents[url] = userAgent
+    }
+
+    fun userAgentFor(url: String?): String {
+        if (url.isNullOrBlank()) return DEFAULT_USER_AGENT
+        return urlUserAgents[url] ?: DEFAULT_USER_AGENT
+    }
+}
+
+/**
+ * Seekable Media3 DataSource that decrypts hidden AES-256-CTR offline audio files on the fly
  * with zero temporary plaintext files written to disk.
+ *
+ * Also automatically repairs legacy v1.4.0 FLAC STREAMINFO headers where `sampleRate` was
+ * written at offset 10 instead of 18 (which previously caused `ArithmeticException: divide by zero`).
  */
 @UnstableApi
 class EncryptedAudioDataSource(
@@ -27,17 +57,20 @@ class EncryptedAudioDataSource(
     private var raf: RandomAccessFile? = null
     private var cipher: Cipher? = null
     private var bytesRemaining: Long = 0L
+    private var currentPlainOffset: Long = 0L
+    private var repairedFlacHeader: ByteArray? = null
     private var opened: Boolean = false
 
     override fun open(dataSpec: DataSpec): Long {
         val uri = dataSpec.uri
         currentUri = uri
+        repairedFlacHeader = null
         transferInitializing(dataSpec)
 
-        val filePath = uri.path ?: throw IOException("Missing encrypted vault file path")
+        val filePath = uri.path ?: throw IOException("Missing offline audio file path")
         val file = File(filePath)
         if (!file.exists() || file.length() <= MusifyVaultCrypto.AUDIO_HEADER_SIZE) {
-            throw IOException("Encrypted audio file missing or corrupted: $filePath")
+            throw IOException("Offline audio file missing or corrupted: $filePath")
         }
 
         val handle = RandomAccessFile(file, "r")
@@ -45,7 +78,7 @@ class EncryptedAudioDataSource(
             val magic = ByteArray(4)
             handle.readFully(magic)
             if (!magic.contentEquals(MusifyVaultCrypto.AUDIO_MAGIC)) {
-                throw IOException("Invalid MSFY audio vault header")
+                throw IOException("Invalid offline audio container header")
             }
 
             val iv = ByteArray(16)
@@ -55,11 +88,25 @@ class EncryptedAudioDataSource(
             handle.skipBytes(32)
 
             val payloadSize = (file.length() - MusifyVaultCrypto.AUDIO_HEADER_SIZE).coerceAtLeast(0L)
+
+            // Inspect first 42 plaintext bytes once to auto-repair legacy v1.4.0 FLAC headers
+            if (payloadSize >= FLAC_HEADER_LEN) {
+                val encHead = ByteArray(FLAC_HEADER_LEN)
+                handle.seek(MusifyVaultCrypto.AUDIO_HEADER_SIZE.toLong())
+                handle.readFully(encHead)
+                val probeCipher = MusifyVaultCrypto.createSeekableAudioCipher(context, iv, 0L)
+                val decHead = probeCipher.update(encHead)
+                if (decHead != null && decHead.size == FLAC_HEADER_LEN) {
+                    repairedFlacHeader = buildRepairedFlacHeaderIfCorrupted(decHead)
+                }
+            }
+
             val startPos = dataSpec.position.coerceIn(0L, payloadSize)
             handle.seek(MusifyVaultCrypto.AUDIO_HEADER_SIZE + startPos)
 
             cipher = MusifyVaultCrypto.createSeekableAudioCipher(context, iv, startPos)
             raf = handle
+            currentPlainOffset = startPos
 
             val available = payloadSize - startPos
             bytesRemaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
@@ -92,9 +139,71 @@ class EncryptedAudioDataSource(
         val copyLen = minOf(decrypted.size, length)
         System.arraycopy(decrypted, 0, buffer, offset, copyLen)
 
+        // Overlay repaired 42-byte FLAC STREAMINFO header if reading inside bytes [0..42)
+        val patched = repairedFlacHeader
+        if (patched != null && currentPlainOffset < FLAC_HEADER_LEN) {
+            val start = currentPlainOffset.toInt()
+            val overlap = minOf(copyLen, FLAC_HEADER_LEN - start)
+            if (overlap > 0) {
+                System.arraycopy(patched, start, buffer, offset, overlap)
+            }
+        }
+
+        currentPlainOffset += copyLen
         bytesRemaining -= copyLen
         bytesTransferred(copyLen)
         return copyLen
+    }
+
+    /**
+     * Detects v1.4.0 FLAC files where `ByteBuffer.wrap(out, 8, 34)` + `putLong(10, packed)`
+     * accidentally wrote the sample-rate/channels/bps/totalSamples field at bytes [10..17]
+     * and left bytes [18..25] all zero (causing `sampleRate == 0` -> divide by zero).
+     */
+    private fun buildRepairedFlacHeaderIfCorrupted(hdr: ByteArray): ByteArray? {
+        if (hdr.size < FLAC_HEADER_LEN) return null
+        if (hdr[0] != 'f'.code.toByte() ||
+            hdr[1] != 'L'.code.toByte() ||
+            hdr[2] != 'a'.code.toByte() ||
+            hdr[3] != 'C'.code.toByte()
+        ) return null
+
+        var bytes18To25AllZero = true
+        for (i in 18..25) {
+            if (hdr[i].toInt() != 0) {
+                bytes18To25AllZero = false
+                break
+            }
+        }
+        if (!bytes18To25AllZero) return null
+
+        val rescuedPacked = ByteBuffer.wrap(hdr, 10, 8).order(ByteOrder.BIG_ENDIAN).long
+        val rescuedSr = ((rescuedPacked ushr 44) and 0xFFFFFL).toInt()
+        val rescuedCh = (((rescuedPacked ushr 41) and 0x7L).toInt()) + 1
+        val rescuedBps = (((rescuedPacked ushr 36) and 0x1FL).toInt()) + 1
+
+        val fixed = ByteArray(FLAC_HEADER_LEN)
+        fixed[0] = 'f'.code.toByte()
+        fixed[1] = 'L'.code.toByte()
+        fixed[2] = 'a'.code.toByte()
+        fixed[3] = 'C'.code.toByte()
+        fixed[4] = 0x80.toByte()
+        fixed[5] = 0x00
+        fixed[6] = 0x00
+        fixed[7] = 34
+
+        val bb = ByteBuffer.wrap(fixed).order(ByteOrder.BIG_ENDIAN)
+        bb.putShort(8, 4096)
+        bb.putShort(10, 4096)
+        val validPacked = if (rescuedSr in 8_000..192_000 && rescuedCh in 1..2 && rescuedBps in 8..32) {
+            rescuedPacked
+        } else {
+            ((44_100L and 0xFFFFFL) shl 44) or
+                ((1L and 0x7L) shl 41) or
+                ((23L and 0x1FL) shl 36)
+        }
+        bb.putLong(18, validPacked)
+        return fixed
     }
 
     override fun getUri(): Uri? = currentUri
@@ -102,6 +211,8 @@ class EncryptedAudioDataSource(
     override fun close() {
         currentUri = null
         cipher = null
+        repairedFlacHeader = null
+        currentPlainOffset = 0L
         runCatching { raf?.close() }
         raf = null
         if (opened) {
@@ -109,49 +220,57 @@ class EncryptedAudioDataSource(
             transferEnded()
         }
     }
+
+    private companion object {
+        const val FLAC_HEADER_LEN = 42
+    }
 }
 
 /**
  * Routing DataSource.Factory that sends msfy:// URIs through [EncryptedAudioDataSource]
- * and all other URIs (https://, content://, file://) through ExoPlayer's [DefaultDataSource].
+ * and all network URIs through an HTTP DataSource whose User-Agent dynamically matches
+ * the exact client that extracted the URL (preventing HTTP 403 Forbidden).
  */
 @UnstableApi
 class MusifyRoutingDataSourceFactory(
     private val context: Context
 ) : DataSource.Factory {
 
-    // Same browser-style User-Agent the extractor used to fetch the stream URLs, plus sane timeouts and
-    // redirect handling, so googlevideo.com serves the stream instead of rejecting a generic player UA.
-    private val httpFactory = DefaultHttpDataSource.Factory()
-        .setUserAgent(STREAM_USER_AGENT)
-        .setAllowCrossProtocolRedirects(true)
-        .setConnectTimeoutMs(15_000)
-        .setReadTimeoutMs(20_000)
-
-    private val defaultFactory = DefaultDataSource.Factory(context, httpFactory)
-
     override fun createDataSource(): DataSource {
         return RoutingDataSource(
-            encryptedSource = EncryptedAudioDataSource(context.applicationContext),
-            defaultSource = defaultFactory.createDataSource()
+            appContext = context.applicationContext,
+            encryptedSource = EncryptedAudioDataSource(context.applicationContext)
         )
     }
 
     private class RoutingDataSource(
-        private val encryptedSource: EncryptedAudioDataSource,
-        private val defaultSource: DataSource
+        private val appContext: Context,
+        private val encryptedSource: EncryptedAudioDataSource
     ) : DataSource {
 
+        private val transferListeners = mutableListOf<androidx.media3.datasource.TransferListener>()
         private var active: DataSource? = null
 
         override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {
+            transferListeners.add(transferListener)
             encryptedSource.addTransferListener(transferListener)
-            defaultSource.addTransferListener(transferListener)
         }
 
         override fun open(dataSpec: DataSpec): Long {
-            val useEncrypted = dataSpec.uri.scheme.equals(SCHEME_MSFY, ignoreCase = true)
-            val chosen = if (useEncrypted) encryptedSource else defaultSource
+            val uri = dataSpec.uri
+            val chosen: DataSource = if (uri.scheme.equals(SCHEME_MSFY, ignoreCase = true)) {
+                encryptedSource
+            } else {
+                val ua = MusifyStreamHeaderRegistry.userAgentFor(uri.toString())
+                val httpFactory = DefaultHttpDataSource.Factory()
+                    .setUserAgent(ua)
+                    .setAllowCrossProtocolRedirects(true)
+                    .setConnectTimeoutMs(15_000)
+                    .setReadTimeoutMs(20_000)
+                val ds = DefaultDataSource.Factory(appContext, httpFactory).createDataSource()
+                transferListeners.forEach { ds.addTransferListener(it) }
+                ds
+            }
             active = chosen
             return chosen.open(dataSpec)
         }
@@ -162,6 +281,9 @@ class MusifyRoutingDataSourceFactory(
 
         override fun getUri(): Uri? = active?.uri
 
+        override fun getResponseHeaders(): Map<String, List<String>> =
+            active?.responseHeaders ?: emptyMap()
+
         override fun close() {
             active?.close()
             active = null
@@ -170,9 +292,6 @@ class MusifyRoutingDataSourceFactory(
 
     companion object {
         const val SCHEME_MSFY = "msfy"
-
-        private const val STREAM_USER_AGENT =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
 
         fun toVaultUri(filePath: String): String =
             Uri.Builder().scheme(SCHEME_MSFY).path(filePath).build().toString()
