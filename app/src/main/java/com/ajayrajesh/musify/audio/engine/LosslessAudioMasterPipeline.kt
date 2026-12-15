@@ -296,7 +296,7 @@ object LosslessAudioMasterPipeline {
         }
     }
 
-    private fun buildFlacHeaderWithStreamInfo(
+        private fun buildFlacHeaderWithStreamInfo(
         sampleRate: Int,
         channels: Int,
         bps: Int,
@@ -313,7 +313,7 @@ object LosslessAudioMasterPipeline {
         out[6] = 0x00
         out[7] = 34
 
-        val si = ByteBuffer.wrap(out, 8, 34).order(ByteOrder.BIG_ENDIAN)
+        val si = ByteBuffer.wrap(out, 8, 34).slice().order(ByteOrder.BIG_ENDIAN)
         si.putShort(blockSize.toShort())
         si.putShort(blockSize.toShort())
         // bytes 4..9 = 0 (min/max frame size unknown)
