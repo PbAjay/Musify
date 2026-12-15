@@ -192,7 +192,7 @@ fun SearchScreen(
             onValueChange = { vm.updateSearchQuery(it) },
             placeholder = {
                 Text(
-                    "Search songs, artists, mixes or YouTube links...",
+                    "Search songs, artists, mixes or music links...",
                     color = MusifyTextMuted,
                     fontWeight = FontWeight.Medium,
                     fontSize = 14.sp
