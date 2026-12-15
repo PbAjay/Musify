@@ -40,8 +40,7 @@ class PlayerController(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var artworkJob: Job? = null
-    private val artworkCache = LruCache<String, 
-ByteArray>(12)
+    private val artworkCache = LruCache<String, ByteArray>(12)
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
@@ -79,8 +78,7 @@ ByteArray>(12)
                 onBufferingChanged(true)
             } else if (playbackState == Player.STATE_READY) {
                 onBufferingChanged(false)
-                // Guarantee instant playback on first 
-tap without requiring a second Play click
+                // Guarantee instant playback on first tap without requiring a second Play click
                 if (mc != null && autoPlayPendingForTrack != null && autoPlayPendingForTrack == activeId) {
                     autoPlayPendingForTrack = null
                     if (!mc.isPlaying) {
@@ -101,8 +99,7 @@ tap without requiring a second Play click
             if (isRealTrackEnd) {
                 hasReportedEndedForTrack = true
             }
-            val effectivePlaying = mc?.isPlaying == 
-true ||
+            val effectivePlaying = mc?.isPlaying == true ||
                 (playbackState == Player.STATE_BUFFERING && mc?.playWhenReady == true)
             onPlaybackStateChanged(effectivePlaying, isRealTrackEnd)
         }
@@ -119,8 +116,7 @@ true ||
                     val mc = future.get()
                     controller = mc
                     mc.addListener(listener)
-                    if (mc.playbackState == Player.STATE_ENDED && !
-hasReportedEndedForTrack && currentTrackId != null) {
+                    if (mc.playbackState == Player.STATE_ENDED && !hasReportedEndedForTrack && currentTrackId != null) {
                         hasReportedEndedForTrack = true
                         onPlaybackStateChanged(false, true)
                     }
@@ -182,8 +178,7 @@ hasReportedEndedForTrack && currentTrackId != null) {
     }
 
     fun prefetchArtwork(url: String) {
-        if (url.isBlank() || artworkCache.get(url) != 
-null) return
+        if (url.isBlank() || artworkCache.get(url) != null) return
         artworkJob?.cancel()
         artworkJob = scope.launch {
             val bytes = fetchCompressedArtworkBytes(url) ?: return@launch
@@ -203,8 +198,7 @@ null) return
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
             .setIsPlayable(true)
             .apply {
-                if (artworkBytes != null && 
-artworkBytes.isNotEmpty()) {
+                if (artworkBytes != null && artworkBytes.isNotEmpty()) {
                     setArtworkData(artworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
                 }
                 if (song.thumbnailUrl.isNotBlank()) {
@@ -226,8 +220,7 @@ artworkBytes.isNotEmpty()) {
                 .url(url)
                 .header("User-Agent", "Mozilla/5.0")
                 .build()
-            httpClient.newCall(req).execute().use 
-{ resp ->
+            httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@runCatching null
                 val raw = resp.body?.bytes() ?: return@runCatching null
                 val decoded = BitmapFactory.decodeByteArray(raw, 0, raw.size) ?: return@runCatching null
@@ -243,8 +236,7 @@ artworkBytes.isNotEmpty()) {
                     decoded
                 }
                 val out = ByteArrayOutputStream()
-                scaled.compress(Bitmap.CompressFormat.JPEG, 
-85, out)
+                scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
                 scaled.recycle()
                 out.toByteArray()
             }
