@@ -31,7 +31,8 @@ import java.util.concurrent.TimeUnit
 class PlayerController(
     private val context: Context,
     private val onPlaybackStateChanged: (isPlaying: Boolean, ended: Boolean) -> Unit,
-    private val onStreamError: (message: String) -> Unit = {}
+    private val onStreamError: (message: String) -> Unit = {},
+    private val onBufferingChanged: (isBuffering: Boolean) -> Unit = {}
 ) {
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
@@ -48,23 +49,47 @@ class PlayerController(
     @Volatile private var isSwitchingTrack: Boolean = false
     @Volatile private var currentTrackId: String? = null
     @Volatile private var hasReportedEndedForTrack: Boolean = false
+    @Volatile private var autoPlayPendingForTrack: String? = null
 
     /** A play request that arrived before the MediaController finished connecting to the service. */
     private var pendingAction: (() -> Unit)? = null
 
     private val listener = object : Player.Listener {
         override fun onPlayerError(error: PlaybackException) {
+            autoPlayPendingForTrack = null
+            onBufferingChanged(false)
             val detail = (error.cause?.message ?: error.message ?: error.errorCodeName)
             onStreamError(detail)
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) {
+                autoPlayPendingForTrack = null
+                onBufferingChanged(false)
+            }
             onPlaybackStateChanged(isPlaying, false)
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             val mc = controller
             val activeId = mc?.currentMediaItem?.mediaId ?: currentTrackId
+
+            if (playbackState == Player.STATE_BUFFERING && mc?.playWhenReady == true) {
+                onBufferingChanged(true)
+            } else if (playbackState == Player.STATE_READY) {
+                onBufferingChanged(false)
+                // Guarantee instant playback on first tap without requiring a second Play click
+                if (mc != null && autoPlayPendingForTrack != null && autoPlayPendingForTrack == activeId) {
+                    autoPlayPendingForTrack = null
+                    if (!mc.isPlaying) {
+                        mc.playWhenReady = true
+                        mc.play()
+                    }
+                }
+            } else if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
+                onBufferingChanged(false)
+            }
+
             val isRealTrackEnd = playbackState == Player.STATE_ENDED &&
                 !isSwitchingTrack &&
                 !hasReportedEndedForTrack &&
@@ -74,7 +99,9 @@ class PlayerController(
             if (isRealTrackEnd) {
                 hasReportedEndedForTrack = true
             }
-            onPlaybackStateChanged(mc?.isPlaying == true, isRealTrackEnd)
+            val effectivePlaying = mc?.isPlaying == true ||
+                (playbackState == Player.STATE_BUFFERING && mc?.playWhenReady == true)
+            onPlaybackStateChanged(effectivePlaying, isRealTrackEnd)
         }
     }
 
@@ -106,7 +133,6 @@ class PlayerController(
     fun playAudioStream(song: Song, streamUrl: String, artworkSourceUrl: String = song.thumbnailUrl) {
         val mc = controller
         if (mc == null) {
-            // Service connection not ready yet: remember the request instead of silently dropping it.
             pendingAction = { playAudioStream(song, streamUrl, artworkSourceUrl) }
             connect()
             return
@@ -116,11 +142,14 @@ class PlayerController(
         isSwitchingTrack = true
         currentTrackId = song.id
         hasReportedEndedForTrack = false
+        autoPlayPendingForTrack = song.id
 
         val cachedArt = artworkCache.get(artworkSourceUrl) ?: artworkCache.get(song.thumbnailUrl)
         val item = buildMediaItem(song, streamUrl, artworkBytes = cachedArt)
 
-        mc.setMediaItem(item, true)
+        mc.volume = 1f
+        mc.setMediaItem(item, 0L)
+        mc.playWhenReady = true
         mc.prepare()
         mc.play()
         isSwitchingTrack = false
@@ -137,8 +166,11 @@ class PlayerController(
         isSwitchingTrack = true
         currentTrackId = song.id
         hasReportedEndedForTrack = false
+        autoPlayPendingForTrack = if (resumePlaying) song.id else null
         val item = buildMediaItem(song, streamUrl, artworkBytes = artworkCache.get(song.thumbnailUrl))
+        mc.volume = 1f
         mc.setMediaItem(item, positionMs.coerceAtLeast(0L))
+        mc.playWhenReady = resumePlaying
         mc.prepare()
         if (resumePlaying) mc.play()
         isSwitchingTrack = false
@@ -213,14 +245,26 @@ class PlayerController(
 
     fun togglePlayPause() {
         val mc = controller ?: return
-        if (mc.isPlaying) mc.pause() else mc.play()
+        if (mc.isPlaying || (mc.playbackState == Player.STATE_BUFFERING && mc.playWhenReady)) {
+            autoPlayPendingForTrack = null
+            mc.pause()
+        } else {
+            mc.volume = 1f
+            mc.playWhenReady = true
+            mc.play()
+        }
     }
 
     fun play() {
-        controller?.play()
+        controller?.let {
+            it.volume = 1f
+            it.playWhenReady = true
+            it.play()
+        }
     }
 
     fun pause() {
+        autoPlayPendingForTrack = null
         controller?.pause()
     }
 
@@ -235,7 +279,10 @@ class PlayerController(
         return if (d > 0L) d else 0L
     }
 
-    fun isPlaying(): Boolean = controller?.isPlaying == true
+    fun isPlaying(): Boolean {
+        val mc = controller ?: return false
+        return mc.isPlaying || (mc.playbackState == Player.STATE_BUFFERING && mc.playWhenReady)
+    }
 
     fun setPlaybackSpeedAndPitch(speed: Float, pitch: Float) {
         val safeSpeed = speed.coerceIn(0.5f, 2.0f)
