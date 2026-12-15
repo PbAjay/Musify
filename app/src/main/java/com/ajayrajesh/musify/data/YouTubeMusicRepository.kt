@@ -146,8 +146,7 @@ class YouTubeMusicRepository {
             val url = "https://www.googleapis.com/youtube/v3/search" +
                 "?part=snippet&type=video&videoCategoryId=10&maxResults=30" +
                 "&q=$encoded&key=${URLEncoder.encode(apiKey.trim(), "UTF-8")}"
-            val req = 
-Request.Builder().url(url).get().build()
+            val req = Request.Builder().url(url).get().build()
             httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return emptyList()
                 val body = resp.body?.string() ?: return emptyList()
@@ -183,8 +182,7 @@ Request.Builder().url(url).get().build()
         quality: AudioQuality = AudioQuality.LOSSLESS_DAC
     ): ResolvedAudio? {
         val bundle = getBundle(song) ?: return null
-        return withContext(Dispatchers.Default) 
-{ buildResolved(bundle, quality) }
+        return withContext(Dispatchers.Default) { buildResolved(bundle, quality) }
     }
 
     suspend fun extractFreshAudioStream(
@@ -283,8 +281,7 @@ Request.Builder().url(url).get().build()
         optionalApiKey: String = ""
     ): List<Song> = withContext(Dispatchers.IO) {
         val clean = artistName.trim()
-        if (clean.isBlank()) return@withContext 
-emptyList()
+        if (clean.isBlank()) return@withContext emptyList()
 
         val tokens = clean.lowercase()
             .replace(".", " ")
@@ -306,8 +303,7 @@ emptyList()
             val hay = "${song.artist} ${song.title}".lowercase().replace(".", " ")
             hay.contains(clean.lowercase().replace(".", " ")) ||
                 (tokens.isNotEmpty() && tokens.all { hay.contains(it) }) ||
-                (tokens.size >= 2 && 
-tokens.any { it.length >= 4 && song.artist.lowercase().contains(it) })
+                (tokens.size >= 2 && tokens.any { it.length >= 4 && song.artist.lowercase().contains(it) })
         }
 
         if (strictMatches.size >= 5) strictMatches else unique
@@ -445,8 +441,7 @@ tokens.any { it.length >= 4 && song.artist.lowercase().contains(it) })
             val info = StreamInfo.getInfo(ServiceList.YouTube, targetUrl)
             val usable = info.audioStreams.filter { it.isUrl && it.content.isNotBlank() }
             val progressive = usable.filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
-            val chosenPool = progressive.ifEmpty 
-{ usable }
+            val chosenPool = progressive.ifEmpty { usable }
             if (chosenPool.isEmpty()) return null
 
             val mappedStreams = chosenPool.map { st ->
@@ -579,8 +574,7 @@ tokens.any { it.length >= 4 && song.artist.lowercase().contains(it) })
 
                     if (parsed.isEmpty()) {
                         parseInnertubeFormats(
-                            array = 
-streamingData.getAsJsonArray("formats"),
+                            array = streamingData.getAsJsonArray("formats"),
                             audioOnlyRequired = false,
                             clientUa = ua,
                             out = parsed
@@ -624,8 +618,7 @@ streamingData.getAsJsonArray("formats"),
             if (!el.isJsonObject) continue
             val obj = el.asJsonObject
             val mime = obj.get("mimeType")?.asString.orEmpty()
-            val isAudio = mime.startsWith("audio/", 
-ignoreCase = true)
+            val isAudio = mime.startsWith("audio/", ignoreCase = true)
             val isMuxedWithAudio = !audioOnlyRequired &&
                 mime.startsWith("video/", ignoreCase = true) &&
                 obj.has("audioChannels")
@@ -686,8 +679,7 @@ ignoreCase = true)
                     val hay = "${cand.title} ${cand.artist}".lowercase()
                     var score = 0
                     score += titleTokens.count { hay.contains(it) } * 12
-                    score += artistTokens.count 
-{ hay.contains(it) } * 8
+                    score += artistTokens.count { hay.contains(it) } * 8
                     if (song.durationSec > 0 && cand.durationSec > 0) {
                         val diff = abs(song.durationSec - cand.durationSec)
                         if (diff <= 12) score += 15 else if (diff <= 30) score += 6
@@ -786,8 +778,7 @@ ignoreCase = true)
                 val under56 = streams.filter { it.bitrateKbps in 16..56 }
                 val pool = under56.ifEmpty { streams }
                 pool.minWithOrNull(
-                    compareBy<CandidateStream> 
-{ it.bitrateKbps }.thenBy { if (isOpus(it)) 0 else 1 }
+                    compareBy<CandidateStream> { it.bitrateKbps }.thenBy { if (isOpus(it)) 0 else 1 }
                 )
             }
             AudioQuality.NORMAL -> closestTo(streams, 70)
@@ -924,8 +915,7 @@ ignoreCase = true)
             .replace(Regex("\\[Official\\s*(Music\\s*)?Video\\]", RegexOption.IGNORE_CASE), "")
             .replace(Regex("\\(Official\\s*Audio\\)", RegexOption.IGNORE_CASE), "")
             .replace(Regex("\\[Official\\s*Audio\\]", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("\\(Lyric\\s*Video\\)", 
-RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\(Lyric\\s*Video\\)", RegexOption.IGNORE_CASE), "")
             .trim()
             .ifBlank { title }
     }
@@ -941,8 +931,7 @@ RegexOption.IGNORE_CASE), "")
         return knownGenres.filter { combined.contains(it) }
     }
 
-    suspend fun importYouTubePlaylist(playlistUrl: String): Pair<String, List<Song>>? = 
-withContext(Dispatchers.IO) {
+    suspend fun importYouTubePlaylist(playlistUrl: String): Pair<String, List<Song>>? = withContext(Dispatchers.IO) {
         val clean = playlistUrl.trim()
         if (clean.isBlank()) return@withContext null
         runCatching {
@@ -979,8 +968,7 @@ withContext(Dispatchers.IO) {
                 .header("User-Agent", "Musify-Android")
                 .get()
                 .build()
-            httpClient.newCall(relReq).execute().use 
-{ resp ->
+            httpClient.newCall(relReq).execute().use { resp ->
                 if (!resp.isSuccessful) return@use emptyList()
                 val body = resp.body?.string() ?: return@use emptyList()
                 val data = JsonParser.parseString(body).asJsonObject.getAsJsonArray("data") ?: return@use emptyList()
