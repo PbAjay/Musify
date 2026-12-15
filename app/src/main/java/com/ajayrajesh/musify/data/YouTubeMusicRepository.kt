@@ -739,7 +739,7 @@ class YouTubeMusicRepository {
             val videoId = extractVideoId(info.url) ?: info.id
             Song(
                 id = videoId,
-                title = cleanTrackTitle(info.name ?: "YouTube Audio"),
+                title = cleanTrackTitle(info.name ?: "Musify Audio"),
                 artist = cleanArtistName(info.uploaderName ?: "Unknown Artist"),
                 durationSec = info.duration,
                 thumbnailUrl = info.thumbnails.lastOrNull()?.url
@@ -838,7 +838,7 @@ class YouTubeMusicRepository {
                 ?.removePrefix("℗")
                 ?.trim()
                 ?.takeIf { it.isNotBlank() }
-            ?: "YouTube Music"
+            ?: "Musify"
 
         val rawRelease = lines.firstOrNull { it.startsWith("Released on:", ignoreCase = true) }
             ?.substringAfter(":", "")
