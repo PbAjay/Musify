@@ -1,4 +1,3 @@
-```kotlin
 package com.ajayrajesh.musify.ui.screens
 
 import com.ajayrajesh.musify.ui.components.SpecularSheenOverlay
@@ -14,7 +13,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import 
+androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -119,12 +119,13 @@ fun SearchScreen(
     val instantLibraryMatches by vm.instantLibraryMatches.collectAsState()
     val focusManager = LocalFocusManager.current
 
-    var menuSong by remember { mutableStateOf<Song?>(null) }
+    var menuSong by remember 
+{ mutableStateOf<Song?>(null) }
     var playlistPickerSong by remember { mutableStateOf<Song?>(null) }
 
     val discoverCards = listOf(
         DiscoverHashtag("#mollywood", "Malayalam new movie hit songs 2026", "mal2026", Color(0xFF1E3A8A), Color(0xFF0F172A)),
-        DiscoverHashtag("#malayalam indie", "Malayalam indie band hit songs", "arjn", Color(0xFF065F46), Color(0xFF064E3B)),
+        DiscoverHashtag("#malayalam indie", "Malayalam indie band hit songs", "arjn", Color(0xFF4C1D95), Color(0xFF2E1065)),
         DiscoverHashtag("#anirudh vibes", "Anirudh Ravichander hit songs", "anirudh", Color(0xFF581C87), Color(0xFF1E1B4B)),
         DiscoverHashtag("#feel good", "Feel good Malayalam Tamil melody songs", "mal_melody", Color(0xFF9D174D), Color(0xFF4C0519)),
         DiscoverHashtag("#swag mass", "Tamil Malayalam swag mass banger songs 2026", "swag", Color(0xFF9A3412), Color(0xFF431407)),
@@ -140,10 +141,11 @@ fun SearchScreen(
         BrowseGenreTile("Hindi", "Hindi Bollywood hit songs 2026", "hindi2026", Color(0xFFDB2777), Color(0xFF9D174D)),
         BrowseGenreTile("Hip-Hop & Rap", "ARJN Aksomaniac Indian hip hop rap", "arjn", Color(0xFFDC2626), Color(0xFF7F1D1D)),
         BrowseGenreTile("Swag Bangers", "Tamil Malayalam swag mass songs", "swag", Color(0xFFD97706), Color(0xFF92400E)),
-        BrowseGenreTile("Charts", "Top Songs Global 2026 official audio", "top2026", Color(0xFF8B5CF6), Color(0xFF4338CA)),
-        BrowseGenreTile("Chill & Lo-Fi", "Chill lofi study beats music", "lofi", Color(0xFF0D9488), Color(0xFF115E59)),
+        BrowseGenreTile("Charts", "Top Songs Global 2026 official audio", "top2026", 
+Color(0xFF8B5CF6), Color(0xFF4338CA)),
+        BrowseGenreTile("Chill & Lo-Fi", "Chill lofi study beats music", "lofi", Color(0xFF6D28D9), Color(0xFF115E59)),
         BrowseGenreTile("Workout Phonk", "Gym workout phonk bass music", "gym_phonk", Color(0xFFB91C1C), Color(0xFF1F2937)),
-        BrowseGenreTile("Melodies", "Malayalam Tamil romantic melody hits", "mal_melody", Color(0xFF059669), Color(0xFF065F46))
+        BrowseGenreTile("Melodies", "Malayalam Tamil romantic melody hits", "mal_melody", Color(0xFF7E22CE), Color(0xFF4C1D95))
     )
 
     val liveRecommendations = remember(query, recentSearches, tasteProfile) {
@@ -310,7 +312,8 @@ fun SearchScreen(
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Rounded.Search, contentDescription = null, tint = MusifyTextMuted, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.Search, contentDescription = null, tint = MusifyTextMuted, modifier = 
+Modifier.size(16.dp))
                                 Spacer(Modifier.width(10.dp))
                                 Text(
                                     text = suggestion,
@@ -391,7 +394,8 @@ fun SearchScreen(
                                 }
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Row(verticalAlignment = 
+Alignment.CenterVertically) {
                                         Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MusifyEmerald, modifier = Modifier.size(13.dp))
                                         Spacer(Modifier.width(4.dp))
                                         Text(
@@ -431,7 +435,8 @@ fun SearchScreen(
                                             vm.playSearchArtistMix(artistMix)
                                             onOpenPlayer()
                                         }
-                                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                                        .padding(horizontal = 
+14.dp, vertical = 7.dp)
                                 )
                             }
                         }
@@ -453,7 +458,8 @@ fun SearchScreen(
                                 color = MusifyEmerald,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.clickable { vm.updateSearchQuery("") }
+                                modifier = Modifier.clickable 
+{ vm.updateSearchQuery("") }
                             )
                         }
                     }
@@ -743,4 +749,3 @@ fun SongResultRow(
         }
     }
 }
-```
