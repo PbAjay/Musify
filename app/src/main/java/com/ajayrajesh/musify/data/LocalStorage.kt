@@ -199,7 +199,7 @@ class LocalStorage(context: Context) {
             val cellQ = runCatching { AudioQuality.valueOf(str("cellularQuality", "")) }
                 .getOrDefault(AudioQuality.HIGH)
             val dspMode = runCatching { SpatialAudioMode.valueOf(str("spatialAudioMode", "")) }
-                .getOrDefault(SpatialAudioMode.FLAC_DAC_24BIT)
+                .getOrDefault(SpatialAudioMode.MUSIFY_AI)
             val enhancer = runCatching { EnhancerLevel.valueOf(str("enhancerLevel", "")) }
                 .getOrDefault(EnhancerLevel.X10)
 
