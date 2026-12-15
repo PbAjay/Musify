@@ -10,6 +10,11 @@ import com.ajayrajesh.musify.audio.MusifyAudioEnhancer
 import com.ajayrajesh.musify.data.DataUsageTracker
 import com.ajayrajesh.musify.data.LocalMusicScanner
 import com.ajayrajesh.musify.data.LocalStorage
+import com.ajayrajesh.musify.model.UserAccount
+import com.ajayrajesh.musify.model.DevNotification
+import com.ajayrajesh.musify.model.DetectedEmotion
+import com.ajayrajesh.musify.data.UserAccountStore
+import com.ajayrajesh.musify.data.DevNotificationRepository
 import com.ajayrajesh.musify.data.LyricsRepository
 import com.ajayrajesh.musify.data.SongAudioDownloader
 import com.ajayrajesh.musify.data.YouTubeMusicRepository
@@ -67,6 +72,20 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private val dataTracker = DataUsageTracker(application)
     private val songDownloader = SongAudioDownloader(application, ytRepo)
     private val localScanner = LocalMusicScanner(application)
+    private val accountStore = UserAccountStore(application)
+    private val devNotifRepo = DevNotificationRepository(application)
+
+    private val _currentUser = MutableStateFlow(accountStore.getCurrentUser())
+    val currentUser: StateFlow<UserAccount?> = _currentUser.asStateFlow()
+
+    private val _devNotifications = MutableStateFlow(devNotifRepo.getCachedNotifications())
+    val devNotifications: StateFlow<List<DevNotification>> = _devNotifications.asStateFlow()
+
+    private val _hasUnreadDevNotifs = MutableStateFlow(devNotifRepo.hasUnread(_devNotifications.value))
+    val hasUnreadDevNotifs: StateFlow<Boolean> = _hasUnreadDevNotifs.asStateFlow()
+
+    private val _detectedEmotion = MutableStateFlow(DetectedEmotion.CHILL)
+    val detectedEmotion: StateFlow<DetectedEmotion> = _detectedEmotion.asStateFlow()
 
     private val _playerState = MutableStateFlow(PlayerUiState())
     val playerState: StateFlow<PlayerUiState> = _playerState.asStateFlow()
@@ -203,32 +222,14 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private val _updateDownloadProgress = MutableStateFlow(0f)
     val updateDownloadProgress: StateFlow<Float> = _updateDownloadProgress.asStateFlow()
 
-    val allMixPresets: List<MixPreset> = listOf(
-        MixPreset("anirudh", "Anirudh & South Hits", "Anirudh, Sai Abhyankkar, Hiphop Tamizha", "Anirudh Ravichander hit songs mix", "Tamil", 0xFF8B5CF6, 0xFF3B82F6),
-        MixPreset("arjn", "ARJN & Mal-Rap", "ARJN, Aksomaniac, Dabzee, Vedan", "Malayalam rap hip hop songs mix", "Malayalam", 0xFF10B981, 0xFF065F46),
-        MixPreset("sai", "Fresh Indie & Pop Mix", "Sai Abhyankkar, Paal Dabba, indie & pop", "Indie pop hit songs mix 2026", "Tamil", 0xFFA855F7, 0xFFEC4899),
-        MixPreset("swag", "Swag & Mass Bangers", "High-energy mass cinema anthems", "Tamil Malayalam swag mass banger songs 2026", "Vibe", 0xFFEF4444, 0xFFF97316),
-        MixPreset("mal2026", "Malayalam Movie 2026", "Fresh Mollywood cinema soundtracks", "Malayalam new movie hit songs 2026", "Malayalam", 0xFF2563EB, 0xFF1D4ED8),
-        MixPreset("tam2026", "Tamil Movie 2026", "Latest Kollywood movie releases", "Tamil new movie hit songs 2026", "Tamil", 0xFF0D9488, 0xFF0F766E),
-        MixPreset("top2026", "Top 2026 Global", "Biggest chart hits streaming now", "Top trending hit songs 2026 official audio", "Global", 0xFFD97706, 0xFFB45309),
-        MixPreset("mal_melody", "Malayalam Soul", "Jakes Bejoy, Hesham, Vineeth Sreenivasan", "Malayalam soulful melody hit songs", "Malayalam", 0xFF059669, 0xFF047857),
-        MixPreset("rahman", "A.R. Rahman & Classics", "Timeless Tamil, Hindi & Malayalam magic", "AR Rahman classic hit songs mix", "Classics", 0xFF6366F1, 0xFF4338CA),
-        MixPreset("sushin", "Sushin & Jakes Radio", "Sushin Shyam, Jakes Bejoy, Rex Vijayan", "Sushin Shyam Jakes Bejoy hit songs", "Malayalam", 0xFF7C3AED, 0xFF5B21B6),
-        MixPreset("night_drive", "Midnight Drive", "Synthwave, dark R&B & cruising beats", "Late night drive chill songs", "Vibe", 0xFF312E81, 0xFF6D28D9),
-        MixPreset("gym_phonk", "Gym & Phonk Beast", "Heavy bass workout & Brazilian phonk", "Workout gym phonk bass music", "Vibe", 0xFFB91C1C, 0xFF7F1D1D),
-        MixPreset("lofi", "Chill Lo-Fi Study", "Focus beats & soft ambient grooves", "Chill lofi study beats music", "Vibe", 0xFF0284C7, 0xFF0369A1),
-        MixPreset("mollywood_indie", "Mollywood Indie", "Job Kurian, Thaikkudam Bridge, Avial", "Malayalam indie band hit songs", "Malayalam", 0xFF14B8A6, 0xFF0D9488),
-        MixPreset("kuthu", "Kollywood Kuthu", "Non-stop dance floor Tamil bangers", "Tamil kuthu party dance hit songs", "Tamil", 0xFFDB2777, 0xFFBE185D),
-        MixPreset("hindi2026", "Bollywood Hits 2026", "Arijit Singh, Vishal Mishra, Pritam", "Hindi new movie hit songs 2026", "Hindi", 0xFFE11D48, 0xFF9F1239),
-        MixPreset("rainy_sad", "Rainy & Acoustic", "Unplugged heartbreak & monsoon moods", "Malayalam Tamil sad acoustic songs", "Vibe", 0xFF475569, 0xFF1E293B),
-        MixPreset("mal2000s", "2000s Mollywood Gold", "Vidyasagar, Deepak Dev, Ouseppachan", "2000s Malayalam evergreen hit songs", "Classics", 0xFFCA8A04, 0xFFA16207),
-        MixPreset("tam90s", "90s Tamil Evergreen", "Ilaiyaraaja, Harris Jayaraj, Yuvan", "Yuvan Harris Jayaraj Tamil hit songs", "Classics", 0xFF9333EA, 0xFF6B21A8),
-        MixPreset("pop_rnb", "Global Pop & R&B", "The Weeknd, Billie Eilish, Bruno Mars", "Global pop RnB hit songs", "Global", 0xFFEC4899, 0xFF9333EA),
-        MixPreset("hiphop_global", "Hip-Hop & Rap Mix", "Drake, Kendrick, Travis Scott, Hanumankind", "Hip hop rap top songs", "Global", 0xFFEA580C, 0xFFC2410C),
-        MixPreset("focus_inst", "Deep Focus Flow", "Instrumental piano, strings & cinematic", "Instrumental focus study music", "Vibe", 0xFF0EA5E9, 0xFF2563EB),
-        MixPreset("viral_reels", "Viral & Trending", "Tracks blowing up across feeds", "Viral trending songs 2026 India", "Global", 0xFFF43F5E, 0xFFE11D48),
-        MixPreset("morning_calm", "Morning Acoustic", "Peaceful sunrise tunes & soft melodies", "Morning peaceful acoustic songs", "Vibe", 0xFF16A34A, 0xFF15803D)
-    )
+    val allMixPresets: List<MixPreset>
+        get() = tasteEngine.buildDynamicMixes(
+            languages = _currentUser.value?.languages?.ifEmpty { _onboarding.value.favoriteStyles } ?: _onboarding.value.favoriteStyles,
+            favoriteArtists = _currentUser.value?.favoriteArtists?.ifEmpty { _onboarding.value.favoriteArtists } ?: _onboarding.value.favoriteArtists,
+            history = _history.value,
+            likedSongs = _likedSongs.value,
+            emotion = _detectedEmotion.value
+        )
 
     private var playJob: Job? = null
     private var lyricsJob: Job? = null
@@ -314,8 +315,9 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     init {
         playerController.connect()
         wirePlaybackBridge()
-        MusifyAudioEnhancer.setLevel(_settings.value.enhancerLevel)
-        MusifyAudioEnhancer.setStreamQuality(getActiveStreamQuality())
+        val initQ = getActiveStreamQuality()
+        MusifyAudioEnhancer.setLevel(initQ.linkedEnhancerLevel())
+        MusifyAudioEnhancer.setStreamQuality(initQ)
         MusifyAudioEnhancer.setMode(application, _settings.value.spatialAudioMode)
         MusifyAudioEnhancer.setNormalizeVolume(_settings.value.normalizeVolume)
         if (_settings.value.spatialAudioMode == SpatialAudioMode.CONCERT_3D) {
@@ -327,6 +329,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         loadPersonalizedHome()
         startBackgroundTickers()
         checkForAppUpdates(silent = true)
+        refreshDevNotifications()
     }
 
     fun isVaultHardwareEncrypted(): Boolean =
@@ -353,6 +356,115 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         updateSettings(vaultPinHash = "")
         _snackbarMessage.value = "PIN Lock disabled"
     }
+
+    // Inbuilt Username + Password + DOB Account System
+    fun loginWithUsername(username: String, password: String): String? {
+        val res = accountStore.login(username, password)
+        return res.fold(
+            onSuccess = { acc ->
+                _currentUser.value = acc
+                updateSettings(listenerName = acc.displayName)
+                if (acc.languages.isNotEmpty() || acc.favoriteArtists.isNotEmpty()) {
+                    val prefs = OnboardingPreferences(
+                        completed = true,
+                        favoriteArtists = acc.favoriteArtists,
+                        favoriteStyles = acc.languages
+                    )
+                    _onboarding.value = prefs
+                    storage.saveOnboardingPreferences(prefs)
+                }
+                recomputeTasteProfile()
+                loadPersonalizedHome()
+                _snackbarMessage.value = "Welcome back, ${acc.displayName}!"
+                null
+            },
+            onFailure = { it.message ?: "Login failed" }
+        )
+    }
+
+    fun signUpWithUsername(username: String, password: String, dob: String, displayName: String): String? {
+        val res = accountStore.signUp(username, password, dob, displayName)
+        return res.fold(
+            onSuccess = { acc ->
+                _currentUser.value = acc
+                updateSettings(listenerName = acc.displayName)
+                // Trigger 2-step Language -> Favorite Artists onboarding for new user
+                val prefs = OnboardingPreferences(completed = false)
+                _onboarding.value = prefs
+                storage.saveOnboardingPreferences(prefs)
+                _snackbarMessage.value = "Account created! Pick your languages & artists."
+                null
+            },
+            onFailure = { it.message ?: "Sign up failed" }
+        )
+    }
+
+    fun recoverPasswordWithDob(username: String, dob: String, newPassword: String): String? {
+        val res = accountStore.resetPasswordWithDob(username, dob, newPassword)
+        return res.fold(
+            onSuccess = { acc ->
+                _currentUser.value = acc
+                updateSettings(listenerName = acc.displayName)
+                recomputeTasteProfile()
+                loadPersonalizedHome()
+                _snackbarMessage.value = "Password updated! Welcome back, ${acc.displayName}."
+                null
+            },
+            onFailure = { it.message ?: "Recovery failed" }
+        )
+    }
+
+    fun updateUserProfile(
+        displayName: String? = null,
+        dob: String? = null,
+        avatarUri: String? = null,
+        languages: List<String>? = null,
+        favoriteArtists: List<String>? = null
+    ) {
+        val updated = accountStore.updateActiveProfile(
+            displayName = displayName,
+            dob = dob,
+            avatarUri = avatarUri,
+            languages = languages,
+            favoriteArtists = favoriteArtists
+        ) ?: return
+        _currentUser.value = updated
+        if (displayName != null) {
+            updateSettings(listenerName = updated.displayName)
+        }
+        if (languages != null || favoriteArtists != null) {
+            val prefs = OnboardingPreferences(
+                completed = true,
+                favoriteArtists = updated.favoriteArtists,
+                favoriteStyles = updated.languages
+            )
+            _onboarding.value = prefs
+            storage.saveOnboardingPreferences(prefs)
+            recomputeTasteProfile()
+            loadPersonalizedHome()
+        }
+        _snackbarMessage.value = "Profile saved"
+    }
+
+    fun logoutAccount() {
+        accountStore.logout()
+        _currentUser.value = null
+        _snackbarMessage.value = "Signed out"
+    }
+
+    fun refreshDevNotifications() {
+        viewModelScope.launch {
+            val list = devNotifRepo.fetchNotifications()
+            _devNotifications.value = list
+            _hasUnreadDevNotifs.value = devNotifRepo.hasUnread(list)
+        }
+    }
+
+    fun markDevNotificationsSeen() {
+        devNotifRepo.markAllSeen(_devNotifications.value)
+        _hasUnreadDevNotifs.value = false
+    }
+
 
     fun exportEncryptedLibraryBackup(passphrase: String) {
         if (passphrase.length < 4) {
@@ -536,7 +648,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         if (clean.isBlank() || _isImportingPlaylist.value) return
         viewModelScope.launch {
             _isImportingPlaylist.value = true
-            _snackbarMessage.value = "Importing YouTube playlist..."
+            _snackbarMessage.value = "Importing playlist..."
             val imported = ytRepo.importYouTubePlaylist(clean)
             _isImportingPlaylist.value = false
             if (imported != null) {
@@ -544,7 +656,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 createPlaylistWithSongs(title, songs)
                 _snackbarMessage.value = "Imported '$title' (${songs.size} tracks)"
             } else {
-                _snackbarMessage.value = "Couldn't import playlist. Make sure the link is a public YouTube playlist."
+                _snackbarMessage.value = "Couldn't import playlist. Make sure the link is a valid public playlist."
             }
         }
     }
@@ -628,6 +740,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         )
         _onboarding.value = prefs
         storage.saveOnboardingPreferences(prefs)
+        accountStore.updateActiveProfile(languages = selectedStyles.distinct(), favoriteArtists = selectedArtists.distinct())?.let { _currentUser.value = it }
         recomputeTasteProfile()
         loadPersonalizedHome()
         _snackbarMessage.value = "Home feed personalized for your taste!"
@@ -913,7 +1026,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setSpatialAudioMode(mode: SpatialAudioMode) {
         MusifyAudioEnhancer.setMode(getApplication(), mode)
-        updateSettings(spatialAudioMode = mode, dacHighRes24BitEnabled = mode == SpatialAudioMode.FLAC_DAC_24BIT)
+        updateSettings(spatialAudioMode = mode, dacHighRes24BitEnabled = mode == SpatialAudioMode.MUSIFY_AI)
         // 3D Atmos Dome automatically turns on 8D Orbital + 360° rotation; any other mode turns it off.
         if (mode == SpatialAudioMode.CONCERT_3D) {
             applyAudioFxPreset(AudioFxPreset.ORBITAL_8D)
@@ -1093,9 +1206,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
 
-            val featuredIds = listOf("anirudh", "arjn", "swag", "mal2026", "tam2026", "top2026")
-            for (presetId in featuredIds) {
-                val preset = allMixPresets.firstOrNull { it.id == presetId } ?: continue
+            for (preset in allMixPresets.take(5)) {
                 val songs = ytRepo.searchMusicOnly(preset.query, apiKey)
                 if (songs.isNotEmpty()) {
                     if (!saveData) coverUpdates[preset.id] = songs.first().thumbnailUrl
@@ -1638,6 +1749,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun recomputeTasteProfile() {
+        _detectedEmotion.value = tasteEngine.detectCurrentEmotion(_history.value, _playerState.value.currentSong)
         _tasteProfile.value = tasteEngine.analyze(
             history = _history.value,
             likedSongs = _likedSongs.value,
@@ -1906,8 +2018,10 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         )
         _settings.value = updated
         storage.saveSettings(updated)
-        MusifyAudioEnhancer.setStreamQuality(getActiveStreamQuality())
-        if (getActiveStreamQuality() != qualityBefore) {
+        val activeQ = getActiveStreamQuality()
+        MusifyAudioEnhancer.setStreamQuality(activeQ)
+        if (activeQ != qualityBefore) {
+            _snackbarMessage.value = "Streaming Quality: ${activeQ.label} (${activeQ.linkedEnhancerLevel().label})"
             applyQualityToCurrentTrack()
         }
         if (normChanged) {
