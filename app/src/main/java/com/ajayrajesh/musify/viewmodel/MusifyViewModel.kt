@@ -243,36 +243,57 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private var plannedShuffleNextId: String? = null
     private var crossfadeTriggeredForId: String? = null
 
+        @Volatile private var lastPlayedStreamUrl: String? = null
+    @Volatile private var isCurrentTrackOffline: Boolean = false
+
     private val playerController = PlayerController(
         context = application,
         onPlaybackStateChanged = { isPlaying, ended ->
-            _playerState.update { it.copy(isPlaying = isPlaying) }
+            _playerState.update { state ->
+                state.copy(
+                    isPlaying = isPlaying,
+                    isLoadingStream = if (isPlaying) false else state.isLoadingStream
+                )
+            }
             if (ended) {
                 onTrackCompleted()
             }
         },
-        onStreamError = { message -> handlePlayerError(message) }
+        onStreamError = { message -> handlePlayerError(message) },
+        onBufferingChanged = { buffering ->
+            _playerState.update { state ->
+                if (state.currentSong == null) state else state.copy(isLoadingStream = buffering)
+            }
+        }
     )
 
     private var lastErrorRetryTrackId: String? = null
 
     /**
-     * ExoPlayer failed to play the current stream (expired/blocked URL, bad format, ...).
-     * Retry once with a freshly extracted stream, then tell the user what went wrong.
+     * ExoPlayer failed to play the current stream (expired/403 URL, bad format, ...).
+     * Never hits the internet for local or downloaded offline files.
+     * For online streams, forces a fresh fallback client/mirror excluding the failed URL.
      */
     private fun handlePlayerError(message: String) {
         val song = _playerState.value.currentSong ?: return
-        if (song.localUri.isNotBlank()) {
+        if (song.localUri.isNotBlank() || isCurrentTrackOffline) {
             _playerState.update { it.copy(isLoadingStream = false, isPlaying = false) }
-            _snackbarMessage.value = "Playback error: $message"
+            _snackbarMessage.value = "Could not play offline file for '${song.title}'. Please re-download it."
             return
         }
         if (lastErrorRetryTrackId != song.id) {
             lastErrorRetryTrackId = song.id
+            val failedUrl = lastPlayedStreamUrl
+            _playerState.update { it.copy(isLoadingStream = true) }
             viewModelScope.launch {
                 try {
-                    val resolved = ytRepo.extractFreshAudioStream(song, getActiveStreamQuality())
+                    val resolved = ytRepo.extractFreshAudioStream(
+                        song = song,
+                        quality = getActiveStreamQuality(),
+                        excludeUrl = failedUrl
+                    )
                     if (resolved != null && _playerState.value.currentSong?.id == song.id) {
+                        lastPlayedStreamUrl = resolved.streamUrl
                         playerController.playAudioStream(resolved.song, resolved.streamUrl, song.thumbnailUrl)
                         playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
                         return@launch
@@ -282,11 +303,11 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 } catch (_: Exception) {
                 }
                 _playerState.update { it.copy(isLoadingStream = false, isPlaying = false) }
-                _snackbarMessage.value = "Playback error: $message"
+                _snackbarMessage.value = "Couldn't stream '${song.title}' right now. Check connection or try another track."
             }
         } else {
             _playerState.update { it.copy(isLoadingStream = false, isPlaying = false) }
-            _snackbarMessage.value = "Playback error: $message"
+            _snackbarMessage.value = "Couldn't stream '${song.title}' right now."
         }
     }
 
@@ -299,7 +320,10 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         MusifyAudioEnhancer.setNormalizeVolume(_settings.value.normalizeVolume)
         if (_settings.value.spatialAudioMode == SpatialAudioMode.CONCERT_3D) {
             val p = AudioFxPreset.ORBITAL_8D
-            _audioFx.value = AudioFxState(p, p.speed, p.pitch, p.reverbMix, p.orbital8D, p.lofiWarmth)
+            _audioFx.value = AudioFxState(
+                p, p.speed, p.pitch, p.reverbMix, p.orbital8D, p.lofiWarmth,
+                p.orbitalSpeakerFlow, p.orbitalSpeed, p.spatialDimension
+            )
         }
         MusifyAudioEnhancer.setLiveFx(_audioFx.value)
         recomputeTasteProfile()
