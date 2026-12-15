@@ -40,7 +40,7 @@ import com.ajayrajesh.musify.ui.components.Tactile3DCard
 
 private enum class SettingsPage(val title: String) {
     ROOT("Settings"),
-    SECURITY("Encryption & Vault"),
+    SECURITY("Privacy & Backup"),
     ACCOUNT("Account & API"),
     MEDIA_QUALITY("Media quality"),
     PLAYBACK("Playback"),
@@ -62,7 +62,11 @@ fun SettingsScreen(vm: MusifyViewModel) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MusifyBackground)
+            .background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    colors = listOf(Color(0xFF130828), Color(0xFF0A0616), MusifyBackground, MusifyBackground)
+                )
+            )
             .statusBarsPadding()
     ) {
         Row(
@@ -73,7 +77,8 @@ fun SettingsScreen(vm: MusifyViewModel) {
         ) {
             if (activePage != SettingsPage.ROOT) {
                 IconButton(onClick = { activePage = SettingsPage.ROOT }) {
-                    Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
+                    Icon(Icons.Rounded.ArrowBack, 
+contentDescription = "Back", tint = Color.White)
                 }
             }
             Text(
@@ -91,7 +96,8 @@ fun SettingsScreen(vm: MusifyViewModel) {
                 SettingsPage.ACCOUNT -> AccountSettingsPage(vm = vm)
                 SettingsPage.MEDIA_QUALITY -> MediaQualitySettingsPage(vm = vm)
                 SettingsPage.PLAYBACK -> PlaybackSettingsPage(vm = vm)
-                SettingsPage.DATA_USAGE -> DataUsageSettingsPage(vm = vm)
+                SettingsPage.DATA_USAGE -> 
+DataUsageSettingsPage(vm = vm)
                 SettingsPage.AI_PRIVACY -> AiPrivacySettingsPage(vm = vm)
                 SettingsPage.ABOUT -> AboutSettingsPage(vm = vm)
             }
@@ -140,11 +146,10 @@ private fun SettingsRootList(
 
         SettingsTopicRow(
             icon = Icons.Rounded.Lock,
-            title = "Encryption & Vault Security",
+            title = "Privacy & Backup",
             subtitle = buildString {
-                append("AES-256-GCM Active")
-                if (settings.encryptedVaultDownloads) append(" • Vault Downloads")
-                if (settings.vaultPinHash.isNotBlank()) append(" • PIN Locked")
+                append("App Lock & Library Backup")
+                                if (settings.vaultPinHash.isNotBlank()) append(" • PIN Locked")
             },
             accentIcon = MusifyEmerald,
             onClick = { onOpenPage(SettingsPage.SECURITY) }
@@ -231,7 +236,8 @@ private fun SecurityVaultSettingsPage(vm: MusifyViewModel) {
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
                 .background(MusifySurface)
-                .border(1.dp, MusifyEmerald.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                .border(1.dp, MusifyEmerald.copy(alpha = 0.35f), 
+RoundedCornerShape(16.dp))
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -239,14 +245,14 @@ private fun SecurityVaultSettingsPage(vm: MusifyViewModel) {
                 Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = MusifyEmerald, modifier = Modifier.size(22.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = if (vaultReady) "Hardware Keystore AES-256-GCM Active" else "Software AES-256 Encryption Active",
+                    text = "App Privacy Protection Active",
                     color = MusifyEmerald,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Black
                 )
             }
             Text(
-                text = "All playlists, listening history, settings, API keys, and offline cached lyrics are encrypted at rest with AndroidKeyStore. Network traffic is strictly HTTPS/TLS.",
+                text = "Your playlists, listening history, preferences, and offline downloads are kept private inside app storage.",
                 color = MusifyTextMuted,
                 fontSize = 12.sp,
                 lineHeight = 17.sp
@@ -267,14 +273,14 @@ private fun SecurityVaultSettingsPage(vm: MusifyViewModel) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                    Text("Encrypted Offline Audio Vault", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Offline Downloads", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Always ON • Downloads save as AES-256-CTR .msfy vault files (hidden from file managers). Lossless masters to 24-bit/44.1kHz FLAC.",
+                        "Downloaded songs are stored privately inside Musify for instant offline playback.",
                         color = MusifyTextMuted,
                         fontSize = 12.sp
                     )
                 }
-                Text("LOCKED", color = MusifyEmerald, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                Text("ACTIVE", color = MusifyEmerald, fontSize = 11.sp, fontWeight = FontWeight.Black)
             }
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
             Row(
@@ -283,7 +289,7 @@ private fun SecurityVaultSettingsPage(vm: MusifyViewModel) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                    Text("4-Digit Vault PIN Lock", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text("4-Digit App PIN Lock", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Text(
                         if (hasPin) "App requires your 4-digit PIN on launch" else "Protect Musify with a startup PIN",
                         color = MusifyTextMuted,
@@ -297,7 +303,7 @@ private fun SecurityVaultSettingsPage(vm: MusifyViewModel) {
                 } else {
                     Button(
                         onClick = { showPinDialog = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = MusifyEmerald, contentColor = Color.Black),
+                        colors = ButtonDefaults.buttonColors(containerColor = MusifyEmerald, contentColor = Color.White),
                         shape = RoundedCornerShape(50)
                     ) {
                         Text("Set PIN", fontWeight = FontWeight.Black, fontSize = 12.sp)
@@ -314,21 +320,21 @@ private fun SecurityVaultSettingsPage(vm: MusifyViewModel) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("Encrypted Library Backup (.musifyvault)", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Text("Export or restore your playlists, likes & history using PBKDF2 + AES-256-GCM passphrase encryption.", color = MusifyTextMuted, fontSize = 12.sp)
+            Text("Library Backup", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text("Export or restore your playlists, likes, and listening history with a passphrase.", color = MusifyTextMuted, fontSize = 12.sp)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
                     onClick = { showBackupDialog = true },
                     colors = ButtonDefaults.buttonColors(containerColor = MusifyAccent),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Export Vault", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text("Export Backup", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 }
                 OutlinedButton(
                     onClick = { restoreFilePicker.launch(arrayOf("*/*")) },
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Restore Vault", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text("Restore Backup", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 }
             }
         }
@@ -338,7 +344,7 @@ private fun SecurityVaultSettingsPage(vm: MusifyViewModel) {
         AlertDialog(
             onDismissRequest = { showPinDialog = false },
             containerColor = MusifySurface,
-            title = { Text("Set 4-Digit Vault PIN", color = Color.White, fontWeight = FontWeight.Bold) },
+            title = { Text("Set 4-Digit App PIN", color = Color.White, fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(
                     value = pinInput,
@@ -366,7 +372,7 @@ private fun SecurityVaultSettingsPage(vm: MusifyViewModel) {
         AlertDialog(
             onDismissRequest = { showBackupDialog = false },
             containerColor = MusifySurface,
-            title = { Text("Encrypt Backup Passphrase", color = Color.White, fontWeight = FontWeight.Bold) },
+            title = { Text("Set Backup Passphrase", color = Color.White, fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(
                     value = backupPassphrase,
@@ -381,7 +387,7 @@ private fun SecurityVaultSettingsPage(vm: MusifyViewModel) {
                     backupPassphrase = ""
                     showBackupDialog = false
                 }) {
-                    Text("Encrypt & Export", color = MusifyEmerald, fontWeight = FontWeight.Bold)
+                    Text("Export", color = MusifyEmerald, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -390,11 +396,12 @@ private fun SecurityVaultSettingsPage(vm: MusifyViewModel) {
         )
     }
 
-    if (showRestorePassDialog && pendingRestoreBytes != null) {
+    if (showRestorePassDialog && 
+pendingRestoreBytes != null) {
         AlertDialog(
             onDismissRequest = { showRestorePassDialog = false },
             containerColor = MusifySurface,
-            title = { Text("Decrypt Vault Backup", color = Color.White, fontWeight = FontWeight.Bold) },
+            title = { Text("Restore Library Backup", color = Color.White, fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(
                     value = restorePassphrase,
@@ -410,7 +417,7 @@ private fun SecurityVaultSettingsPage(vm: MusifyViewModel) {
                     pendingRestoreBytes = null
                     showRestorePassDialog = false
                 }) {
-                    Text("Decrypt & Restore", color = MusifyEmerald, fontWeight = FontWeight.Bold)
+                    Text("Restore", color = MusifyEmerald, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -429,24 +436,29 @@ private fun QuickSettingCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (active) MusifyAccent.copy(alpha = 0.25f) else MusifySurface)
-            .border(1.dp, if (active) MusifyEmerald.copy(alpha = 0.4f) else Color.White.copy(alpha = 0.06f), RoundedCornerShape(14.dp))
-            .clickable { onClick() }
-            .padding(14.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+    Tactile3DCard(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        baseColor = if (active) MusifyAccent.copy(alpha = 0.30f) else 
+MusifySurface,
+        rimColor = if (active) MusifyEmerald.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.14f),
+        elevation = 7.dp,
+        onClick = onClick
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = title,
-            tint = if (active) MusifyEmerald else Color.White,
-            modifier = Modifier.size(22.dp)
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-        Text(subtitle, color = if (active) MusifyEmerald else MusifyTextMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = if (active) MusifyEmerald else Color.White,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text(subtitle, color = if (active) MusifyEmerald else MusifyTextMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 
@@ -458,32 +470,40 @@ private fun SettingsTopicRow(
     accentIcon: Color = Color.White,
     onClick: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(MusifySurface)
-            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(14.dp))
-            .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
+    Tactile3DCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        baseColor = MusifySurface,
+        rimColor = Color.White.copy(alpha = 0.13f),
+        elevation = 6.dp,
+        pressTiltX = -1.6f,
+        pressTiltY = 2.0f,
+        onClick = onClick
     ) {
-        Box(
+        Row(
             modifier = Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(MusifySurfaceElevated),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = 
+Alignment.CenterVertically
         ) {
-            Icon(icon, contentDescription = title, tint = accentIcon, modifier = Modifier.size(20.dp))
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(MusifySurfaceElevated),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = title, tint = accentIcon, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(2.dp))
+                Text(subtitle, color = MusifyTextMuted, fontSize = 12.sp)
+            }
+            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MusifyTextMuted)
         }
-        Spacer(Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(2.dp))
-            Text(subtitle, color = MusifyTextMuted, fontSize = 12.sp)
-        }
-        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MusifyTextMuted)
     }
 }
 
@@ -527,7 +547,8 @@ private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
             title = "Wi-Fi streaming quality",
             description = "Choose audio quality when connected to Wi-Fi.",
             selected = settings.wifiQuality,
-            onSelect = { vm.updateSettings(wifiQuality = it) }
+            onSelect = 
+{ vm.updateSettings(wifiQuality = it) }
         )
 
         QualitySelectionCard(
@@ -651,7 +672,8 @@ private fun QualitySelectionCard(
                     .padding(vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f)) 
+{
                     Text(q.label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     Text(q.subtitle, color = MusifyTextMuted, fontSize = 11.sp)
                     Spacer(Modifier.height(4.dp))
@@ -712,7 +734,8 @@ private fun PlaybackSettingsPage(vm: MusifyViewModel) {
                     fontWeight = FontWeight.Black
                 )
             }
-            Text("Smoothly fades out the ending track and fades into the next song.", color = MusifyTextMuted, fontSize = 12.sp)
+            Text("Smoothly fades out the ending track and fades into the next song.", color = 
+MusifyTextMuted, fontSize = 12.sp)
             Slider(
                 value = settings.crossfadeSeconds.toFloat(),
                 onValueChange = { vm.updateSettings(crossfadeSeconds = it.toInt()) },
@@ -769,7 +792,8 @@ private fun DataUsageSettingsPage(vm: MusifyViewModel) {
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = 
+Arrangement.spacedBy(14.dp)
     ) {
         Column(
             modifier = Modifier
@@ -801,7 +825,8 @@ private fun DataUsageSettingsPage(vm: MusifyViewModel) {
 
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = 
+Arrangement.SpaceBetween) {
                 Text("Wi-Fi: ${DataUsageTracker.formatBytes(usage.wifiBytes)}", color = MusifyEmerald, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Text("Mobile Data: ${DataUsageTracker.formatBytes(usage.cellularBytes)}", color = MusifyMagenta, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
@@ -907,7 +932,8 @@ private fun AiPrivacySettingsPage(vm: MusifyViewModel) {
 @Composable
 private fun AccountSettingsPage(vm: MusifyViewModel) {
     val settings by vm.settings.collectAsState()
-    var listenerName by remember(settings.listenerName) { mutableStateOf(settings.listenerName) }
+    var listenerName by remember(settings.listenerName) 
+{ mutableStateOf(settings.listenerName) }
     var gmailProfile by remember(settings.gmailProfile) { mutableStateOf(settings.gmailProfile) }
     var youtubeApiKey by remember(settings.youtubeApiKey) { mutableStateOf(settings.youtubeApiKey) }
 
@@ -960,7 +986,7 @@ private fun AccountSettingsPage(vm: MusifyViewModel) {
                 colors = ButtonDefaults.buttonColors(containerColor = MusifyAccent),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Save Profile (Encrypted)", fontWeight = FontWeight.Bold)
+                Text("Save Profile", fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -972,7 +998,8 @@ private fun AboutSettingsPage(vm: MusifyViewModel) {
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 
+8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Column(
@@ -986,9 +1013,10 @@ private fun AboutSettingsPage(vm: MusifyViewModel) {
         ) {
             Text("Musify", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Black)
             Text("By Ajay Rajesh", color = MusifyMagenta, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Text("Version ${BuildConfig.VERSION_NAME} • AES-256 Encrypted Edition", color = MusifyEmerald, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text("Version ${BuildConfig.VERSION_NAME} • Studio Edition", color = MusifyEmerald, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Text(
-                "Direct GitHub APK release. If Google Play Protect warns on sideloaded updates, tap More details -> Install anyway.",
+                "Direct GitHub APK release. If Google Play Protect warns on sideloaded updates, tap 
+More details -> Install anyway.",
                 color = MusifyTextMuted,
                 fontSize = 11.sp
             )
