@@ -64,7 +64,7 @@ class MusifyPlaybackService : MediaSessionService() {
                 enableAudioTrackPlaybackParams: Boolean
             ): AudioSink {
                 return DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(true)
+                    .setEnableFloatOutput(false)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .setAudioProcessors(arrayOf<AudioProcessor>(MusifyAudioEnhancer.processor))
                     .build()
@@ -72,7 +72,7 @@ class MusifyPlaybackService : MediaSessionService() {
         }
 
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 60_000, 250, 1_200)
+            .setBufferDurationsMs(15_000, 60_000, 150, 800)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
