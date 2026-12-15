@@ -660,7 +660,7 @@ fun NowPlayingSheet(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Headphones, null, tint = MusifyEmerald)
                     Spacer(Modifier.width(8.dp))
-                    Text("Hi-Res 24-bit DAC & DSP", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text("Musify AI & Spatial Audio", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 }
             },
             text = {
@@ -699,7 +699,7 @@ fun NowPlayingSheet(
                     MetadataLine("Composer", c?.composer ?: "Not listed")
                     MetadataLine("Lyricist", c?.lyricist ?: "Not listed")
                     MetadataLine("Producer / Mix", c?.producer ?: "Not listed")
-                    MetadataLine("Label", c?.label ?: "YouTube Music")
+                    MetadataLine("Label", c?.label ?: "Musify")
                     MetadataLine("Released", c?.releaseDate ?: "Unknown")
                     HorizontalDivider(color = Color.White.copy(0.1f))
                     MetadataLine("Audio Pipeline", "${c?.audioCodec ?: "FLAC"} • ${c?.bitrateKbps ?: 160} kbps • ${prefs.spatialAudioMode.shortBadge}")
