@@ -1,6 +1,7 @@
 package com.ajayrajesh.musify.security
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -102,6 +103,39 @@ object MusifyVaultCrypto {
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateMasterKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
             String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
         }.getOrDefault("")
+    }
+
+
+    /**
+     * SharedPreferences whose string values are transparently encrypted with the Keystore master key.
+     * Legacy plaintext values are read through unchanged.
+     */
+    fun openEncryptedPreferences(context: Context, name: String): SharedPreferences {
+        val base = context.applicationContext.getSharedPreferences(name, Context.MODE_PRIVATE)
+        return EncryptedStringPrefs(base)
+    }
+
+    private class EncryptedStringPrefs(private val base: SharedPreferences) : SharedPreferences by base {
+        override fun getString(key: String?, defValue: String?): String? {
+            val raw = base.getString(key, null) ?: return defValue
+            return decryptString(raw)
+        }
+
+        override fun edit(): SharedPreferences.Editor = EncryptedEditor(base.edit())
+
+        private class EncryptedEditor(private val d: SharedPreferences.Editor) : SharedPreferences.Editor by d {
+            override fun putString(key: String?, value: String?): SharedPreferences.Editor {
+                d.putString(key, value?.let { encryptString(it) })
+                return this
+            }
+            override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor { d.putBoolean(key, value); return this }
+            override fun putInt(key: String?, value: Int): SharedPreferences.Editor { d.putInt(key, value); return this }
+            override fun putLong(key: String?, value: Long): SharedPreferences.Editor { d.putLong(key, value); return this }
+            override fun putFloat(key: String?, value: Float): SharedPreferences.Editor { d.putFloat(key, value); return this }
+            override fun putStringSet(key: String?, values: MutableSet<String>?): SharedPreferences.Editor { d.putStringSet(key, values); return this }
+            override fun remove(key: String?): SharedPreferences.Editor { d.remove(key); return this }
+            override fun clear(): SharedPreferences.Editor { d.clear(); return this }
+        }
     }
 
     fun isEncryptedPayload(stored: String?): Boolean = stored?.startsWith(ENC_PREFIX) == true
