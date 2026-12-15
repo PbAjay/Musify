@@ -24,6 +24,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import androidx.compose.ui.layout.ContentScale
 import com.ajayrajesh.musify.BuildConfig
 import com.ajayrajesh.musify.audio.MusifyAudioEnhancer
 import com.ajayrajesh.musify.data.DataUsageTracker
@@ -41,7 +43,7 @@ import com.ajayrajesh.musify.ui.components.Tactile3DCard
 private enum class SettingsPage(val title: String) {
     ROOT("Settings"),
     SECURITY("Privacy & Backup"),
-    ACCOUNT("Account & API"),
+    ACCOUNT("Profile & Preferences"),
     MEDIA_QUALITY("Media quality"),
     PLAYBACK("Playback"),
     DATA_USAGE("Data usage & saver"),
@@ -50,7 +52,7 @@ private enum class SettingsPage(val title: String) {
 }
 
 @Composable
-fun SettingsScreen(vm: MusifyViewModel) {
+fun SettingsScreen(vm: MusifyViewModel, onBack: (() -> Unit)? = null, onSignOut: () -> Unit = {}) {
     var activePage by remember { mutableStateOf(SettingsPage.ROOT) }
 
     LaunchedEffect(activePage) {
@@ -75,8 +77,11 @@ fun SettingsScreen(vm: MusifyViewModel) {
                 .padding(horizontal = if (activePage == SettingsPage.ROOT) 16.dp else 6.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (activePage != SettingsPage.ROOT) {
-                IconButton(onClick = { activePage = SettingsPage.ROOT }) {
+            if (activePage != SettingsPage.ROOT || onBack != null) {
+                IconButton(onClick = {
+                    if (activePage != SettingsPage.ROOT) activePage = SettingsPage.ROOT
+                    else onBack?.invoke()
+                }) {
                     Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
                 }
             }
@@ -90,7 +95,7 @@ fun SettingsScreen(vm: MusifyViewModel) {
 
         Crossfade(targetState = activePage, label = "settingsNav") { page ->
             when (page) {
-                SettingsPage.ROOT -> SettingsRootList(vm = vm, onOpenPage = { activePage = it })
+                SettingsPage.ROOT -> SettingsRootList(vm = vm, onOpenPage = { activePage = it }, onSignOut = onSignOut)
                 SettingsPage.SECURITY -> SecurityVaultSettingsPage(vm = vm)
                 SettingsPage.ACCOUNT -> AccountSettingsPage(vm = vm)
                 SettingsPage.MEDIA_QUALITY -> MediaQualitySettingsPage(vm = vm)
@@ -106,7 +111,8 @@ fun SettingsScreen(vm: MusifyViewModel) {
 @Composable
 private fun SettingsRootList(
     vm: MusifyViewModel,
-    onOpenPage: (SettingsPage) -> Unit
+    onOpenPage: (SettingsPage) -> Unit,
+    onSignOut: () -> Unit
 ) {
     val settings by vm.settings.collectAsState()
     val usage by vm.dataUsage.collectAsState()
@@ -154,14 +160,14 @@ private fun SettingsRootList(
         )
         SettingsTopicRow(
             icon = Icons.Rounded.PersonOutline,
-            title = "Account & API",
-            subtitle = "${settings.listenerName} • Optional YouTube API key",
+            title = "Profile & Preferences",
+            subtitle = "${settings.listenerName} • Photo, DOB, Languages & Artists",
             onClick = { onOpenPage(SettingsPage.ACCOUNT) }
         )
         SettingsTopicRow(
             icon = Icons.Rounded.GraphicEq,
             title = "Media quality",
-            subtitle = "${settings.spatialAudioMode.shortBadge} • ${settings.enhancerLevel.label} • Wi-Fi: ${settings.wifiQuality.label}",
+            subtitle = "${settings.spatialAudioMode.shortBadge} • Wi-Fi: ${settings.wifiQuality.label} • Mobile: ${settings.cellularQuality.label}",
             onClick = { onOpenPage(SettingsPage.MEDIA_QUALITY) }
         )
         SettingsTopicRow(
@@ -189,6 +195,13 @@ private fun SettingsRootList(
             onClick = { onOpenPage(SettingsPage.ABOUT) }
         )
 
+        Spacer(Modifier.height(6.dp))
+        OutlinedButton(
+            onClick = onSignOut,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Sign Out", color = MusifyMagenta, fontWeight = FontWeight.Bold)
+        }
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -557,48 +570,9 @@ private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
                 .clip(RoundedCornerShape(16.dp))
                 .background(MusifySurface)
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text("Audio Enhancer Level", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            EnhancerLevel.entries.forEach { level ->
-                val selected = settings.enhancerLevel == level
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (selected) MusifyAccent.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.04f))
-                        .clickable { vm.setEnhancerLevel(level) }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    RadioButton(
-                        selected = selected,
-                        onClick = { vm.setEnhancerLevel(level) },
-                        colors = RadioButtonDefaults.colors(selectedColor = MusifyEmerald)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            level.label,
-                            color = if (selected) MusifyEmerald else Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(level.description, color = MusifyTextMuted, fontSize = 11.sp)
-                    }
-                }
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(MusifySurface)
-                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text("Hi-Res 24-bit DAC & Spatial Audio", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text("Musify AI & Spatial Audio", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             SpatialAudioMode.entries.forEach { mode ->
                 Row(
                     modifier = Modifier
@@ -920,10 +894,22 @@ private fun AiPrivacySettingsPage(vm: MusifyViewModel) {
 
 @Composable
 private fun AccountSettingsPage(vm: MusifyViewModel) {
+    val user by vm.currentUser.collectAsState()
     val settings by vm.settings.collectAsState()
-    var listenerName by remember(settings.listenerName) { mutableStateOf(settings.listenerName) }
-    var gmailProfile by remember(settings.gmailProfile) { mutableStateOf(settings.gmailProfile) }
-    var youtubeApiKey by remember(settings.youtubeApiKey) { mutableStateOf(settings.youtubeApiKey) }
+    var listenerName by remember(user?.displayName) { mutableStateOf(user?.displayName ?: settings.listenerName) }
+    var dob by remember(user?.dob) { mutableStateOf(user?.dob.orEmpty()) }
+    var avatarUri by remember(user?.avatarUri) { mutableStateOf(user?.avatarUri.orEmpty()) }
+    var languagesCsv by remember(user?.languages) { mutableStateOf(user?.languages?.joinToString(", ").orEmpty()) }
+    var artistsCsv by remember(user?.favoriteArtists) { mutableStateOf(user?.favoriteArtists?.joinToString(", ").orEmpty()) }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            avatarUri = uri.toString()
+            vm.updateUserProfile(avatarUri = avatarUri)
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -938,8 +924,36 @@ private fun AccountSettingsPage(vm: MusifyViewModel) {
                 .clip(RoundedCornerShape(16.dp))
                 .background(MusifySurface)
                 .padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            Box(
+                modifier = Modifier
+                    .size(84.dp)
+                    .clip(CircleShape)
+                    .background(MusifySurfaceElevated)
+                    .border(2.dp, MusifyVioletGlow, CircleShape)
+                    .clickable { photoPicker.launch("image/*") },
+                contentAlignment = Alignment.Center
+            ) {
+                if (avatarUri.isNotBlank()) {
+                    AsyncImage(
+                        model = avatarUri,
+                        contentDescription = "Profile photo",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(Icons.Rounded.Person, contentDescription = null, tint = Color.White, modifier = Modifier.size(38.dp))
+                }
+            }
+            Text(
+                text = "Tap photo to change • @${user?.username ?: "listener"}",
+                color = MusifyVioletGlow,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+
             OutlinedTextField(
                 value = listenerName,
                 onValueChange = { listenerName = it },
@@ -948,27 +962,36 @@ private fun AccountSettingsPage(vm: MusifyViewModel) {
                 modifier = Modifier.fillMaxWidth()
             )
             OutlinedTextField(
-                value = gmailProfile,
-                onValueChange = { gmailProfile = it },
-                label = { Text("Gmail Tag (Optional)") },
-                placeholder = { Text("you@gmail.com") },
+                value = dob,
+                onValueChange = { dob = it },
+                label = { Text("Date of Birth (DD/MM/YYYY)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
             OutlinedTextField(
-                value = youtubeApiKey,
-                onValueChange = { youtubeApiKey = it },
-                label = { Text("YouTube Data API v3 Key (Optional)") },
-                placeholder = { Text("Works automatically without key") },
-                singleLine = true,
+                value = languagesCsv,
+                onValueChange = { languagesCsv = it },
+                label = { Text("Languages (comma separated)") },
+                placeholder = { Text("Malayalam, Tamil, Hindi, English") },
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = artistsCsv,
+                onValueChange = { artistsCsv = it },
+                label = { Text("Favorite Artists (comma separated)") },
+                placeholder = { Text("Anirudh Ravichander, Sushin Shyam, Arijit Singh") },
                 modifier = Modifier.fillMaxWidth()
             )
             Button(
                 onClick = {
-                    vm.updateSettings(
-                        listenerName = listenerName,
-                        gmailProfile = gmailProfile,
-                        youtubeApiKey = youtubeApiKey
+                    val langs = languagesCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                    val arts = artistsCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                    vm.updateUserProfile(
+                        displayName = listenerName,
+                        dob = dob,
+                        avatarUri = avatarUri,
+                        languages = langs,
+                        favoriteArtists = arts
                     )
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = MusifyAccent),
