@@ -60,7 +60,8 @@ object LosslessAudioMasterPipeline {
         val iv = ByteArray(16).also { secureRandom.nextBytes(it) }
 
         val cipher = Cipher.getInstance("AES/CTR/NoPadding").apply {
-            init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), IvParameterSpec(iv))
+            init(Cipher.ENCRYPT_MODE, 
+SecretKeySpec(keyBytes, "AES"), IvParameterSpec(iv))
         }
         val mac = Mac.getInstance("HmacSHA256").apply {
             init(SecretKeySpec(keyBytes, "HmacSHA256"))
@@ -95,7 +96,8 @@ object LosslessAudioMasterPipeline {
                 trackFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 2)
             } else 2
             val durationUs = if (trackFormat.containsKey(MediaFormat.KEY_DURATION)) {
-                trackFormat.getLong(MediaFormat.KEY_DURATION)
+                trackFormat.getLong(MediaFormat.KEY
+_DURATION)
             } else 0L
 
             val expectedTargetSamples = if (durationUs > 0L) {
@@ -199,7 +201,8 @@ object LosslessAudioMasterPipeline {
                             sawInputEos = true
                         } else {
                             val pts = extractor.sampleTime
-                            codec.queueInputBuffer(inIdx, 0, sampleSize, pts, 0)
+                            codec.queueInputBuffer(inIdx, 0, 
+sampleSize, pts, 0)
                             extractor.advance()
                         }
                     }
@@ -215,7 +218,8 @@ object LosslessAudioMasterPipeline {
                         srcChannels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 2)
                     }
                 } else if (outIdx >= 0) {
-                    val outBuf = codec.getOutputBuffer(outIdx)
+                    val outBuf = 
+codec.getOutputBuffer(outIdx)
                     if (outBuf != null && info.size > 0) {
                         outBuf.position(info.offset)
                         outBuf.limit(info.offset + info.size)
@@ -274,7 +278,8 @@ object LosslessAudioMasterPipeline {
 
             // Write authentic HMAC-SHA256 tag into vault header bytes [20..52)
             val tag = mac.doFinal()
-            RandomAccessFile(vaultOutFile, "rw").use { raf ->
+            RandomAccessFile(vaultOutFile, "rw").use 
+{ raf ->
                 raf.seek(20L)
                 raf.write(tag)
             }
@@ -296,7 +301,7 @@ object LosslessAudioMasterPipeline {
         }
     }
 
-        private fun buildFlacHeaderWithStreamInfo(
+    private fun buildFlacHeaderWithStreamInfo(
         sampleRate: Int,
         channels: Int,
         bps: Int,
@@ -393,7 +398,8 @@ object LosslessAudioMasterPipeline {
             estBits += (z ushr k) + 1 + k
         }
 
-        if (estBits < n.toLong() * 24L && (maxZig ushr k) < 1024) {
+        if (estBits < n.toLong() * 24L && (maxZig 
+ushr k) < 1024) {
             // FIXED order 1 (type = 9), no wasted bits
             bw.writeBits(0, 1)
             bw.writeBits(9, 6)
