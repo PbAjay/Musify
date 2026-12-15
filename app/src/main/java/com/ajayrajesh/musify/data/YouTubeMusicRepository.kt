@@ -4,6 +4,7 @@ import com.ajayrajesh.musify.model.AudioQuality
 import com.ajayrajesh.musify.model.ResolvedAudio
 import com.ajayrajesh.musify.model.Song
 import com.ajayrajesh.musify.model.TrackCredits
+import com.ajayrajesh.musify.security.MusifyStreamHeaderRegistry
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -49,7 +50,8 @@ class YouTubeMusicRepository {
         val codecName: String,
         val mimeType: String,
         val ext: String,
-        val isProgressive: Boolean = true
+        val isProgressive: Boolean = true,
+        val userAgent: String = MusifyStreamHeaderRegistry.DEFAULT_USER_AGENT
     )
 
     private class StreamBundle(
@@ -185,11 +187,13 @@ class YouTubeMusicRepository {
 
     suspend fun extractFreshAudioStream(
         song: Song,
-        quality: AudioQuality = AudioQuality.LOSSLESS_DAC
-    ): ResolvedAudio? {
+        quality: AudioQuality = AudioQuality.LOSSLESS_DAC,
+        excludeUrl: String? = null
+    ): ResolvedAudio? = withContext(Dispatchers.IO) {
         bundleCache.remove(song.id)
-        val bundle = getBundle(song) ?: return null
-        return withContext(Dispatchers.Default) { buildResolved(bundle, quality) }
+        val bundle = fetchBundleWithFullRescue(song, excludeUrl = excludeUrl, verifyHttpOk = excludeUrl != null)
+            ?: return@withContext null
+        buildResolved(bundle, quality)
     }
 
     fun prefetch(song: Song) {
@@ -333,11 +337,67 @@ class YouTubeMusicRepository {
      *    on a saved/topic video ID, automatically locates and resolves the closest playable mirror
      *    for the exact same song & artist and caches it under the original song ID.
      */
-    private suspend fun fetchBundleWithFullRescue(song: Song): StreamBundle? {
+    private fun isStreamPlayableHttp(stream: CandidateStream): Boolean {
+        return runCatching {
+            val req = Request.Builder()
+                .url(stream.url)
+                .header("User-Agent", stream.userAgent)
+                .header("Range", "bytes=0-1")
+                .get()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                resp.code == 206 || resp.code in 200..299
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun filterPlayableStreams(
+        bundle: StreamBundle?,
+        excludeUrl: String?,
+        verifyHttpOk: Boolean
+    ): StreamBundle? {
+        if (bundle == null) return null
+        var list = if (!excludeUrl.isNullOrBlank()) {
+            bundle.streams.filterNot { it.url == excludeUrl }
+        } else {
+            bundle.streams
+        }
+        if (list.isEmpty()) return null
+        if (verifyHttpOk) {
+            val ok = list.filter { isStreamPlayableHttp(it) }
+            if (ok.isEmpty()) return null
+            list = ok
+        }
+        list.forEach { MusifyStreamHeaderRegistry.register(it.url, it.userAgent) }
+        return StreamBundle(
+            fetchedAt = bundle.fetchedAt,
+            song = bundle.song,
+            streams = list,
+            description = bundle.description,
+            viewCount = bundle.viewCount,
+            uploadDate = bundle.uploadDate,
+            related = bundle.related
+        )
+    }
+
+    private suspend fun fetchBundleWithFullRescue(
+        song: Song,
+        excludeUrl: String? = null,
+        verifyHttpOk: Boolean = false
+    ): StreamBundle? {
         val cleanId = extractVideoId(song.youtubeUrl) ?: song.id.takeIf { it.length == 11 }
 
+        // When recovering from an HTTP 403/source error, try Innertube clients FIRST (different client/UA)
+        if (verifyHttpOk && !cleanId.isNullOrBlank()) {
+            val fastInnertube = filterPlayableStreams(fetchBundleViaInnertube(cleanId, song), excludeUrl, true)
+            if (fastInnertube != null) {
+                cacheBundle(song.id, fastInnertube)
+                return fastInnertube
+            }
+        }
+
         // Layer 1: Direct NewPipe extraction
-        val direct = fetchBundleViaNewPipe(song)
+        val direct = filterPlayableStreams(fetchBundleViaNewPipe(song), excludeUrl, verifyHttpOk)
         if (direct != null) {
             cacheBundle(song.id, direct)
             return direct
@@ -345,7 +405,7 @@ class YouTubeMusicRepository {
 
         // Layer 2: Direct Innertube ANDROID_VR / IOS / TV_EMBEDDED fallback on same videoId
         if (!cleanId.isNullOrBlank()) {
-            val innertube = fetchBundleViaInnertube(cleanId, song)
+            val innertube = filterPlayableStreams(fetchBundleViaInnertube(cleanId, song), excludeUrl, verifyHttpOk)
             if (innertube != null) {
                 cacheBundle(song.id, innertube)
                 return innertube
@@ -353,15 +413,15 @@ class YouTubeMusicRepository {
         }
 
         // Brief retry on NewPipe before searching mirrors
-        delay(220L)
-        val retryDirect = fetchBundleViaNewPipe(song)
+        delay(200L)
+        val retryDirect = filterPlayableStreams(fetchBundleViaNewPipe(song), excludeUrl, verifyHttpOk)
         if (retryDirect != null) {
             cacheBundle(song.id, retryDirect)
             return retryDirect
         }
 
         // Layer 3: Automatic Mirror Video-ID Rescue (fixes UNPLAYABLE: "This video is not available")
-        val rescued = rescueUnplayableSongViaMirror(song, cleanId)
+        val rescued = filterPlayableStreams(rescueUnplayableSongViaMirror(song, cleanId), excludeUrl, true)
         if (rescued != null) {
             cacheBundle(song.id, rescued)
             return rescued
@@ -514,6 +574,7 @@ class YouTubeMusicRepository {
                     parseInnertubeFormats(
                         array = streamingData.getAsJsonArray("adaptiveFormats"),
                         audioOnlyRequired = true,
+                        clientUa = ua,
                         out = parsed
                     )
 
@@ -522,6 +583,7 @@ class YouTubeMusicRepository {
                         parseInnertubeFormats(
                             array = streamingData.getAsJsonArray("formats"),
                             audioOnlyRequired = false,
+                            clientUa = ua,
                             out = parsed
                         )
                     }
@@ -555,6 +617,7 @@ class YouTubeMusicRepository {
     private fun parseInnertubeFormats(
         array: JsonArray?,
         audioOnlyRequired: Boolean,
+        clientUa: String,
         out: MutableList<CandidateStream>
     ) {
         if (array == null) return
@@ -587,7 +650,8 @@ class YouTubeMusicRepository {
                     codecName = if (isOpus) "WEBMA_OPUS" else "M4A",
                     mimeType = mime.substringBefore(";").trim(),
                     ext = if (isOpus) "webm" else "m4a",
-                    isProgressive = true
+                    isProgressive = true,
+                    userAgent = clientUa
                 )
             )
         }
@@ -669,6 +733,7 @@ class YouTubeMusicRepository {
             uploadDate = bundle.uploadDate,
             quality = quality
         )
+        MusifyStreamHeaderRegistry.register(chosen.url, chosen.userAgent)
         return ResolvedAudio(
             song = bundle.song,
             streamUrl = chosen.url,
@@ -926,7 +991,7 @@ class YouTubeMusicRepository {
     }
 
     private companion object {
-        const val BUNDLE_TTL_MS = 45L * 60L * 1000L
+        const val BUNDLE_TTL_MS = 20L * 60L * 1000L
         const val MAX_CACHED_BUNDLES = 40
     }
 }
