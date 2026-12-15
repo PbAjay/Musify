@@ -97,8 +97,7 @@ class EncryptedAudioDataSource(
                 val probeCipher = MusifyVaultCrypto.createSeekableAudioCipher(context, iv, 0L)
                 val decHead = probeCipher.update(encHead)
                 if (decHead != null && decHead.size == FLAC_HEADER_LEN) {
-                    repairedFlacHeader = 
-buildRepairedFlacHeaderIfCorrupted(decHead)
+                    repairedFlacHeader = buildRepairedFlacHeaderIfCorrupted(decHead)
                 }
             }
 
@@ -136,8 +135,7 @@ buildRepairedFlacHeaderIfCorrupted(decHead)
         val readCount = handle.read(encBuf, 0, toRead)
         if (readCount == -1) return C.RESULT_END_OF_INPUT
 
-        val decrypted = activeCipher.update(encBuf, 0, readCount) ?: 
-ByteArray(0)
+        val decrypted = activeCipher.update(encBuf, 0, readCount) ?: ByteArray(0)
         val copyLen = minOf(decrypted.size, length)
         System.arraycopy(decrypted, 0, buffer, offset, copyLen)
 
@@ -157,8 +155,7 @@ ByteArray(0)
         return copyLen
     }
 
-    private fun 
-buildRepairedFlacHeaderIfCorrupted(hdr: ByteArray): ByteArray? {
+    private fun buildRepairedFlacHeaderIfCorrupted(hdr: ByteArray): ByteArray? {
         if (hdr.size < FLAC_HEADER_LEN) return null
         if (hdr[0] != 'f'.code.toByte() ||
             hdr[1] != 'L'.code.toByte() ||
@@ -249,8 +246,7 @@ class MusifyRoutingDataSourceFactory(
             encryptedSource.addTransferListener(transferListener)
         }
 
-        override fun open(dataSpec: DataSpec): 
-Long {
+        override fun open(dataSpec: DataSpec): Long {
             val uri = dataSpec.uri
             val chosen: DataSource = if (uri.scheme.equals(SCHEME_MSFY, ignoreCase = true)) {
                 encryptedSource
@@ -269,8 +265,7 @@ Long {
             return chosen.open(dataSpec)
         }
 
-        override fun read(buffer: ByteArray, offset: 
-Int, length: Int): Int {
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
             return active?.read(buffer, offset, length) ?: C.RESULT_END_OF_INPUT
         }
 
