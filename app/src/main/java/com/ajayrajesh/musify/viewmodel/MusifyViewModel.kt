@@ -393,28 +393,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun importEncryptedLibraryBackup(bytes: ByteArray, passphrase: String) {
-        viewModelScope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                runCatching {
-                    val plain = MusifyVaultCrypto.decryptBackupWithPassphrase(bytes, passphrase)
-                    storage.importLibraryBackupJson(plain)
-                }.getOrDefault(false)
-            }
-            if (ok) {
-                _likedSongs.value = storage.getLikedSongs()
-                _playlists.value = storage.getPlaylists()
-                _history.value = storage.getHistory()
-                _recentSearches.value = storage.getRecentSearches()
-                recomputeTasteProfile()
-                _snackbarMessage.value = "Backup restored successfully!"
-            } else {
-                _snackbarMessage.value = "Wrong passphrase or invalid backup file"
-            }
-        }
-    }
-
-    // Live FX Studio controls
+        // Live FX Studio controls
     fun applyAudioFxPreset(preset: AudioFxPreset) {
         val next = AudioFxState(
             preset = preset,
@@ -422,12 +401,41 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             pitch = preset.pitch,
             reverbMix = preset.reverbMix,
             orbital8D = preset.orbital8D,
-            lofiWarmth = preset.lofiWarmth
+            lofiWarmth = preset.lofiWarmth,
+            orbitalSpeakerFlow = preset.orbitalSpeakerFlow,
+            orbitalSpeed = preset.orbitalSpeed,
+            spatialDimension = preset.spatialDimension
         )
         _audioFx.value = next
         playerController.setPlaybackSpeedAndPitch(next.speed, next.pitch)
         MusifyAudioEnhancer.setLiveFx(next)
         _snackbarMessage.value = "FX Studio: ${preset.label}"
+    }
+
+    fun updateCustomAudioFx(
+        speed: Float = _audioFx.value.speed,
+        pitch: Float = _audioFx.value.pitch,
+        reverbMix: Float = _audioFx.value.reverbMix,
+        orbital8D: Boolean = _audioFx.value.orbital8D,
+        lofiWarmth: Float = _audioFx.value.lofiWarmth,
+        orbitalSpeakerFlow: Boolean = _audioFx.value.orbitalSpeakerFlow,
+        orbitalSpeed: Float = _audioFx.value.orbitalSpeed,
+        spatialDimension: Int = _audioFx.value.spatialDimension
+    ) {
+        val next = AudioFxState(
+            preset = AudioFxPreset.CUSTOM,
+            speed = speed.coerceIn(0.65f, 1.50f),
+            pitch = pitch.coerceIn(0.75f, 1.35f),
+            reverbMix = reverbMix.coerceIn(0f, 0.85f),
+            orbital8D = orbital8D,
+            lofiWarmth = lofiWarmth.coerceIn(0f, 1f),
+            orbitalSpeakerFlow = orbitalSpeakerFlow,
+            orbitalSpeed = orbitalSpeed.coerceIn(0.05f, 0.55f),
+            spatialDimension = spatialDimension.coerceIn(8, 128)
+        )
+        _audioFx.value = next
+        playerController.setPlaybackSpeedAndPitch(next.speed, next.pitch)
+        MusifyAudioEnhancer.setLiveFx(next)
     }
 
     fun updateCustomAudioFx(
@@ -701,18 +709,18 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun triggerFadeInIfCrossfadeEnabled() {
+        private fun triggerFadeInIfCrossfadeEnabled(isAutoCrossfade: Boolean = false) {
         val cfSec = _settings.value.crossfadeSeconds
         fadeInJob?.cancel()
-        if (cfSec <= 0) {
+        if (!isAutoCrossfade || cfSec <= 0) {
             playerController.setVolume(1f)
             return
         }
         fadeInJob = viewModelScope.launch {
-            val steps = 12
-            val stepDelay = ((cfSec * 450L) / steps).coerceIn(30L, 250L)
+            val steps = 8
+            val stepDelay = ((cfSec * 250L) / steps).coerceIn(25L, 140L)
             for (s in 1..steps) {
-                playerController.setVolume(s.toFloat() / steps.toFloat())
+                playerController.setVolume(0.25f + 0.75f * (s.toFloat() / steps.toFloat()))
                 delay(stepDelay)
             }
             playerController.setVolume(1f)
@@ -1316,10 +1324,12 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             playerController.prefetchArtwork(song.thumbnailUrl)
         }
         playJob?.cancel()
-        playJob = viewModelScope.launch {
+                playJob = viewModelScope.launch {
           try {
             // 1. Local On-Device audio file
             if (song.localUri.isNotBlank()) {
+                isCurrentTrackOffline = true
+                lastPlayedStreamUrl = song.localUri
                 val localCredits = TrackCredits(
                     title = song.title,
                     artist = song.artist,
@@ -1332,7 +1342,6 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                     state.copy(
                         currentSong = song,
                         currentCredits = localCredits,
-                        isLoadingStream = false,
                         durationMs = song.durationSec * 1000L
                     )
                 }
@@ -1340,32 +1349,38 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 lastTickSampleMs = trackWallStartMs
                 playerController.playAudioStream(song, song.localUri, song.thumbnailUrl)
                 playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
-                triggerFadeInIfCrossfadeEnabled()
+                triggerFadeInIfCrossfadeEnabled(isAutoCrossfade = false)
                 fetchLyricsForSong(song)
                 return@launch
             }
 
-            // 2. Offline Encrypted Vault / Downloaded Track
+            // 2. Downloaded Offline Track (instant playback, 100% offline, never requires internet)
+            val normTitle = song.title.substringBefore("(").substringBefore("[").trim().lowercase()
             val offlineItem = _downloadedTracks.value.firstOrNull { it.song.id == song.id }
+                ?: _downloadedTracks.value.firstOrNull { dl ->
+                    val dlNorm = dl.song.title.substringBefore("(").substringBefore("[").trim().lowercase()
+                    dlNorm == normTitle && dlNorm.length >= 4 &&
+                        (song.durationSec <= 0L || dl.song.durationSec <= 0L || kotlin.math.abs(song.durationSec - dl.song.durationSec) <= 8L)
+                }
             if (offlineItem != null && songDownloader.isPlayableLocally(offlineItem.mediaStoreUri)) {
-                val vaultTag = "Offline"
+                isCurrentTrackOffline = true
+                lastPlayedStreamUrl = offlineItem.mediaStoreUri
                 val offlineCredits = TrackCredits(
                     title = offlineItem.song.title,
                     artist = offlineItem.song.artist,
-                    label = "$vaultTag (${offlineItem.qualityLabel})",
+                    label = "Downloaded (${offlineItem.qualityLabel})",
                     audioCodec = offlineItem.audioCodec.replace(" • AES-256 Vault", "").replace(" • AES-256", ""),
                     bitrateKbps = offlineItem.bitrateKbps
                 )
                 MusifyAudioEnhancer.adaptToTrack(getApplication(), offlineItem.song, offlineItem.bitrateKbps)
                 _playerState.update { state ->
-                    val updatedQueue = newQueue.map { if (it.id == offlineItem.song.id) offlineItem.song else it }
+                    val updatedQueue = newQueue.map { if (it.id == song.id) offlineItem.song else it }
                     val updatedIdx = updatedQueue.indexOfFirst { it.id == offlineItem.song.id }.coerceAtLeast(0)
                     state.copy(
                         currentSong = offlineItem.song,
                         queue = updatedQueue,
                         currentIndex = updatedIdx,
                         currentCredits = offlineCredits,
-                        isLoadingStream = false,
                         durationMs = offlineItem.song.durationSec * 1000L
                     )
                 }
@@ -1373,19 +1388,21 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 lastTickSampleMs = trackWallStartMs
                 playerController.playAudioStream(offlineItem.song, offlineItem.mediaStoreUri, offlineItem.song.thumbnailUrl)
                 playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
-                triggerFadeInIfCrossfadeEnabled()
+                triggerFadeInIfCrossfadeEnabled(isAutoCrossfade = false)
                 fetchLyricsForSong(offlineItem.song)
                 return@launch
             }
 
             // 3. Online HTTPS Stream
+            isCurrentTrackOffline = false
             val quality = getActiveStreamQuality()
             val resolved = ytRepo.extractAudioStream(song, quality)
             if (resolved == null) {
                 _playerState.update { it.copy(isLoadingStream = false, isPlaying = false) }
-                _snackbarMessage.value = "Couldn't extract audio for '${song.title}'."
+                _snackbarMessage.value = "Track '${song.title}' is unavailable right now."
                 return@launch
             }
+            lastPlayedStreamUrl = resolved.streamUrl
 
             MusifyAudioEnhancer.adaptToTrack(getApplication(), resolved.song, resolved.credits.bitrateKbps)
 
@@ -1421,7 +1438,6 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                     queue = updatedQueue,
                     currentIndex = updatedIdx,
                     currentCredits = resolved.credits,
-                    isLoadingStream = false,
                     durationMs = resolved.song.durationSec * 1000L
                 )
             }
@@ -1430,7 +1446,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             lastTickSampleMs = trackWallStartMs
             playerController.playAudioStream(resolved.song, resolved.streamUrl, song.thumbnailUrl)
             playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
-            triggerFadeInIfCrossfadeEnabled()
+            triggerFadeInIfCrossfadeEnabled(isAutoCrossfade = false)
             fetchLyricsForSong(resolved.song)
             schedulePrefetchNext()
             ensureEndlessQueue(resolved.song, finalQueue)
@@ -1439,7 +1455,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
           } catch (e: Exception) {
               // Never let a bad track take the whole app down.
               _playerState.update { it.copy(isLoadingStream = false, isPlaying = false) }
-              _snackbarMessage.value = "Couldn't play '${song.title}': ${e.message ?: e.javaClass.simpleName}"
+              _snackbarMessage.value = "Couldn't load '${song.title}'. Check your internet connection."
           }
         }
     }
