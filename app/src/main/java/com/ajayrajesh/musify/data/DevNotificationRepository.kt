@@ -3,6 +3,7 @@ package com.ajayrajesh.musify.data
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import com.ajayrajesh.musify.R
@@ -90,8 +91,13 @@ class DevNotificationRepository(private val context: Context) {
                 }
                 nm.createNotificationChannel(channel)
             }
+            val largeIcon = runCatching {
+                BitmapFactory.decodeResource(context.resources, R.drawable.ic_musify_brand_logo)
+            }.getOrNull()
             val notif = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_musify_notification)
+                .setColor(0xFF9327FF.toInt())
+                .apply { if (largeIcon != null) setLargeIcon(largeIcon) }
                 .setContentTitle(item.title)
                 .setContentText(item.message)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(item.message))
