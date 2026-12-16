@@ -40,6 +40,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -59,7 +60,10 @@ import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
+import coil.request.CachePolicy
 import coil.request.SuccessResult
+import coil.size.Precision
+import coil.size.Size
 import com.ajayrajesh.musify.audio.MusifyAudioEnhancer
 import com.ajayrajesh.musify.audio.core.MusifyNeuralCore
 import com.ajayrajesh.musify.model.AudioFxPreset
@@ -67,6 +71,8 @@ import com.ajayrajesh.musify.model.LyricLine
 import com.ajayrajesh.musify.model.LyricsData
 import com.ajayrajesh.musify.model.RepeatModeState
 import com.ajayrajesh.musify.model.SpatialAudioMode
+import com.ajayrajesh.musify.model.buildArtworkFallbackChain
+import com.ajayrajesh.musify.model.highResThumbnailUrl
 import com.ajayrajesh.musify.ui.theme.*
 import com.ajayrajesh.musify.viewmodel.MusifyViewModel
 import kotlinx.coroutines.Dispatchers
@@ -239,10 +245,31 @@ fun NowPlayingSheet(
                         .zIndex(if (lyricsOnTop) 2f else 0f)
                 )
 
+                val coverCandidates = remember(track.id, track.thumbnailUrl) {
+                    buildArtworkFallbackChain(track.thumbnailUrl, track.id)
+                }
+                var coverFallbackIdx by remember(track.id, track.thumbnailUrl) { mutableIntStateOf(0) }
+                val activeCoverUrl = coverCandidates.getOrElse(coverFallbackIdx) { track.highResThumbnailUrl }
+                val hdCoverRequest = remember(activeCoverUrl) {
+                    ImageRequest.Builder(ctx)
+                        .data(activeCoverUrl)
+                        .size(Size.ORIGINAL)
+                        .precision(Precision.EXACT)
+                        .crossfade(true)
+                        .allowHardware(true)
+                        .build()
+                }
+
                 AsyncImage(
-                    model = track.thumbnailUrl,
+                    model = hdCoverRequest,
                     contentDescription = track.title,
                     contentScale = ContentScale.Crop,
+                    filterQuality = FilterQuality.High,
+                    onError = {
+                        if (coverFallbackIdx + 1 < coverCandidates.size) {
+                            coverFallbackIdx++
+                        }
+                    },
                     modifier = Modifier
                         .fillMaxWidth(0.84f)
                         .aspectRatio(1f)
@@ -437,7 +464,7 @@ IconButton(onClick = { vm.toggleAiUpcomingMode() }) {
         ) {
             Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 18.dp, vertical = 6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 12.dp)) {
-                    AsyncImage(model = track.thumbnailUrl, contentDescription = track.title, contentScale = ContentScale.Crop, modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)))
+                    AsyncImage(model = track.highResThumbnailUrl, contentDescription = track.title, contentScale = ContentScale.Crop, modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)))
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(track.title, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -492,29 +519,6 @@ IconButton(onClick = { vm.toggleAiUpcomingMode() }) {
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Auto-Detected Output: $audioRoute", color = MusifyEmerald, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.White.copy(alpha = 0.05f))
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("A/B Compare: Original Audio", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            Text(
-                                if (neuralDiag.abCompareOriginal) "Original (Loudness-Matched ${String.format(Locale.US, "%+.1f dB", neuralDiag.abGainMatchDb)})" else "Listening to Musify Dual-AI Zero-EQ",
-                                color = MusifyTextMuted,
-                                fontSize = 11.sp
-                            )
-                        }
-                        Switch(
-                            checked = neuralDiag.abCompareOriginal,
-                            onCheckedChange = { vm.toggleAbCompareOriginal(it) },
-                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = MusifyAccent)
-                        )
-                    }
                     Text(
                         "Source: ${neuralDiag.sourceCodec} (${if (neuralDiag.sourceBitrateKbps > 0) "${neuralDiag.sourceBitrateKbps} kbps" else "Auto"}) • DSP: ${neuralDiag.decodedSampleRateHz / 1000} kHz • ${neuralDiag.avgProcessTimeUs} µs (${String.format(Locale.US, "%.1f", neuralDiag.dspBudgetUtilizationPercent)}% DSP Budget)",
                         color = MusifyTextMuted,
@@ -1042,6 +1046,7 @@ private suspend fun extractArtworkThemeColor(context: android.content.Context, u
             val req = ImageRequest.Builder(context)
                 .data(url)
                 .allowHardware(false)
+                .memoryCachePolicy(CachePolicy.DISABLED)
                 .size(96)
                 .build()
             val result = context.imageLoader.execute(req)
@@ -1186,7 +1191,7 @@ private fun UpNextQueueView(vm: MusifyViewModel, onSelect: () -> Unit, modifier:
                     .padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                AsyncImage(model = item.thumbnailUrl, contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)))
+                AsyncImage(model = item.highResThumbnailUrl, contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)))
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(item.title, color = if (current) MusifyEmerald else Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
