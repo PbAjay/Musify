@@ -356,3 +356,93 @@ data class RecommendationResult(
     val confidence: Float,
     val recommendationReason: String
 )
+
+private val GOOGLE_WH_SIZE_REGEX = Regex("""=w\d+-h\d+[^\s]*$""", RegexOption.IGNORE_CASE)
+private val GOOGLE_S_SIZE_REGEX = Regex("""=s\d+[^\s]*$""", RegexOption.IGNORE_CASE)
+private val ITUNES_SIZE_REGEX = Regex("""/\d+x\d+bb""", RegexOption.IGNORE_CASE)
+private val YTIMG_ID_REGEX = Regex("""https?://(?:i\d?\.ytimg\.com|img\.youtube\.com)/vi(?:_webp)?/([A-Za-z0-9_-]{11})/""", RegexOption.IGNORE_CASE)
+
+/**
+ * Upgrades low-resolution CDN thumbnail URLs (e.g., 60x60 / 120x120 / 226x226 search thumbnails)
+ * into crisp high-resolution cover artwork without breaking local content:// URIs.
+ */
+fun upgradeArtworkUrl(rawUrl: String, targetSizePx: Int = 1200): String {
+    val url = rawUrl.trim()
+    if (url.isBlank() || url.startsWith("content://") || url.startsWith("file://")) return url
+
+    // Google / YouTube Music square album covers & artist portraits
+    if (url.contains("googleusercontent.com", ignoreCase = true) ||
+        url.contains("ggpht.com", ignoreCase = true)
+    ) {
+        if (GOOGLE_WH_SIZE_REGEX.containsMatchIn(url)) {
+            return GOOGLE_WH_SIZE_REGEX.replace(url, "=w${targetSizePx}-h${targetSizePx}-l95-rj")
+        }
+        if (GOOGLE_S_SIZE_REGEX.containsMatchIn(url)) {
+            return GOOGLE_S_SIZE_REGEX.replace(url, "=s${targetSizePx}-l95-rj")
+        }
+        return if (url.contains("=")) url else "$url=w${targetSizePx}-h${targetSizePx}-l95-rj"
+    }
+
+    // iTunes / Apple Music official artwork
+    if (url.contains("mzstatic.com", ignoreCase = true) && ITUNES_SIZE_REGEX.containsMatchIn(url)) {
+        return ITUNES_SIZE_REGEX.replace(url, "/${targetSizePx}x${targetSizePx}bb")
+    }
+
+    // Deezer CDN covers
+    if (url.contains("dzcdn.net", ignoreCase = true)) {
+        return url
+            .replace("250x250", "1000x1000")
+            .replace("500x500", "1000x1000")
+    }
+
+    return url
+}
+
+/**
+ * Builds an ordered high-to-safe fallback list of cover URLs for Now Playing & notifications.
+ * Guarantees crisp 1200x1200 / 1280x720 artwork when available while safely stepping down on older tracks.
+ */
+fun buildArtworkFallbackChain(rawUrl: String, videoId: String = ""): List<String> {
+    val clean = rawUrl.trim()
+    val result = LinkedHashSet<String>()
+
+    if (clean.startsWith("content://") || clean.startsWith("file://")) {
+        result.add(clean)
+        return result.toList()
+    }
+
+    if (clean.contains("googleusercontent.com", ignoreCase = true) ||
+        clean.contains("ggpht.com", ignoreCase = true)
+    ) {
+        result.add(upgradeArtworkUrl(clean, 1200))
+        result.add(upgradeArtworkUrl(clean, 544))
+        result.add(clean)
+        return result.toList()
+    }
+
+    val ytMatch = YTIMG_ID_REGEX.find(clean)
+    val resolvedId = ytMatch?.groupValues?.getOrNull(1)
+        ?: videoId.trim().takeIf { it.length == 11 && it.all { ch -> ch.isLetterOrDigit() || ch == '_' || ch == '-' } }
+
+    if (ytMatch != null && resolvedId != null) {
+        result.add("https://i.ytimg.com/vi/$resolvedId/maxresdefault.jpg")
+        result.add("https://i.ytimg.com/vi/$resolvedId/sddefault.jpg")
+        result.add("https://i.ytimg.com/vi/$resolvedId/hqdefault.jpg")
+        result.add(clean)
+        return result.toList()
+    }
+
+    if (clean.isNotBlank()) {
+        result.add(upgradeArtworkUrl(clean, 1200))
+        result.add(clean)
+    } else if (resolvedId != null) {
+        result.add("https://i.ytimg.com/vi/$resolvedId/maxresdefault.jpg")
+        result.add("https://i.ytimg.com/vi/$resolvedId/sddefault.jpg")
+        result.add("https://i.ytimg.com/vi/$resolvedId/hqdefault.jpg")
+    }
+
+    return result.toList()
+}
+
+val Song.highResThumbnailUrl: String
+    get() = upgradeArtworkUrl(thumbnailUrl, 1200)
