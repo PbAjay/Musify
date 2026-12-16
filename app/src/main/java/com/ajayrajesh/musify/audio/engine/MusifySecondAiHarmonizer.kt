@@ -30,6 +30,9 @@ class MusifySecondAiHarmonizer : AudioStage {
     private var enabled: Boolean = true
     private var qualityTier: AudioQuality = AudioQuality.LOSSLESS_DAC
     private var aiIntensity: Double = 1.0
+    private var bassBias: Double = 0.25
+    private var vocalBias: Double = 0.50
+    private var widthBias: Double = 1.15
 
     // Crossover & harmonic conditioning filters (non-EQ band isolation only)
     private val bodyLp = Biquad64()
@@ -63,11 +66,17 @@ class MusifySecondAiHarmonizer : AudioStage {
     fun setMasterConfig(
         enabled: Boolean,
         qualityTier: AudioQuality,
-        aiIntensity: Float
+        aiIntensity: Float,
+        bassBias: Float = 0.25f,
+        vocalBias: Float = 0.50f,
+        widthBias: Float = 1.15f
     ) {
         this.enabled = enabled
         this.qualityTier = qualityTier
         this.aiIntensity = aiIntensity.toDouble().coerceIn(0.0, 2.0)
+        this.bassBias = bassBias.toDouble().coerceIn(0.0, 1.5)
+        this.vocalBias = vocalBias.toDouble().coerceIn(0.0, 1.5)
+        this.widthBias = widthBias.toDouble().coerceIn(0.8, 2.2)
         if (!enabled || this.aiIntensity <= 0.01) {
             targetWarm = 0.0
             targetAir = 0.0
@@ -102,21 +111,27 @@ class MusifySecondAiHarmonizer : AudioStage {
         }
         val drive = (aiIntensity * tierScale).coerceIn(0.0, 1.85)
 
-        // 1. Even-order harmonic body glue when bass/warmth is thin
-        val bodyNeed = (0.44 - telemetry.subRatio).coerceIn(0.05, 0.38)
-        targetWarm = (bodyNeed * 0.92 * drive).coerceIn(0.0, 0.42)
+        // 1. Mode-gated low-body warmth: strictly 0.0 on Crystal Vocals & 3D Atmos Dome!
+        val bodyNeed = (0.36 - telemetry.subRatio).coerceIn(0.02, 0.24)
+        targetWarm = if (bassBias <= 0.18) {
+            0.0
+        } else {
+            (bodyNeed * bassBias * 0.72 * drive.coerceAtMost(1.25)).coerceIn(0.0, 0.28)
+        }
 
-        // 2. Upper-harmonic micro-air synthesis when codec roll-off cuts above 8 kHz
-        val airNeed = (0.28 - telemetry.airRatio).coerceIn(0.04, 0.30)
-        targetAir = (airNeed * 0.95 * drive).coerceIn(0.0, 0.36)
+        // 2. Upper-harmonic micro-air synthesis (extra silky sheen on Vocals & 3D Dome)
+        val airNeed = (0.28 - telemetry.airRatio).coerceIn(0.04, 0.28)
+        val vocalAirBoost = if (vocalBias >= 0.70) 1.25 else 1.0
+        targetAir = (airNeed * 0.85 * vocalAirBoost * drive.coerceAtMost(1.35)).coerceIn(0.0, 0.36)
 
-        // 3. Micro-transient velocity recovery when track dynamics are overly flat/squashed
-        val flatness = ((4.5 - telemetry.crestFactor) / 3.0).coerceIn(0.08, 1.0)
-        targetAttack = (flatness * 0.36 * drive).coerceIn(0.0, 0.48)
+        // 3. Micro-transient velocity recovery
+        val flatness = ((4.3 - telemetry.crestFactor) / 3.0).coerceIn(0.05, 1.0)
+        targetAttack = (flatness * 0.28 * drive.coerceAtMost(1.25)).coerceIn(0.0, 0.36)
 
-        // 4. Phase-safe stereo depth expansion when mix is overly narrow/mono
-        val narrowNeed = ((telemetry.stereoCorrelation - 0.50) * 0.42).coerceIn(0.0, 0.22)
-        targetWidth = (1.0 + (0.06 + narrowNeed) * drive.coerceAtMost(1.35)).coerceIn(1.0, 1.34)
+        // 4. Mode-aware stereo depth expansion (wider on 3D Dome, focused center on Crystal Vocals)
+        val narrowNeed = ((telemetry.stereoCorrelation - 0.52) * 0.36).coerceIn(0.0, 0.20)
+        val widthIntent = (widthBias - 1.0).coerceIn(0.0, 0.90)
+        targetWidth = (1.0 + (widthIntent * 0.25 + narrowNeed * 0.55) * drive.coerceAtMost(1.25)).coerceIn(1.0, 1.38)
 
         val effLabel = when (qualityTier) {
             AudioQuality.LOW -> "1x"
