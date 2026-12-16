@@ -113,7 +113,7 @@ enum class SpatialAudioMode(val label: String, val shortBadge: String, val descr
     MUSIFY_AI(
         "Musify AI (Adaptive)",
         "Musify AI",
-        "Dual-AI real-time restoration, emotion-aware acoustics & 4-stem clarity"
+        "Studio-transparent 10-band predictive millisecond dynamic EQ (24 ms lookahead)"
     ),
     CONCERT_3D(
         "3D Atmos Dome",
