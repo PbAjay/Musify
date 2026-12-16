@@ -267,7 +267,7 @@ fun HomeScreen(
                             .clip(RoundedCornerShape(13.dp))
                     ) {
                         Image(
-                            painter = painterResource(id = R.drawable.ic_musify_logo),
+                            painter = painterResource(id = R.drawable.ic_musify_brand_logo),
                             contentDescription = "Musify",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
