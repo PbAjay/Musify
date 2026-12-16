@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.ajayrajesh.musify.model.Song
+import com.ajayrajesh.musify.ui.components.MusifyMediaArtCatalog
 import com.ajayrajesh.musify.ui.components.SongThreeDotSheets
 import com.ajayrajesh.musify.ui.components.formatTime
 import com.ajayrajesh.musify.ui.theme.MusifyAccent
@@ -525,7 +526,7 @@ fun SearchScreen(
                     item {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(discoverCards) { card ->
-                                val artUrl = mixCoverMap[card.presetId]
+                                val artUrl = mixCoverMap[card.presetId]?.takeIf { it.isNotBlank() } ?: MusifyMediaArtCatalog.discoverHashtagImages[card.tag]
                                 Box(
                                     modifier = Modifier
                                         .width(128.dp)
@@ -592,7 +593,7 @@ fun SearchScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             pair.forEach { cat ->
-                                val artUrl = mixCoverMap[cat.presetId]
+                                val artUrl = mixCoverMap[cat.presetId]?.takeIf { it.isNotBlank() } ?: MusifyMediaArtCatalog.browseGenreImages[cat.title]
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
