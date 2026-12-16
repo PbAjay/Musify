@@ -18,6 +18,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -105,22 +106,25 @@ class SongAudioDownloader(
         }
         val opaqueName = "${opaqueHash(resolved.song.id, quality.name)}.dat"
         val outFile = File(storeDir, opaqueName)
-        if (outFile.exists()) outFile.delete()
+        val tempFile = File(storeDir, "$opaqueName.tmp")
+        if (tempFile.exists()) tempFile.delete()
 
-        val keyBytes = MusifyVaultCrypto.getOrCreateAudioVaultKey(context)
+        val masterKey = MusifyVaultCrypto.getOrCreateAudioVaultKey(context)
+        val encKey = MusifyVaultCrypto.deriveVaultEncKey(masterKey)
+        val macKey = MusifyVaultCrypto.deriveVaultMacKey(masterKey)
         val iv = ByteArray(16).also { secureRandom.nextBytes(it) }
         val cipher = Cipher.getInstance("AES/CTR/NoPadding").apply {
-            init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), IvParameterSpec(iv))
+            init(Cipher.ENCRYPT_MODE, SecretKeySpec(encKey, "AES"), IvParameterSpec(iv))
         }
         val mac = Mac.getInstance("HmacSHA256").apply {
-            init(SecretKeySpec(keyBytes, "HmacSHA256"))
-            update(MusifyVaultCrypto.AUDIO_MAGIC)
+            init(SecretKeySpec(macKey, "HmacSHA256"))
+            update(MusifyVaultCrypto.AUDIO_MAGIC_V2)
             update(iv)
         }
 
         return try {
-            val rawOutput = FileOutputStream(outFile)
-            rawOutput.write(MusifyVaultCrypto.AUDIO_MAGIC)
+            val rawOutput = FileOutputStream(tempFile)
+            rawOutput.write(MusifyVaultCrypto.AUDIO_MAGIC_V2)
             rawOutput.write(iv)
             rawOutput.write(ByteArray(32))
 
@@ -166,10 +170,19 @@ class SongAudioDownloader(
                 throw IOException("Downloaded 0 bytes")
             }
 
+            if (probe.totalBytes > 0L && writtenBytes < (probe.totalBytes * 0.90).toLong()) {
+                throw IOException("Incomplete download ($writtenBytes / ${probe.totalBytes} bytes)")
+            }
+
             val tag = mac.doFinal()
-            RandomAccessFile(outFile, "rw").use { raf ->
+            RandomAccessFile(tempFile, "rw").use { raf ->
                 raf.seek(20L)
                 raf.write(tag)
+            }
+            if (outFile.exists()) outFile.delete()
+            if (!tempFile.renameTo(outFile)) {
+                tempFile.copyTo(outFile, overwrite = true)
+                tempFile.delete()
             }
 
             onProgress(1f)
@@ -188,10 +201,10 @@ class SongAudioDownloader(
                 )
             )
         } catch (e: CancellationException) {
-            if (outFile.exists()) outFile.delete()
+            if (tempFile.exists()) tempFile.delete()
             throw e
         } catch (e: Exception) {
-            if (outFile.exists()) outFile.delete()
+            if (tempFile.exists()) tempFile.delete()
             Result.failure(e)
         }
     }
@@ -252,41 +265,65 @@ class SongAudioDownloader(
 
         val ua = MusifyStreamHeaderRegistry.userAgentFor(url)
         var downloaded = 0L
-        val buffer = ByteArray(16 * 1024)
+        val ioBuf = ByteArray(16 * 1024)
+        val rangeRegex = Regex("""bytes\s+(\d+)-(\d+)/(\d+|\*)""", RegexOption.IGNORE_CASE)
 
         while (downloaded < knownTotalBytes) {
             currentCoroutineContext().ensureActive()
-            val endByte = minOf(downloaded + CHUNK_SIZE_BYTES - 1L, knownTotalBytes - 1L)
-            var chunkSucceeded = false
+            val chunkStart = downloaded
+            val endByte = minOf(chunkStart + CHUNK_SIZE_BYTES - 1L, knownTotalBytes - 1L)
+            val expectedChunkLen = (endByte - chunkStart + 1L).toInt()
+            var chunkData: ByteArray? = null
             var lastError: Exception? = null
 
-            for (attempt in 0..1) {
+            for (attempt in 0..2) {
                 currentCoroutineContext().ensureActive()
                 try {
                     val req = Request.Builder()
                         .url(url)
                         .header("User-Agent", ua)
-                        .header("Range", "bytes=$downloaded-$endByte")
+                        .header("Range", "bytes=$chunkStart-$endByte")
                         .get()
                         .build()
 
                     client.newCall(req).execute().use { resp ->
-                        if (resp.code != 206 && resp.code != 200) {
-                            throw IOException("Chunk HTTP ${resp.code}")
+                        val ct = resp.header("Content-Type").orEmpty().lowercase()
+                        if (ct.contains("text/html") || ct.contains("application/json")) {
+                            throw IOException("Invalid audio content type: $ct")
                         }
+                        if (resp.code != 206) {
+                            throw IOException("Expected HTTP 206 for range $chunkStart-$endByte, got HTTP ${resp.code}")
+                        }
+                        val cr = resp.header("Content-Range")?.trim().orEmpty()
+                        val match = rangeRegex.matchEntire(cr)
+                            ?: throw IOException("Missing or invalid Content-Range header: '$cr'")
+                        val rStart = match.groupValues[1].toLong()
+                        val rEnd = match.groupValues[2].toLong()
+                        val rTotal = match.groupValues[3].toLongOrNull()
+                        if (rStart != chunkStart || rEnd != endByte) {
+                            throw IOException("Content-Range mismatch: got $rStart-$rEnd, expected $chunkStart-$endByte")
+                        }
+                        if (rTotal != null && rTotal != knownTotalBytes) {
+                            throw IOException("Content-Range total mismatch: got $rTotal, expected $knownTotalBytes")
+                        }
+
                         val body = resp.body ?: throw IOException("Empty chunk body")
+                        val staging = ByteArrayOutputStream(expectedChunkLen)
                         body.byteStream().use { input ->
                             var read: Int
-                            while (input.read(buffer).also { read = it } != -1) {
+                            while (input.read(ioBuf).also { read = it } != -1) {
                                 currentCoroutineContext().ensureActive()
-                                out.write(buffer, 0, read)
-                                downloaded += read
-                                val frac = (downloaded.toFloat() / knownTotalBytes.toFloat()).coerceIn(0f, 1f)
-                                onProgress(frac)
+                                staging.write(ioBuf, 0, read)
+                                val provisional = ((chunkStart + staging.size()).toFloat() / knownTotalBytes.toFloat()).coerceIn(0f, 1f)
+                                onProgress(provisional)
                             }
                         }
+                        val assembled = staging.toByteArray()
+                        if (assembled.size != expectedChunkLen) {
+                            throw IOException("Truncated chunk: got ${assembled.size} bytes, expected $expectedChunkLen")
+                        }
+                        chunkData = assembled
                     }
-                    chunkSucceeded = true
                     break
                 } catch (e: CancellationException) {
                     throw e
@@ -295,9 +332,10 @@ class SongAudioDownloader(
                 }
             }
 
-            if (!chunkSucceeded) {
-                throw lastError ?: IOException("Chunk download failed")
-            }
+            val verifiedChunk = chunkData ?: throw (lastError ?: IOException("Chunk download failed at offset $chunkStart"))
+            out.write(verifiedChunk)
+            downloaded += verifiedChunk.size
+            onProgress((downloaded.toFloat() / knownTotalBytes.toFloat()).coerceIn(0f, 1f))
         }
 
         out.flush()
@@ -354,7 +392,8 @@ class SongAudioDownloader(
         val combined = "${resolved.containerMime} $httpContentType $urlMime ${resolved.containerExt}".lowercase()
         return when {
             combined.contains("flac") -> Triple("flac", "audio/flac", "FLAC")
-            combined.contains("mp4") || combined.contains("m4a") || combined.contains("aac") -> Triple("m4a", "audio/mp4", "M4A / AAC")
+            combined.contains("mp4") 
+|| combined.contains("m4a") || combined.contains("aac") -> Triple("m4a", "audio/mp4", "M4A / AAC")
             combined.contains("webm") -> Triple("webm", "audio/webm", "WebM / Opus")
             combined.contains("ogg") || combined.contains("opus") -> Triple("ogg", "audio/ogg", "Ogg / Opus")
             else -> Triple("m4a", "audio/mp4", "M4A / AAC")
@@ -394,6 +433,6 @@ class SongAudioDownloader(
     }
 
     private companion object {
-        const val CHUNK_SIZE_BYTES = 2L * 1024L * 1024L
+        const val CHUNK_SIZE_BYTES = 512L * 1024L
     }
 }
