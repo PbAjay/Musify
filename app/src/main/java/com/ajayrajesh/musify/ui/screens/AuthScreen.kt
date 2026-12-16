@@ -141,7 +141,7 @@ fun AuthScreen(
                 .border(1.5.dp, MusifyVioletGlow.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
         ) {
             Image(
-                painter = painterResource(id = R.drawable.ic_musify_logo),
+                painter = painterResource(id = R.drawable.ic_musify_brand_logo),
                 contentDescription = "Musify",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
