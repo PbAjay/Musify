@@ -214,11 +214,12 @@ class YouTubeMusicRepository {
         val clean = artistName.trim()
         if (clean.length < 2) return@withContext null
         val key = clean.lowercase()
-        artistPortraitCache[key]?.let { return@withContext it.ifBlank { null } }
+        artistPortraitCache[key]?.let { if (it.isNotBlank()) return@withContext it }
 
-        val resolved = runCatching {
+        // Layer 1: Deezer Artist Portrait API
+        var resolved = runCatching {
             val encoded = URLEncoder.encode(clean, "UTF-8")
-            val url = "https://api.deezer.com/search/artist?q=$encoded&limit=3"
+            val url = "https://api.deezer.com/search/artist?q=$encoded&limit=4"
             val req = Request.Builder()
                 .url(url)
                 .header("User-Agent", "Musify-Android")
@@ -248,7 +249,39 @@ class YouTubeMusicRepository {
             }
         }.getOrNull()
 
-        artistPortraitCache[key] = resolved.orEmpty()
+        // Layer 2: iTunes Search API high-res artwork (great for South Indian & indie artists)
+        if (resolved.isNullOrBlank()) {
+            resolved = runCatching {
+                val encoded = URLEncoder.encode(clean, "UTF-8")
+                val url = "https://itunes.apple.com/search?term=$encoded&entity=song&limit=3"
+                val req = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", "Musify-Android")
+                    .get()
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@runCatching null
+                    val body = resp.body?.string() ?: return@runCatching null
+                    val results = JsonParser.parseString(body).asJsonObject.getAsJsonArray("results")
+                        ?: return@runCatching null
+                    if (results.size() == 0) return@runCatching null
+                    val rawArt = results[0].asJsonObject.get("artworkUrl100")?.asString.orEmpty()
+                    rawArt.replace("100x100bb", "600x600bb").takeIf { it.isNotBlank() }
+                }
+            }.getOrNull()
+        }
+
+        // Layer 3: NewPipe Music Search thumbnail fallback for hyper-local regional artists
+        if (resolved.isNullOrBlank()) {
+            resolved = runCatching {
+                val found = searchMusicOnly("$clean songs")
+                found.firstOrNull()?.thumbnailUrl?.takeIf { it.isNotBlank() }
+            }.getOrNull()
+        }
+
+        if (!resolved.isNullOrBlank()) {
+            artistPortraitCache[key] = resolved
+        }
         resolved
     }
 
