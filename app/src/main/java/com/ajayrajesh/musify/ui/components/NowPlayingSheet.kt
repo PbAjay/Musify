@@ -79,7 +79,7 @@ import kotlin.math.sin
 import kotlin.math.tanh
 
 private enum class NowPlayingModal {
-    NONE, MENU, QUEUE, CREDITS, TIMER, PLAYLIST_PICKER, DAC_DSP, FX_STUDIO, DOWNLOAD_QUALITY
+    NONE, MENU, QUEUE, CREDITS, TIMER, PLAYLIST_PICKER, DAC_DSP, DOWNLOAD_QUALITY
 }
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
@@ -97,7 +97,6 @@ fun NowPlayingSheet(
     val playlists by vm.playlists.collectAsState()
     val prefs by vm.settings.collectAsState()
     val aiUpcomingMode by vm.aiUpcomingMode.collectAsState()
-    val audioFx by vm.audioFx.collectAsState()
     val liveOutputLabel by MusifyAudioEnhancer.activeOutputLabel.collectAsState()
 
     val track = state.currentSong ?: return
@@ -341,7 +340,6 @@ fun NowPlayingSheet(
                 val centerStatus = when {
                     state.sleepTimerRemainingSec != null -> "Sleep ${formatTime(state.sleepTimerRemainingSec!! * 1000L)}"
                     state.sleepAfterCurrentTrack -> "Sleep at track end"
-                    audioFx.preset != AudioFxPreset.ORIGINAL -> "FX: ${audioFx.preset.label}"
                     else -> null
                 }
                 if (centerStatus != null) Text(centerStatus, color = MusifyEmerald, fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -413,16 +411,7 @@ fun NowPlayingSheet(
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    val fxActive = audioFx.preset != AudioFxPreset.ORIGINAL || audioFx.orbital8D
-                    IconButton(onClick = { modal = NowPlayingModal.FX_STUDIO }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = "8D & Live FX Studio",
-                            tint = if (fxActive) MusifyEmerald else Color.White.copy(0.78f),
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    IconButton(onClick = { vm.toggleAiUpcomingMode() }) {
+IconButton(onClick = { vm.toggleAiUpcomingMode() }) {
                         Icon(
                             imageVector = if (aiUpcomingMode) Icons.Rounded.AutoAwesome else Icons.Rounded.LowPriority,
                             contentDescription = if (aiUpcomingMode) "AI Personalized Upcoming" else "Normal Upcoming",
@@ -456,14 +445,13 @@ fun NowPlayingSheet(
                 HorizontalDivider(color = Color.White.copy(0.1f))
                 Spacer(Modifier.height(6.dp))
                 SheetActionRow(Icons.Rounded.Download, "Download audio", "Save for offline listening") { modal = NowPlayingModal.DOWNLOAD_QUALITY }
-                SheetActionRow(Icons.Rounded.Tune, "8D & Live FX Studio", "8D Binaural, 8D Bus / PA Side-Flow, Slowed + Reverb") { modal = NowPlayingModal.FX_STUDIO }
                 SheetActionRow(Icons.Rounded.Person, "Go to artist", track.artist) {
                     modal = NowPlayingModal.NONE
                     onDismiss()
                     onOpenArtist(track.artist)
                 }
                 SheetActionRow(Icons.Rounded.PlaylistAdd, "Add to playlist", "Save into a personal playlist") { modal = NowPlayingModal.PLAYLIST_PICKER }
-                SheetActionRow(Icons.Rounded.GraphicEq, "Media Quality, FLAC & DSP", "Active: ${prefs.spatialAudioMode.label}") { modal = NowPlayingModal.DAC_DSP }
+                SheetActionRow(Icons.Rounded.GraphicEq, "Musify AI & Sound Mode", "Active: ${prefs.spatialAudioMode.label}") { modal = NowPlayingModal.DAC_DSP }
                 SheetActionRow(
                     if (state.repeatMode == RepeatModeState.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                     "Repeat: ${state.repeatMode.name}",
@@ -471,170 +459,6 @@ fun NowPlayingSheet(
                 ) { vm.cycleRepeatMode(); modal = NowPlayingModal.NONE }
                 SheetActionRow(Icons.Rounded.Timer, "Sleep timer", "Auto-pause playback") { modal = NowPlayingModal.TIMER }
                 SheetActionRow(Icons.Rounded.Info, "Song credits & audio info", "Composer, lyricist, codec & bitrate") { modal = NowPlayingModal.CREDITS }
-                Spacer(Modifier.height(14.dp))
-            }
-        }
-    }
-
-    if (modal == NowPlayingModal.FX_STUDIO) {
-        ModalBottomSheet(
-            onDismissRequest = { modal = NowPlayingModal.NONE },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = MusifySurface
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Tune, contentDescription = null, tint = MusifyEmerald, modifier = Modifier.size(22.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("8D–128D & AI FX Studio", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Black)
-                    }
-                    TextButton(onClick = { vm.applyAudioFxPreset(AudioFxPreset.ORIGINAL) }) {
-                        Text("Reset", color = MusifyMagenta, fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                val presets = AudioFxPreset.entries.filter { it != AudioFxPreset.CUSTOM }
-                presets.chunked(2).forEach { pair ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        pair.forEach { preset ->
-                            val selected = audioFx.preset == preset
-                            Tactile3DCard(
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(14.dp),
-                                baseColor = if (selected) MusifyAccent.copy(alpha = 0.30f) else MusifySurfaceElevated,
-                                rimColor = if (selected) MusifyEmerald.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.12f),
-                                elevation = if (selected) 8.dp else 5.dp,
-                                onClick = { vm.applyAudioFxPreset(preset) }
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
-                                    Text(preset.label, color = if (selected) MusifyEmerald else Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
-                                    Text(preset.subtitle, color = MusifyTextMuted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        }
-                        if (pair.size == 1) Spacer(Modifier.weight(1f))
-                    }
-                }
-
-                HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text("Holographic Spatial Audio (${audioFx.spatialDimension}D)", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        Text("Sub-bass locked center • Zero-trig 64-bit engine", color = MusifyTextMuted, fontSize = 11.sp)
-                    }
-                    Switch(
-                        checked = audioFx.orbital8D,
-                        onCheckedChange = { vm.updateCustomAudioFx(orbital8D = it) },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = MusifyEmerald)
-                    )
-                }
-
-                if (audioFx.orbital8D) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text("Bus / PA Speaker Side-Flow", color = MusifyEmerald, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            Text("Deep L↔R side sweep + Haas wavefront + cabin trail (works over AUX & BT)", color = MusifyTextMuted, fontSize = 11.sp)
-                        }
-                        Switch(
-                            checked = audioFx.orbitalSpeakerFlow,
-                            onCheckedChange = { vm.updateCustomAudioFx(orbitalSpeakerFlow = it) },
-                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = MusifyEmerald)
-                        )
-                    }
-
-                    Text(
-                        "Spatial Depth: ${audioFx.spatialDimension}D Multi-Stem Array",
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        listOf(8, 16, 32, 64, 128).forEach { dim ->
-                            val isSel = audioFx.spatialDimension == dim
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (isSel) MusifyEmerald else MusifySurfaceElevated)
-                                    .clickable { vm.updateCustomAudioFx(spatialDimension = dim) }
-                                    .padding(vertical = 8.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "${dim}D",
-                                    color = if (isSel) Color.Black else Color.White,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Black
-                                )
-                            }
-                        }
-                    }
-
-                    Text(
-                        "Spatial Sweep Speed: ${String.format(Locale.US, "%.2f Hz", audioFx.orbitalSpeed)}",
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Slider(
-                        value = audioFx.orbitalSpeed,
-                        onValueChange = { vm.updateCustomAudioFx(orbitalSpeed = it) },
-                        valueRange = 0.06f..0.45f,
-                        colors = SliderDefaults.colors(thumbColor = MusifyEmerald, activeTrackColor = MusifyEmerald)
-                    )
-                }
-
-                Text("Speed: ${String.format(Locale.US, "%.2fx", audioFx.speed)}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                Slider(
-                    value = audioFx.speed,
-                    onValueChange = { vm.updateCustomAudioFx(speed = it) },
-                    valueRange = 0.65f..1.50f,
-                    colors = SliderDefaults.colors(thumbColor = MusifyEmerald, activeTrackColor = MusifyEmerald)
-                )
-
-                Text("Pitch: ${String.format(Locale.US, "%.2fx", audioFx.pitch)}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                Slider(
-                    value = audioFx.pitch,
-                    onValueChange = { vm.updateCustomAudioFx(pitch = it) },
-                    valueRange = 0.75f..1.35f,
-                    colors = SliderDefaults.colors(thumbColor = MusifyAccent, activeTrackColor = MusifyAccent)
-                )
-
-                Text("Hall Reverb: ${(audioFx.reverbMix * 100).toInt()}%", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                Slider(
-                    value = audioFx.reverbMix,
-                    onValueChange = { vm.updateCustomAudioFx(reverbMix = it) },
-                    valueRange = 0f..0.85f,
-                    colors = SliderDefaults.colors(thumbColor = MusifyMagenta, activeTrackColor = MusifyMagenta)
-                )
-
                 Spacer(Modifier.height(14.dp))
             }
         }
