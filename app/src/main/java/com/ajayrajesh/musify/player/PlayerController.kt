@@ -15,12 +15,15 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.ajayrajesh.musify.model.Song
+import com.ajayrajesh.musify.model.buildArtworkFallbackChain
+import com.ajayrajesh.musify.model.highResThumbnailUrl
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -40,6 +43,7 @@ class PlayerController(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var artworkJob: Job? = null
+    private var autoPlayWatchdogJob: Job? = null
     private val artworkCache = LruCache<String, ByteArray>(12)
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
@@ -56,7 +60,11 @@ class PlayerController(
 
     private val listener = object : Player.Listener {
         override fun onPlayerError(error: PlaybackException) {
+            if (isSwitchingTrack) return
+            val activeId = controller?.currentMediaItem?.mediaId
+            if (activeId != null && currentTrackId != null && activeId != currentTrackId) return
             autoPlayPendingForTrack = null
+            autoPlayWatchdogJob?.cancel()
             onBufferingChanged(false)
             val detail = (error.cause?.message ?: error.message ?: error.errorCodeName)
             onStreamError(detail)
@@ -65,6 +73,7 @@ class PlayerController(
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying) {
                 autoPlayPendingForTrack = null
+                autoPlayWatchdogJob?.cancel()
                 onBufferingChanged(false)
             }
             onPlaybackStateChanged(isPlaying, false)
@@ -74,13 +83,14 @@ class PlayerController(
             val mc = controller
             val activeId = mc?.currentMediaItem?.mediaId ?: currentTrackId
 
-            if (playbackState == Player.STATE_BUFFERING && mc?.playWhenReady == true) {
+            if (playbackState == Player.STATE_BUFFERING && (mc?.playWhenReady == true || autoPlayPendingForTrack != null)) {
                 onBufferingChanged(true)
             } else if (playbackState == Player.STATE_READY) {
                 onBufferingChanged(false)
-                // Guarantee instant playback on first tap without requiring a second Play click
-                if (mc != null && autoPlayPendingForTrack != null && autoPlayPendingForTrack == activeId) {
+                // Guarantee automatic start on track switch even if MediaController IPC lagged by 1 frame
+                if (mc != null && autoPlayPendingForTrack != null) {
                     autoPlayPendingForTrack = null
+                    autoPlayWatchdogJob?.cancel()
                     if (!mc.isPlaying) {
                         mc.playWhenReady = true
                         mc.play()
@@ -100,7 +110,7 @@ class PlayerController(
                 hasReportedEndedForTrack = true
             }
             val effectivePlaying = mc?.isPlaying == true ||
-                (playbackState == Player.STATE_BUFFERING && mc?.playWhenReady == true)
+                (playbackState == Player.STATE_BUFFERING && (mc?.playWhenReady == true || autoPlayPendingForTrack != null))
             onPlaybackStateChanged(effectivePlaying, isRealTrackEnd)
         }
     }
@@ -130,14 +140,20 @@ class PlayerController(
         )
     }
 
-    fun playAudioStream(song: Song, streamUrl: String, artworkSourceUrl: String = song.thumbnailUrl) {
+    fun playAudioStream(
+        song: Song,
+        streamUrl: String,
+        artworkSourceUrl: String = song.thumbnailUrl,
+        initialVolume: Float = 1f
+    ) {
         val mc = controller
         if (mc == null) {
-            pendingAction = { playAudioStream(song, streamUrl, artworkSourceUrl) }
+            pendingAction = { playAudioStream(song, streamUrl, artworkSourceUrl, initialVolume) }
             connect()
             return
         }
         artworkJob?.cancel()
+        autoPlayWatchdogJob?.cancel()
 
         isSwitchingTrack = true
         currentTrackId = song.id
@@ -147,13 +163,25 @@ class PlayerController(
         val cachedArt = artworkCache.get(artworkSourceUrl) ?: artworkCache.get(song.thumbnailUrl)
         val item = buildMediaItem(song, streamUrl, artworkBytes = cachedArt)
 
-        mc.volume = 1f
-        mc.setMediaItem(item, 0L)
+        mc.volume = initialVolume.coerceIn(0.02f, 1f)
         mc.playWhenReady = true
+        mc.setMediaItem(item, 0L)
         mc.prepare()
         mc.play()
         isSwitchingTrack = false
         MusifyPlaybackBridge.notifyMetadataChanged()
+
+        // Safety watchdog: if MediaSession/AudioFocus delayed initial play after STATE_READY, kick it once
+        val targetId = song.id
+        autoPlayWatchdogJob = scope.launch {
+            delay(320L)
+            val c = controller ?: return@launch
+            if (currentTrackId == targetId && autoPlayPendingForTrack == targetId && c.playbackState == Player.STATE_READY && !c.isPlaying) {
+                autoPlayPendingForTrack = null
+                c.playWhenReady = true
+                c.play()
+            }
+        }
     }
 
     fun replaceCurrentStream(song: Song, streamUrl: String, positionMs: Long, resumePlaying: Boolean) {
@@ -202,7 +230,7 @@ class PlayerController(
                     setArtworkData(artworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
                 }
                 if (song.thumbnailUrl.isNotBlank()) {
-                    setArtworkUri(Uri.parse(song.thumbnailUrl))
+                    setArtworkUri(Uri.parse(song.highResThumbnailUrl))
                 }
             }
             .build()
@@ -215,32 +243,43 @@ class PlayerController(
     }
 
     private suspend fun fetchCompressedArtworkBytes(url: String): ByteArray? = withContext(Dispatchers.IO) {
-        runCatching {
-            val req = Request.Builder()
-                .url(url)
-                .header("User-Agent", "Mozilla/5.0")
-                .build()
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@runCatching null
-                val raw = resp.body?.bytes() ?: return@runCatching null
-                val decoded = BitmapFactory.decodeByteArray(raw, 0, raw.size) ?: return@runCatching null
-                val maxDim = 512
-                val scaled = if (decoded.width > maxDim || decoded.height > maxDim) {
-                    val ratio = maxDim.toFloat() / maxOf(decoded.width, decoded.height).toFloat()
-                    val w = (decoded.width * ratio).toInt().coerceAtLeast(1)
-                    val h = (decoded.height * ratio).toInt().coerceAtLeast(1)
-                    Bitmap.createScaledBitmap(decoded, w, h, true).also {
-                        if (it !== decoded) decoded.recycle()
+        val candidates = buildArtworkFallbackChain(url)
+        for (candidateUrl in candidates) {
+            if (candidateUrl.startsWith("content://") || candidateUrl.startsWith("file://")) continue
+            val bytes = runCatching {
+                val req = Request.Builder()
+                    .url(candidateUrl)
+                    .header("User-Agent", "Mozilla/5.0")
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@runCatching null
+                    val raw = resp.body?.bytes() ?: return@runCatching null
+                    val decoded = BitmapFactory.decodeByteArray(raw, 0, raw.size) ?: return@runCatching null
+                    // Reject YouTube's tiny 120x90 gray 404 placeholder
+                    if (decoded.width <= 120 && decoded.height <= 90 && candidates.size > 1) {
+                        decoded.recycle()
+                        return@runCatching null
                     }
-                } else {
-                    decoded
+                    val maxDim = 768
+                    val scaled = if (decoded.width > maxDim || decoded.height > maxDim) {
+                        val ratio = maxDim.toFloat() / maxOf(decoded.width, decoded.height).toFloat()
+                        val w = (decoded.width * ratio).toInt().coerceAtLeast(1)
+                        val h = (decoded.height * ratio).toInt().coerceAtLeast(1)
+                        Bitmap.createScaledBitmap(decoded, w, h, true).also {
+                            if (it !== decoded) decoded.recycle()
+                        }
+                    } else {
+                        decoded
+                    }
+                    val out = ByteArrayOutputStream()
+                    scaled.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                    scaled.recycle()
+                    out.toByteArray()
                 }
-                val out = ByteArrayOutputStream()
-                scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
-                scaled.recycle()
-                out.toByteArray()
-            }
-        }.getOrNull()
+            }.getOrNull()
+            if (bytes != null) return@withContext bytes
+        }
+        null
     }
 
     fun togglePlayPause() {
@@ -296,6 +335,7 @@ class PlayerController(
 
     fun release() {
         artworkJob?.cancel()
+        autoPlayWatchdogJob?.cancel()
         scope.cancel()
         controller?.removeListener(listener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
