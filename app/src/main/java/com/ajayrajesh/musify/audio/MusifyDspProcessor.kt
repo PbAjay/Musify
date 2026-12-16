@@ -114,6 +114,9 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         private set
 
     private var lowPassMeter = 0.0
+    private var smoothedDryRms: Double = 0.0
+    private var smoothedWetRms: Double = 0.0
+    private var abGainMatchLinear: Double = 1.0
 
     fun setParams(params: DspParams) {
         pendingParams.set(params)
