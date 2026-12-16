@@ -344,17 +344,30 @@ class MusifyAiRestorationEngine : AudioStage {
             )
         )
 
-        val subDeficit = (0.46 - subRatio).coerceIn(-0.15, 0.42)
-        val targetSub = ((bassBias * 0.70 + subDeficit * 0.80) * aiIntensity * tierPrecisionScale).coerceIn(0.0, 1.35)
+        // Strictly respect mode bassBias: Crystal Vocals & 3D Dome NEVER receive unwanted AI sub-bass!
+        val subDeficit = (0.36 - subRatio).coerceIn(0.0, 0.22)
+        val targetSub = if (bassBias <= 0.12) {
+            0.0
+        } else {
+            ((bassBias * 0.52 + subDeficit * bassBias * 0.45) * aiIntensity.coerceAtMost(1.25) * tierPrecisionScale.coerceAtMost(1.20))
+                .coerceIn(0.0, 0.85)
+        }
 
-        val airDeficit = (0.29 - airRatio).coerceIn(-0.08, 0.34)
-        val targetAir = ((airBias * 0.68 + airDeficit * 1.45) * aiIntensity * tierAirRepairScale).coerceIn(0.0, 1.45)
+        val airDeficit = (0.27 - airRatio).coerceIn(-0.05, 0.28)
+        val targetAir = ((airBias * 0.62 + airDeficit * 0.85) * aiIntensity.coerceAtMost(1.30) * tierAirRepairScale.coerceAtMost(1.25))
+            .coerceIn(0.0, 1.10)
 
-        val flatness = (4.3 - crest).coerceIn(0.0, 2.7) / 2.7
-        val targetPunch = ((punchBias * 0.64 + flatness * 0.58) * aiIntensity * tierPrecisionScale).coerceIn(0.0, 1.35)
+        val flatness = (4.1 - crest).coerceIn(0.0, 2.5) / 2.5
+        val targetPunch = if (punchBias <= 0.10) {
+            0.0
+        } else {
+            ((punchBias * 0.58 + flatness * punchBias * 0.40) * aiIntensity.coerceAtMost(1.25) * tierPrecisionScale.coerceAtMost(1.20))
+                .coerceIn(0.0, 1.05)
+        }
 
-        val vocalNeed = (0.58 - vocalRatio).coerceIn(0.0, 0.40) + ((0.75 - correlation).coerceIn(0.0, 0.50)) * 0.35
-        val targetVocal = ((vocalBias * 0.65 + vocalNeed * 0.70) * aiIntensity).coerceIn(0.0, 1.20)
+        val vocalNeed = (0.56 - vocalRatio).coerceIn(0.0, 0.35) + ((0.72 - correlation).coerceIn(0.0, 0.45)) * 0.28
+        val targetVocal = ((vocalBias * 0.75 + vocalNeed * vocalBias * 0.55) * aiIntensity.coerceAtMost(1.30))
+            .coerceIn(0.0, 1.25)
 
         val targetBgm = ((0.45 + (0.40 - sideRatio).coerceIn(0.0, 0.35)) * aiIntensity * tierPrecisionScale).coerceIn(0.0, 1.25)
 
