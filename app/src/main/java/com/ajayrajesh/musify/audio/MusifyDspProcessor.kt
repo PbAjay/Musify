@@ -5,6 +5,7 @@ import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
+import com.ajayrajesh.musify.audio.core.MusifyNeuralCore
 import com.ajayrajesh.musify.audio.engine.MusifyMasterRack
 import com.ajayrajesh.musify.audio.engine.MusifySecondAiHarmonizer
 import com.ajayrajesh.musify.audio.engine.MusifyAiRestorationEngine
@@ -13,7 +14,9 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.pow
+import kotlin.math.abs
 import kotlin.math.sqrt
+import kotlin.math.tanh
 
 class DspParams(
     val enabled: Boolean,
@@ -130,6 +133,7 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         floatInput = (enc == C.ENCODING_PCM_FLOAT)
 
         rack.configure(sampleRate)
+        MusifyNeuralCore.updateDecodedFormat(sampleRate, channels, floatInput)
         applyParams(pendingParams.getAndSet(null) ?: active)
 
         // IMPORTANT: output must stay 16-bit PCM. Media3's DefaultAudioProcessorChain appends
@@ -158,11 +162,15 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         val out = replaceOutputBuffer(outSize).order(ByteOrder.LITTLE_ENDIAN)
         val inBuf = inputBuffer.order(ByteOrder.LITTLE_ENDIAN)
 
-        val anyActive = active.enabled
+        val startNs = System.nanoTime()
+        val abCompare = MusifyNeuralCore.abCompareOriginal && active.enabled
+        val anyActive = active.enabled && !abCompare && !MusifyNeuralCore.autoBypassActive
         val targetWet = if (anyActive) 1.0 else 0.0
         val wetStep = 1.0 / (sampleRate * 0.025).coerceAtLeast(1.0)
+        val abTrim = if (abCompare) abGainMatchLinear else 1.0
 
         var sumSq = 0.0
+        var drySumSq = 0.0
         var bassSq = 0.0
 
         for (i in 0 until frameCount) {
@@ -196,26 +204,34 @@ class MusifyDspProcessor : BaseAudioProcessor() {
             val bypass = wet <= 0.0001
 
             if (bypass) {
-                outL = dryL
-                outR = dryR
+                if (abCompare && abs(abTrim - 1.0) > 0.005) {
+                    // Loudness-matched Original comparison with transparent peak guard
+                    outL = softPeakGuard(dryL * abTrim)
+                    outR = softPeakGuard(dryR * abTrim)
+                } else {
+                    outL = dryL
+                    outR = dryR
+                }
             } else {
                 frame[0] = dryL * preGain
                 frame[1] = dryR * preGain
 
-                // Pure Zero-EQ Studio Chain: Hi-Res DC Blocker -> Real-Time AI Mastering -> Physical Studio Rack
+                // Pure Zero-EQ Studio Chain: Hi-Res DC Blocker -> Dual-AI -> Physical Studio Rack
                 rack.processPreEq(frame)
-                        rack.processPostEq(frame)
+                rack.processPostEq(frame)
 
                 outL = dryL + (frame[0] - dryL) * wet
                 outR = dryR + (frame[1] - dryR) * wet
             }
 
+            val dryMono = (dryL + dryR) * 0.5
+            drySumSq += dryMono * dryMono
             val mono = (outL + outR) * 0.5
             sumSq += mono * mono
             lowPassMeter += (mono - lowPassMeter) * 0.035
             bassSq += lowPassMeter * lowPassMeter
 
-            if (bypass && !floatInput) {
+            if (bypass && !floatInput && !abCompare) {
                 // Untouched 16-bit source: pass through bit-exactly.
                 out.putShort(rawL)
                 if (channels == 2) out.putShort(rawR)
@@ -228,12 +244,30 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         // Make sure every input byte is consumed.
         inputBuffer.position(inputBuffer.limit())
 
-        val rms = sqrt(sumSq / frameCount).toFloat().coerceIn(0f, 1f)
+        val bufDryRms = sqrt(drySumSq / frameCount)
+        val bufWetRms = sqrt(sumSq / frameCount)
+        if (anyActive && bufDryRms > 0.005 && bufWetRms > 0.005) {
+            smoothedDryRms = if (smoothedDryRms == 0.0) bufDryRms else smoothedDryRms * 0.92 + bufDryRms * 0.08
+            smoothedWetRms = if (smoothedWetRms == 0.0) bufWetRms else smoothedWetRms * 0.92 + bufWetRms * 0.08
+            if (smoothedDryRms > 0.005) {
+                abGainMatchLinear = (smoothedWetRms / smoothedDryRms).coerceIn(0.70, 1.45)
+            }
+        }
+
+        val rms = bufWetRms.toFloat().coerceIn(0f, 1f)
         val bassRms = sqrt(bassSq / frameCount).toFloat().coerceIn(0f, 1f)
         liveEnergy = liveEnergy * 0.65f + (rms * 2.2f).coerceIn(0f, 1f) * 0.35f
         liveBassPulse = liveBassPulse * 0.60f + (bassRms * 2.8f).coerceIn(0f, 1f) * 0.40f
 
         out.flip()
+        MusifyNeuralCore.recordBufferMetrics(System.nanoTime() - startNs, frameCount, sampleRate, abGainMatchLinear)
+    }
+
+    private fun softPeakGuard(x: Double): Double {
+        val ax = abs(x)
+        if (ax <= 0.95) return x
+        val sign = if (x >= 0.0) 1.0 else -1.0
+        return sign * (0.95 + 0.045 * tanh((ax - 0.95) / 0.045))
     }
 
     private fun readFloatSample(buf: ByteBuffer): Double {
@@ -251,6 +285,9 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         rack.reset()
         liveEnergy = 0f
         liveBassPulse = 0f
+        smoothedDryRms = 0.0
+        smoothedWetRms = 0.0
+        abGainMatchLinear = 1.0
     }
 
     override fun onReset() {
@@ -258,5 +295,8 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         wet = 0.0
         liveEnergy = 0f
         liveBassPulse = 0f
+        smoothedDryRms = 0.0
+        smoothedWetRms = 0.0
+        abGainMatchLinear = 1.0
     }
 }
