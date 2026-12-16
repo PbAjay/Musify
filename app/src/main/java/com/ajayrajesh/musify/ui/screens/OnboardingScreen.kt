@@ -33,6 +33,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -43,17 +45,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.ajayrajesh.musify.ui.components.MusifyMediaArtCatalog
 import com.ajayrajesh.musify.ui.theme.MusifyAccent
 import com.ajayrajesh.musify.ui.theme.MusifyBackground
 import com.ajayrajesh.musify.ui.theme.MusifyCardBorder
 import com.ajayrajesh.musify.ui.theme.MusifyEmerald
-import com.ajayrajesh.musify.ui.theme.MusifySurface
 import com.ajayrajesh.musify.ui.theme.MusifyTextMuted
 import com.ajayrajesh.musify.ui.theme.MusifyVioletGlow
+import com.ajayrajesh.musify.viewmodel.MusifyViewModel
 
 private data class LanguageCardSpec(
     val name: String,
@@ -71,12 +76,14 @@ private data class ArtistPickSpec(
 
 @Composable
 fun OnboardingScreen(
+    vm: MusifyViewModel,
     onComplete: (artists: List<String>, languages: List<String>) -> Unit,
     onSkip: () -> Unit
 ) {
     var step by remember { mutableIntStateOf(0) }
     val selectedLanguages = remember { mutableStateListOf<String>() }
     val selectedArtists = remember { mutableStateListOf<String>() }
+    val artistImageMap by vm.artistImageMap.collectAsState()
 
     val languages = remember {
         listOf(
@@ -134,6 +141,13 @@ fun OnboardingScreen(
     val filteredArtists = remember(selectedLanguages.toList()) {
         if (selectedLanguages.isEmpty()) allArtists
         else allArtists.filter { it.language in selectedLanguages }.ifEmpty { allArtists }
+    }
+
+    // Automatically prefetch real high-res portraits for all visible artists!
+    LaunchedEffect(step, filteredArtists) {
+        if (step == 1) {
+            vm.prefetchArtistPortraits(filteredArtists.map { it.name })
+        }
     }
 
     Column(
@@ -196,10 +210,11 @@ fun OnboardingScreen(
             ) {
                 items(languages) { lang ->
                     val chosen = lang.name in selectedLanguages
+                    val bgPhoto = MusifyMediaArtCatalog.languageImages[lang.name]
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(92.dp)
+                            .height(98.dp)
                             .clip(RoundedCornerShape(18.dp))
                             .background(Brush.linearGradient(listOf(lang.c1, lang.c2)))
                             .border(
@@ -211,15 +226,37 @@ fun OnboardingScreen(
                                 if (chosen) selectedLanguages.remove(lang.name)
                                 else selectedLanguages.add(lang.name)
                             }
-                            .padding(14.dp)
                     ) {
-                        Column(modifier = Modifier.align(Alignment.BottomStart)) {
-                            Text(lang.nativeScript, color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        if (!bgPhoto.isNullOrBlank()) {
+                            AsyncImage(
+                                model = bgPhoto,
+                                contentDescription = lang.name,
+                                contentScale = ContentScale.Crop,
+                                alpha = 0.55f,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color.Black.copy(alpha = 0.15f), Color.Black.copy(alpha = 0.72f))
+                                    )
+                                )
+                        )
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(14.dp)
+                        ) {
+                            Text(lang.nativeScript, color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             Text(lang.name, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Black)
                         }
                         if (chosen) {
                             Box(
                                 modifier = Modifier
+                                    .padding(10.dp)
                                     .size(26.dp)
                                     .align(Alignment.TopEnd)
                                     .clip(CircleShape)
@@ -252,11 +289,12 @@ fun OnboardingScreen(
             ) {
                 items(filteredArtists) { artist ->
                     val chosen = artist.name in selectedArtists
+                    val photoUrl = artistImageMap[artist.name.lowercase()]
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
-                            .background(Brush.linearGradient(listOf(artist.c1.copy(alpha = 0.75f), artist.c2)))
+                            .background(Brush.linearGradient(listOf(artist.c1.copy(alpha = 0.65f), artist.c2)))
                             .border(
                                 width = if (chosen) 2.2.dp else 1.dp,
                                 color = if (chosen) Color.White else MusifyCardBorder,
@@ -266,26 +304,42 @@ fun OnboardingScreen(
                                 if (chosen) selectedArtists.remove(artist.name)
                                 else selectedArtists.add(artist.name)
                             }
-                            .padding(12.dp),
+                            .padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(42.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.35f)),
+                                .background(Color.Black.copy(alpha = 0.35f))
+                                .border(1.5.dp, if (chosen) MusifyEmerald else Color.White.copy(alpha = 0.25f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
-                            if (chosen) {
-                                Icon(Icons.Rounded.Check, contentDescription = null, tint = MusifyEmerald, modifier = Modifier.size(22.dp))
+                            if (!photoUrl.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = photoUrl,
+                                    contentDescription = artist.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
                             } else {
                                 Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                            }
+                            if (chosen) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(MusifyAccent.copy(alpha = 0.55f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                                }
                             }
                         }
                         Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(artist.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(artist.language, color = Color.White.copy(alpha = 0.72f), fontSize = 11.sp)
+                            Text(artist.language, color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp)
                         }
                     }
                 }
