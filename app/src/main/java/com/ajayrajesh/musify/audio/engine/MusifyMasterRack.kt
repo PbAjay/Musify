@@ -15,6 +15,7 @@ class MusifyMasterRack {
     private val hiResMaster = HiResPcmMasterStage()
     val firstAi = MusifyAiRestorationEngine()
     val secondAi = MusifySecondAiHarmonizer()
+    private val selectiveEq = SelectiveAdaptiveEqStage()
     private val subBass = SubBassHarmonicsStage()
     private val codecRestorer = CodecRestorerStage()
     private val transientPunch = TransientPunchStage()
@@ -30,6 +31,7 @@ class MusifyMasterRack {
         hiResMaster,
         firstAi,
         secondAi,
+        selectiveEq,
         subBass,
         codecRestorer,
         transientPunch,
@@ -65,6 +67,7 @@ class MusifyMasterRack {
             vocalBias = params.vocalFocus,
             widthBias = params.width
         )
+        selectiveEq.setMode(params.spatialMode)
         subBass.setParams(params.bassAmount, params.bassCutoffHz)
         codecRestorer.setParams(params.exciterAmount, params.exciterCutoffHz, params.bitrateKbps)
         transientPunch.setParams(params.transientPunch)
@@ -86,6 +89,7 @@ class MusifyMasterRack {
     }
 
     fun processPostEq(frame: DoubleArray) {
+        selectiveEq.processStereo(frame)
         subBass.processStereo(frame)
         codecRestorer.processStereo(frame)
         transientPunch.processStereo(frame)
