@@ -94,6 +94,7 @@ import com.ajayrajesh.musify.R
 import com.ajayrajesh.musify.audio.MusifyAudioEnhancer
 import com.ajayrajesh.musify.model.MixPreset
 import com.ajayrajesh.musify.model.Song
+import com.ajayrajesh.musify.ui.components.MusifyMediaArtCatalog
 import com.ajayrajesh.musify.ui.components.SongThreeDotSheets
 import com.ajayrajesh.musify.ui.components.SpecularSheenOverlay
 import com.ajayrajesh.musify.ui.components.Tactile3DCard
@@ -359,8 +360,8 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) { page ->
                     val slide = heroSlides[page]
-                    val artUrl = mixCoverMap[slide.presetId]
-                        ?: homeSections.getOrNull(page)?.songs?.firstOrNull()?.thumbnailUrl
+                    val artUrl = MusifyMediaArtCatalog.heroBanners.getOrNull(page)
+                        ?: MusifyMediaArtCatalog.heroBanners.first()
                     HeroMoodBannerCard(
                         slide = slide,
                         coverArtUrl = artUrl,
@@ -372,7 +373,7 @@ fun HomeScreen(
                                 vm.playSong(feedSongs.first(), feedSongs, contextLabel = "${slide.line1} ${slide.line2Highlight}")
                                 onOpenPlayer()
                             } else {
-                                val preset = vm.allMixPresets.firstOrNull { it.id == slide.presetId } ?: vm.allMixPresets.first()
+                                val preset = vm.allMixPresets.firstOrNull { it.id == slide.presetId } ?: vm.allMixPresets.firstOrNull() ?: vm.moodPresets.first()
                                 vm.openMixPreset(preset)
                             }
                         }
@@ -422,7 +423,7 @@ fun HomeScreen(
                         rowTiles.forEach { tile ->
                             ExploreGlassCard(
                                 tile = tile,
-                                coverUrl = mixCoverMap[tile.presetId],
+                                coverUrl = MusifyMediaArtCatalog.exploreTileImages[tile.title] ?: mixCoverMap[tile.presetId],
                                 modifier = Modifier.weight(1f),
                                 onClick = {
                                     val preset = vm.allMixPresets.firstOrNull { it.id == tile.presetId }
@@ -832,7 +833,7 @@ private fun HeroMoodBannerCard(
                 model = coverArtUrl,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                alpha = 0.34f,
+                alpha = 0.62f,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .width(175.dp)
@@ -944,7 +945,7 @@ private fun ExploreGlassCard(
                 model = coverUrl,
                 contentDescription = tile.title,
                 contentScale = ContentScale.Crop,
-                alpha = 0.24f,
+                alpha = 0.46f,
                 modifier = Modifier.matchParentSize()
             )
         }
