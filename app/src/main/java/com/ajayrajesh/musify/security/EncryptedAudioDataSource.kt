@@ -14,8 +14,11 @@ import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 /**
  * Maps each extracted stream URL to the exact User-Agent used to extract it,
@@ -77,15 +80,25 @@ class EncryptedAudioDataSource(
         try {
             val magic = ByteArray(4)
             handle.readFully(magic)
-            if (!magic.contentEquals(MusifyVaultCrypto.AUDIO_MAGIC)) {
+            val isV2 = magic.contentEquals(MusifyVaultCrypto.AUDIO_MAGIC_V2)
+            val isV1 = magic.contentEquals(MusifyVaultCrypto.AUDIO_MAGIC)
+            if (!isV1 && !isV2) {
                 throw IOException("Invalid offline audio container header")
             }
 
             val iv = ByteArray(16)
             handle.readFully(iv)
 
-            // Skip 32-byte HMAC tag
-            handle.skipBytes(32)
+            // Read & verify complete 32-byte HMAC-SHA256 tag over magic + IV + full ciphertext
+            val storedTag = ByteArray(32)
+            handle.readFully(storedTag)
+            val ivHex = iv.joinToString("") { "%02x".format(it) }
+            val tagHex = storedTag.joinToString("") { "%02x".format(it) }
+            val cacheKey = "${file.absolutePath}:${file.length()}:${file.lastModified()}:$ivHex:$tagHex"
+            if (dataSpec.position == 0L || !verifiedFiles.containsKey(cacheKey)) {
+                verifyVaultHmacOrThrow(handle, magic, iv, storedTag, isV2)
+                verifiedFiles[cacheKey] = true
+            }
 
             val payloadSize = (file.length() - MusifyVaultCrypto.AUDIO_HEADER_SIZE).coerceAtLeast(0L)
 
@@ -94,7 +107,7 @@ class EncryptedAudioDataSource(
                 val encHead = ByteArray(FLAC_HEADER_LEN)
                 handle.seek(MusifyVaultCrypto.AUDIO_HEADER_SIZE.toLong())
                 handle.readFully(encHead)
-                val probeCipher = MusifyVaultCrypto.createSeekableAudioCipher(context, iv, 0L)
+                val probeCipher = MusifyVaultCrypto.createSeekableAudioCipher(context, iv, 0L, useV2Keys = isV2)
                 val decHead = probeCipher.update(encHead)
                 if (decHead != null && decHead.size == FLAC_HEADER_LEN) {
                     repairedFlacHeader = buildRepairedFlacHeaderIfCorrupted(decHead)
@@ -104,7 +117,7 @@ class EncryptedAudioDataSource(
             val startPos = dataSpec.position.coerceIn(0L, payloadSize)
             handle.seek(MusifyVaultCrypto.AUDIO_HEADER_SIZE + startPos)
 
-            cipher = MusifyVaultCrypto.createSeekableAudioCipher(context, iv, startPos)
+            cipher = MusifyVaultCrypto.createSeekableAudioCipher(context, iv, startPos, useV2Keys = isV2)
             raf = handle
             currentPlainOffset = startPos
 
@@ -135,7 +148,8 @@ class EncryptedAudioDataSource(
         val readCount = handle.read(encBuf, 0, toRead)
         if (readCount == -1) return C.RESULT_END_OF_INPUT
 
-        val decrypted = activeCipher.update(encBuf, 0, readCount) ?: ByteArray(0)
+        val decrypted = activeCipher.update(encBuf, 0, readCount) ?: 
+ByteArray(0)
         val copyLen = minOf(decrypted.size, length)
         System.arraycopy(decrypted, 0, buffer, offset, copyLen)
 
@@ -155,7 +169,8 @@ class EncryptedAudioDataSource(
         return copyLen
     }
 
-    private fun buildRepairedFlacHeaderIfCorrupted(hdr: ByteArray): ByteArray? {
+    private fun 
+buildRepairedFlacHeaderIfCorrupted(hdr: ByteArray): ByteArray? {
         if (hdr.size < FLAC_HEADER_LEN) return null
         if (hdr[0] != 'f'.code.toByte() ||
             hdr[1] != 'L'.code.toByte() ||
@@ -216,8 +231,36 @@ class EncryptedAudioDataSource(
         }
     }
 
+    private fun verifyVaultHmacOrThrow(
+        handle: RandomAccessFile,
+        magic: ByteArray,
+        iv: ByteArray,
+        storedTag: ByteArray,
+        isV2: Boolean
+    ) {
+        val masterKey = MusifyVaultCrypto.getOrCreateAudioVaultKey(context)
+        val macKey = if (isV2) MusifyVaultCrypto.deriveVaultMacKey(masterKey) else masterKey
+        val mac = Mac.getInstance("HmacSHA256").apply {
+            init(SecretKeySpec(macKey, "HmacSHA256"))
+            update(magic)
+            update(iv)
+        }
+        handle.seek(MusifyVaultCrypto.AUDIO_HEADER_SIZE.toLong())
+        val buf = ByteArray(64 * 1024)
+        while (true) {
+            val n = handle.read(buf)
+            if (n <= 0) break
+            mac.update(buf, 0, n)
+        }
+        val computed = mac.doFinal()
+        if (!MessageDigest.isEqual(computed, storedTag)) {
+            throw IOException("Offline audio integrity check failed (HMAC mismatch). Please re-download this track.")
+        }
+    }
+
     private companion object {
         const val FLAC_HEADER_LEN = 42
+        val verifiedFiles = ConcurrentHashMap<String, Boolean>()
     }
 }
 
@@ -246,7 +289,8 @@ class MusifyRoutingDataSourceFactory(
             encryptedSource.addTransferListener(transferListener)
         }
 
-        override fun open(dataSpec: DataSpec): Long {
+        override fun open(dataSpec: DataSpec): 
+Long {
             val uri = dataSpec.uri
             val chosen: DataSource = if (uri.scheme.equals(SCHEME_MSFY, ignoreCase = true)) {
                 encryptedSource
@@ -265,7 +309,8 @@ class MusifyRoutingDataSourceFactory(
             return chosen.open(dataSpec)
         }
 
-        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        override fun read(buffer: ByteArray, offset: 
+Int, length: Int): Int {
             return active?.read(buffer, offset, length) ?: C.RESULT_END_OF_INPUT
         }
 
