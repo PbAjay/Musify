@@ -11,6 +11,7 @@ import com.ajayrajesh.musify.model.Playlist
 import com.ajayrajesh.musify.model.Song
 import com.ajayrajesh.musify.model.SpatialAudioMode
 import com.ajayrajesh.musify.model.UserSettings
+import com.ajayrajesh.musify.model.upgradeArtworkUrl
 import com.ajayrajesh.musify.security.MusifyVaultCrypto
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
@@ -96,11 +97,16 @@ class LocalStorage(context: Context) {
         return sample == null || MusifyVaultCrypto.isEncryptedPayload(sample)
     }
 
+    private fun Song.withUpgradedArt(): Song {
+        val upgraded = upgradeArtworkUrl(thumbnailUrl, 1200)
+        return if (upgraded == thumbnailUrl) this else copy(thumbnailUrl = upgraded)
+    }
+
     fun getLikedSongs(): List<Song> {
         val json = readDecrypted(KEY_LIKED) ?: return emptyList()
         return runCatching {
             val type = object : TypeToken<List<Song>>() {}.type
-            gson.fromJson<List<Song>>(json, type) ?: emptyList()
+            (gson.fromJson<List<Song>>(json, type) ?: emptyList()).map { it.withUpgradedArt() }
         }.getOrDefault(emptyList())
     }
 
@@ -112,7 +118,7 @@ class LocalStorage(context: Context) {
         val json = readDecrypted(KEY_DOWNLOADS) ?: return emptyList()
         return runCatching {
             val type = object : TypeToken<List<DownloadedTrack>>() {}.type
-            gson.fromJson<List<DownloadedTrack>>(json, type) ?: emptyList()
+            (gson.fromJson<List<DownloadedTrack>>(json, type) ?: emptyList()).map { it.copy(song = it.song.withUpgradedArt()) }
         }.getOrDefault(emptyList())
     }
 
@@ -124,7 +130,7 @@ class LocalStorage(context: Context) {
         val json = readDecrypted(KEY_PLAYLISTS) ?: return emptyList()
         return runCatching {
             val type = object : TypeToken<List<Playlist>>() {}.type
-            gson.fromJson<List<Playlist>>(json, type) ?: emptyList()
+            (gson.fromJson<List<Playlist>>(json, type) ?: emptyList()).map { pl -> pl.copy(songs = pl.songs.map { it.withUpgradedArt() }) }
         }.getOrDefault(emptyList())
     }
 
@@ -136,7 +142,7 @@ class LocalStorage(context: Context) {
         val json = readDecrypted(KEY_HISTORY) ?: return emptyList()
         return runCatching {
             val type = object : TypeToken<List<ListeningRecord>>() {}.type
-            gson.fromJson<List<ListeningRecord>>(json, type) ?: emptyList()
+            (gson.fromJson<List<ListeningRecord>>(json, type) ?: emptyList()).map { rec -> rec.copy(song = rec.song.withUpgradedArt()) }
         }.getOrDefault(emptyList())
     }
 
