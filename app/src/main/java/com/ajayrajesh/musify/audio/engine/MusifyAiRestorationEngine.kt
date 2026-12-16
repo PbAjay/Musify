@@ -43,6 +43,10 @@ class MusifyAiRestorationEngine : AudioStage {
     @Volatile
     var externalRestorer: ExternalNeuralRestorer? = null
 
+    /** Second Audio Enhancement AI co-processor fed live spectral telemetry from First AI. */
+    @Volatile
+    var linkedSecondAi: MusifySecondAiHarmonizer? = null
+
     private var sampleRate: Int = 48_000
     private var enabled: Boolean = true
     private var qualityTier: AudioQuality = AudioQuality.LOSSLESS_DAC
@@ -264,7 +268,7 @@ class MusifyAiRestorationEngine : AudioStage {
         r *= dynMakeupGain
 
         // -1.0 dBTP (~0.891) on Lossless Master for clean audiophile headroom, -0.3 dBFS on punchy tiers
-        val ceiling = if (qualityTier == AudioQuality.LOSSLESS_DAC) 0.915 else 0.960
+        val ceiling = 0.965
         val postPeak = maxOf(abs(l), abs(r))
         if (postPeak > ceiling) {
             val needed = ceiling / postPeak
@@ -309,24 +313,36 @@ class MusifyAiRestorationEngine : AudioStage {
 
         // Quality-tier scaling: higher tiers unlock cleaner separation & deeper precision
         val tierAirRepairScale = when (qualityTier) {
-            AudioQuality.LOW -> 1.45
-            AudioQuality.NORMAL -> 1.25
-            AudioQuality.HIGH, AudioQuality.AUTO -> 1.12
-            AudioQuality.VERY_HIGH -> 1.08
-            AudioQuality.LOSSLESS_DAC -> 1.20
+            AudioQuality.LOW -> 0.50
+            AudioQuality.NORMAL -> 0.72
+            AudioQuality.HIGH, AudioQuality.AUTO -> 0.98
+            AudioQuality.VERY_HIGH -> 1.22
+            AudioQuality.LOSSLESS_DAC -> 1.48
         }
         val tierPrecisionScale = when (qualityTier) {
-            AudioQuality.LOW -> 0.88
-            AudioQuality.NORMAL -> 0.95
-            AudioQuality.HIGH, AudioQuality.AUTO -> 1.05
-            AudioQuality.VERY_HIGH -> 1.15
-            AudioQuality.LOSSLESS_DAC -> 1.28
+            AudioQuality.LOW -> 0.45
+            AudioQuality.NORMAL -> 0.70
+            AudioQuality.HIGH, AudioQuality.AUTO -> 0.96
+            AudioQuality.VERY_HIGH -> 1.22
+            AudioQuality.LOSSLESS_DAC -> 1.50
         }
 
         val subRatio = (rmsSub / rmsFull).coerceIn(0.0, 1.5)
         val airRatio = (rmsAir / rmsFull).coerceIn(0.0, 1.5)
         val vocalRatio = (rmsVocal / rmsFull).coerceIn(0.0, 1.5)
         val sideRatio = (rmsSide / rmsFull).coerceIn(0.0, 1.5)
+
+        // Feed live spectral & dynamic telemetry directly into Second AI co-processor
+        linkedSecondAi?.syncFromFirstAi(
+            MusifySecondAiHarmonizer.AiSpectralTelemetry(
+                subRatio = subRatio,
+                airRatio = airRatio,
+                vocalRatio = vocalRatio,
+                crestFactor = crest,
+                stereoCorrelation = correlation,
+                rmsLevel = rmsFull
+            )
+        )
 
         val subDeficit = (0.46 - subRatio).coerceIn(-0.15, 0.42)
         val targetSub = ((bassBias * 0.70 + subDeficit * 0.80) * aiIntensity * tierPrecisionScale).coerceIn(0.0, 1.35)
