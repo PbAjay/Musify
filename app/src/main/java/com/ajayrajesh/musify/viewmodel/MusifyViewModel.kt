@@ -58,6 +58,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -243,6 +244,9 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private var sleepTimerJob: Job? = null
     private var queueExpandJob: Job? = null
     private var fadeInJob: Job? = null
+    private var crossfadeOutJob: Job? = null
+    private val playRequestSeq = AtomicLong(0L)
+    private var crossfadePrefetchedForId: String? = null
     private var activeTrackId: String? = null
     private var trackWallStartMs: Long = 0L
     private var accumulatedActiveMs: Long = 0L
@@ -284,6 +288,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
      */
     private fun handlePlayerError(message: String) {
         val song = _playerState.value.currentSong ?: return
+        val reqToken = playRequestSeq.get()
         if (song.localUri.isNotBlank() || isCurrentTrackOffline) {
             _playerState.update { it.copy(isLoadingStream = false, isPlaying = false) }
             _snackbarMessage.value = "Could not play offline file for '${song.title}'. Please re-download it."
@@ -293,16 +298,21 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             lastErrorRetryTrackId = song.id
             val failedUrl = lastPlayedStreamUrl
             _playerState.update { it.copy(isLoadingStream = true) }
-            viewModelScope.launch {
+            playJob?.cancel()
+            playJob = viewModelScope.launch {
                 try {
                     val resolved = ytRepo.extractFreshAudioStream(
                         song = song,
                         quality = getActiveStreamQuality(),
                         excludeUrl = failedUrl
                     )
-                    if (resolved != null && _playerState.value.currentSong?.id == song.id) {
+                    if (playRequestSeq.get() != reqToken || _playerState.value.currentSong?.id != song.id) {
+                        return@launch
+                    }
+                    if (resolved != null) {
                         lastPlayedStreamUrl = resolved.streamUrl
-                        playerController.playAudioStream(resolved.song, resolved.streamUrl, song.thumbnailUrl)
+                        MusifyNeuralCore.updateSourceFormat(resolved.credits.audioCodec, resolved.credits.bitrateKbps, isOfflineVault = false)
+                        playerController.playAudioStream(resolved.song, resolved.streamUrl, song.thumbnailUrl, initialVolume = 1f)
                         playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
                         return@launch
                     }
@@ -310,8 +320,10 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                     throw e
                 } catch (_: Exception) {
                 }
-                _playerState.update { it.copy(isLoadingStream = false, isPlaying = false) }
-                _snackbarMessage.value = "Couldn't stream '${song.title}' right now. Check connection or try another track."
+                if (playRequestSeq.get() == reqToken && _playerState.value.currentSong?.id == song.id) {
+                    _playerState.update { it.copy(isLoadingStream = false, isPlaying = false) }
+                    _snackbarMessage.value = "Couldn't stream '${song.title}' right now. Try another track."
+                }
             }
         } else {
             _playerState.update { it.copy(isLoadingStream = false, isPlaying = false) }
@@ -428,15 +440,6 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
 
     fun dismissRecoveryCodeBanner() {
         _lastGeneratedRecoveryCode.value = null
-    }
-
-    fun toggleAbCompareOriginal(compareOriginal: Boolean) {
-        MusifyNeuralCore.setAbCompareOriginal(compareOriginal)
-        _snackbarMessage.value = if (compareOriginal) {
-            "A/B Compare: Original Unprocessed Audio"
-        } else {
-            "A/B Compare: Musify Dual-AI Enhanced"
-        }
     }
 
     fun deleteActiveAccount() {
@@ -888,21 +891,25 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     lastTickSampleMs = now
 
-                    // Smooth Crossfade volume ramp near track end
+                    // Smooth Working Crossfade: early next-track prefetch + smooth fade-out -> fade-in
                     val cfSec = _settings.value.crossfadeSeconds
-                    if (cfSec > 0 && playingNow && !state.isLoadingStream && dur > (cfSec * 2500L) && state.repeatMode != RepeatModeState.ONE) {
+                    if (cfSec > 0 && playingNow && !state.isLoadingStream && dur > (cfSec * 1800L) && state.repeatMode != RepeatModeState.ONE) {
                         val remainingMs = (dur - pos).coerceAtLeast(0L)
                         val cfMs = cfSec * 1000L
+                        // Pre-resolve the next track 7 seconds before crossfade starts so switching has 0 delay!
+                        if (remainingMs <= cfMs + 7_000L && crossfadePrefetchedForId != state.currentSong.id) {
+                            crossfadePrefetchedForId = state.currentSong.id
+                            schedulePrefetchNext()
+                        }
                         if (remainingMs in 1L..cfMs) {
-                            val vol = (remainingMs.toFloat() / cfMs.toFloat()).coerceIn(0.08f, 1f)
-                            playerController.setVolume(vol)
-                            if (remainingMs <= 650L && crossfadeTriggeredForId != state.currentSong.id && state.queue.size > 1) {
-                                crossfadeTriggeredForId = state.currentSong.id
-                                onTrackCompleted()
+                            if (crossfadeOutJob?.isActive != true && crossfadeTriggeredForId != state.currentSong.id) {
+                                startSmoothCrossfadeOut(state.currentSong.id, remainingMs)
                             }
-                        } else if (fadeInJob?.isActive != true) {
+                        } else if (fadeInJob?.isActive != true && crossfadeOutJob?.isActive != true) {
                             playerController.setVolume(1f)
                         }
+                    } else if (fadeInJob?.isActive != true && crossfadeOutJob?.isActive != true) {
+                        playerController.setVolume(1f)
                     }
 
                     _playerState.update {
@@ -922,7 +929,28 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun triggerFadeInIfCrossfadeEnabled(isAutoCrossfade: Boolean = false) {
+    private fun startSmoothCrossfadeOut(trackId: String, initialRemainingMs: Long) {
+        crossfadeOutJob?.cancel()
+        crossfadeOutJob = viewModelScope.launch {
+            val fadeDurationMs = (initialRemainingMs - 350L).coerceIn(500L, 10_000L)
+            val steps = (fadeDurationMs / 80L).toInt().coerceIn(8, 120)
+            val stepDelay = fadeDurationMs / steps
+            for (s in 1..steps) {
+                if (_playerState.value.currentSong?.id != trackId || !playerController.isPlaying()) return@launch
+                val frac = 1f - (s.toFloat() / steps.toFloat())
+                // Smooth equal-power fade-out curve
+                val vol = (0.04f + 0.96f * frac * frac).coerceIn(0.04f, 1f)
+                playerController.setVolume(vol)
+                delay(stepDelay)
+            }
+            if (_playerState.value.currentSong?.id == trackId && crossfadeTriggeredForId != trackId) {
+                crossfadeTriggeredForId = trackId
+                onTrackCompleted(isCrossfadeTransition = true)
+            }
+        }
+    }
+
+    private fun triggerFadeInIfCrossfadeEnabled(isAutoCrossfade: Boolean = false, trackId: String? = null) {
         val cfSec = _settings.value.crossfadeSeconds
         fadeInJob?.cancel()
         if (!isAutoCrossfade || cfSec <= 0) {
@@ -930,10 +958,20 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         fadeInJob = viewModelScope.launch {
-            val steps = 8
-            val stepDelay = ((cfSec * 250L) / steps).coerceIn(25L, 140L)
+            // Wait briefly for the incoming track to start producing audio before ramping up
+            var waited = 0
+            while (waited < 25 && !playerController.isPlaying()) {
+                delay(60L)
+                waited++
+            }
+            val totalFadeMs = (cfSec * 1000L).coerceIn(800L, 10_000L)
+            val steps = (totalFadeMs / 80L).toInt().coerceIn(10, 120)
+            val stepDelay = totalFadeMs / steps
             for (s in 1..steps) {
-                playerController.setVolume(0.25f + 0.75f * (s.toFloat() / steps.toFloat()))
+                if (trackId != null && _playerState.value.currentSong?.id != trackId) return@launch
+                val frac = s.toFloat() / steps.toFloat()
+                val vol = (0.05f + 0.95f * kotlin.math.sqrt(frac.toDouble()).toFloat()).coerceIn(0.05f, 1f)
+                playerController.setVolume(vol)
                 delay(stepDelay)
             }
             playerController.setVolume(1f)
@@ -1441,7 +1479,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             _searchResults.value = results
             _isSearching.value = false
             if (!isDataSaverActive()) {
-                results.take(2).forEach { ytRepo.prefetch(it) }
+                results.take(4).forEach { ytRepo.prefetch(it) }
             }
             if (results.isEmpty()) {
                 _snackbarMessage.value = "No music tracks found. Try another song or artist."
@@ -1483,11 +1521,21 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         song: Song,
         queueContext: List<Song> = emptyList(),
         contextLabel: String = "Musify",
-        lockToPlaylist: Boolean = false
+        lockToPlaylist: Boolean = false,
+        isAutoCrossfade: Boolean = false
     ) {
+        val reqToken = playRequestSeq.incrementAndGet()
         recordCurrentTrackEngagement(completed = false)
         crossfadeTriggeredForId = null
+        crossfadePrefetchedForId = null
         lastErrorRetryTrackId = null
+        fadeInJob?.cancel()
+        crossfadeOutJob?.cancel()
+        if (!isAutoCrossfade) {
+            // Immediately pause old track so clicking another song never bleeds old audio or races state
+            playerController.pause()
+            playerController.setVolume(1f)
+        }
         isQueueLockedToPlaylist = lockToPlaylist
         if (!contextLabel.endsWith("Radio") && !contextLabel.endsWith("Mix")) {
             lockedArtistRadioName = null
@@ -1542,7 +1590,9 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                     audioCodec = "Local Audio • 24-bit DSP",
                     bitrateKbps = 320
                 )
+                if (playRequestSeq.get() != reqToken) return@launch
                 MusifyAudioEnhancer.adaptToTrack(getApplication(), song, 320)
+                MusifyNeuralCore.updateSourceFormat("Local Audio", 320, isOfflineVault = true)
                 _playerState.update { state ->
                     state.copy(
                         currentSong = song,
@@ -1552,9 +1602,10 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 trackWallStartMs = System.currentTimeMillis()
                 lastTickSampleMs = trackWallStartMs
-                playerController.playAudioStream(song, song.localUri, song.thumbnailUrl)
+                val startVol = if (isAutoCrossfade && _settings.value.crossfadeSeconds > 0) 0.05f else 1f
+                playerController.playAudioStream(song, song.localUri, song.thumbnailUrl, initialVolume = startVol)
                 playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
-                triggerFadeInIfCrossfadeEnabled(isAutoCrossfade = false)
+                triggerFadeInIfCrossfadeEnabled(isAutoCrossfade = isAutoCrossfade, trackId = song.id)
                 fetchLyricsForSong(song)
                 return@launch
             }
@@ -1577,7 +1628,9 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                     audioCodec = offlineItem.audioCodec.replace(" • AES-256 Vault", "").replace(" • AES-256", ""),
                     bitrateKbps = offlineItem.bitrateKbps
                 )
+                if (playRequestSeq.get() != reqToken) return@launch
                 MusifyAudioEnhancer.adaptToTrack(getApplication(), offlineItem.song, offlineItem.bitrateKbps)
+                MusifyNeuralCore.updateSourceFormat(offlineCredits.audioCodec, offlineItem.bitrateKbps, isOfflineVault = true)
                 _playerState.update { state ->
                     val updatedQueue = newQueue.map { if (it.id == song.id) offlineItem.song else it }
                     val updatedIdx = updatedQueue.indexOfFirst { it.id == offlineItem.song.id }.coerceAtLeast(0)
@@ -1591,9 +1644,10 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 trackWallStartMs = System.currentTimeMillis()
                 lastTickSampleMs = trackWallStartMs
-                playerController.playAudioStream(offlineItem.song, offlineItem.mediaStoreUri, offlineItem.song.thumbnailUrl)
+                val startVol = if (isAutoCrossfade && _settings.value.crossfadeSeconds > 0) 0.05f else 1f
+                playerController.playAudioStream(offlineItem.song, offlineItem.mediaStoreUri, offlineItem.song.thumbnailUrl, initialVolume = startVol)
                 playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
-                triggerFadeInIfCrossfadeEnabled(isAutoCrossfade = false)
+                triggerFadeInIfCrossfadeEnabled(isAutoCrossfade = isAutoCrossfade, trackId = offlineItem.song.id)
                 fetchLyricsForSong(offlineItem.song)
                 return@launch
             }
@@ -1602,6 +1656,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             isCurrentTrackOffline = false
             val quality = getActiveStreamQuality()
             val resolved = ytRepo.extractAudioStream(song, quality)
+            if (playRequestSeq.get() != reqToken) return@launch
             if (resolved == null) {
                 _playerState.update { it.copy(isLoadingStream = false, isPlaying = false) }
                 _snackbarMessage.value = "Track '${song.title}' is unavailable right now."
@@ -1610,6 +1665,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             lastPlayedStreamUrl = resolved.streamUrl
 
             MusifyAudioEnhancer.adaptToTrack(getApplication(), resolved.song, resolved.credits.bitrateKbps)
+            MusifyNeuralCore.updateSourceFormat(resolved.credits.audioCodec, resolved.credits.bitrateKbps, isOfflineVault = false)
 
             val shouldAutoQueue = _settings.value.autoQueueRecommendations
             val mergedRaw = if (shouldAutoQueue && newQueue.size < 16 && resolved.relatedSongs.isNotEmpty()) {
@@ -1649,9 +1705,11 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
 
             trackWallStartMs = System.currentTimeMillis()
             lastTickSampleMs = trackWallStartMs
-            playerController.playAudioStream(resolved.song, resolved.streamUrl, song.thumbnailUrl)
+            if (playRequestSeq.get() != reqToken) return@launch
+            val startVol = if (isAutoCrossfade && _settings.value.crossfadeSeconds > 0) 0.05f else 1f
+            playerController.playAudioStream(resolved.song, resolved.streamUrl, song.thumbnailUrl, initialVolume = startVol)
             playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
-            triggerFadeInIfCrossfadeEnabled()
+            triggerFadeInIfCrossfadeEnabled(isAutoCrossfade = isAutoCrossfade, trackId = resolved.song.id)
             fetchLyricsForSong(resolved.song)
             schedulePrefetchNext()
             ensureEndlessQueue(resolved.song, finalQueue)
@@ -1708,7 +1766,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         seekTo(target)
     }
 
-    fun skipNext() {
+    fun skipNext(isAutoCrossfade: Boolean = false) {
         val state = _playerState.value
         val queue = state.queue
         if (queue.isEmpty()) return
@@ -1732,7 +1790,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             song = queue[nextIndex],
             queueContext = queue,
             contextLabel = state.playingFromContext,
-            lockToPlaylist = isQueueLockedToPlaylist
+            lockToPlaylist = isQueueLockedToPlaylist,
+            isAutoCrossfade = isAutoCrossfade
         )
     }
 
@@ -1773,7 +1832,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun onTrackCompleted() {
+    private fun onTrackCompleted(isCrossfadeTransition: Boolean = false) {
         if (_playerState.value.isLoadingStream) return
         recordCurrentTrackEngagement(completed = true)
         val state = _playerState.value
@@ -1790,7 +1849,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             seekTo(0L)
             playerController.play()
         } else {
-            skipNext()
+            skipNext(isAutoCrossfade = isCrossfadeTransition)
         }
     }
 
