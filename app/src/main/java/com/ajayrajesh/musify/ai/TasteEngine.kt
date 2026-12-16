@@ -1,3 +1,4 @@
+
 package com.ajayrajesh.musify.ai
 
 import com.ajayrajesh.musify.model.ArtistSeed
@@ -6,10 +7,12 @@ import com.ajayrajesh.musify.model.ListeningRecord
 import com.ajayrajesh.musify.model.MixPreset
 import com.ajayrajesh.musify.model.OnboardingPreferences
 import com.ajayrajesh.musify.model.Playlist
+import com.ajayrajesh.musify.model.RecommendationResult
 import com.ajayrajesh.musify.model.Song
 import com.ajayrajesh.musify.model.TasteProfile
 import java.util.Calendar
 import kotlin.math.exp
+import kotlin.math.ln
 
 class TasteEngine {
 
@@ -50,6 +53,26 @@ class TasteEngine {
         else -> LearningStage.HIGH_PRECISION
     }
 
+    fun getQualityLearningStage(history: List<ListeningRecord>): LearningStage {
+        val uniqueSongs = history.map { it.song.id }.distinct().size
+        val uniqueArtists = history.map { primaryArtist(it.song.artist).lowercase() }.filter { it.isNotBlank() }.distinct().size
+        return when {
+            uniqueSongs <= 0 -> LearningStage.COLD_START
+            uniqueSongs <= 5 || uniqueArtists < 2 -> LearningStage.FAST_INITIAL
+            uniqueSongs <= 20 || uniqueArtists < 5 -> LearningStage.MEDIUM_ADAPTIVE
+            else -> LearningStage.HIGH_PRECISION
+        }
+    }
+
+    fun computeConfidence(history: List<ListeningRecord>, likedSongs: List<Song>): Float {
+        val uniqueSongs = (history.map { it.song.id } + likedSongs.map { it.id }).distinct().size
+        val uniqueArtists = (history.map { primaryArtist(it.song.artist).lowercase() } +
+            likedSongs.map { primaryArtist(it.artist).lowercase() }).filter { it.isNotBlank() }.distinct().size
+        val songFactor = (uniqueSongs / 30f).coerceIn(0f, 1f)
+        val diversityFactor = (uniqueArtists / 10f).coerceIn(0f, 1f)
+        return (0.15f + 0.45f * songFactor + 0.40f * diversityFactor).coerceIn(0.15f, 0.98f)
+    }
+
     fun currentTimeMood(nowMs: Long = System.currentTimeMillis()): TimeMood {
         val cal = Calendar.getInstance().apply { timeInMillis = nowMs }
         return when (cal.get(Calendar.HOUR_OF_DAY)) {
@@ -67,7 +90,7 @@ class TasteEngine {
         onboarding: OnboardingPreferences = OnboardingPreferences()
     ): TasteProfile {
         val now = System.currentTimeMillis()
-        val stage = getLearningStage(history.size)
+        val stage = getQualityLearningStage(history)
         val activeMood = currentTimeMood(now)
 
         val artistScores = mutableMapOf<String, Double>()
@@ -81,7 +104,6 @@ class TasteEngine {
             val clean = artist.trim()
             if (clean.isNotBlank()) {
                 artistScores[clean] = (artistScores[clean] ?: 0.0) + 12.0
-                directorScores[clean] = (directorScores[clean] ?: 0.0) + 8.0
             }
         }
         onboarding.favoriteStyles.forEach { style ->
@@ -140,8 +162,15 @@ class TasteEngine {
             artists.forEachIndexed { artistIdx, artist ->
                 val primaryFactor = if (artistIdx == 0) 1.0 else 0.7
                 artistScores[artist] = (artistScores[artist] ?: 0.0) + engagementScore * primaryFactor
-                if (isKnownComposerOrDirector(artist)) {
-                    directorScores[artist] = (directorScores[artist] ?: 0.0) + engagementScore * 1.15
+                // Only score verified structured composer/director credits (never assume singer == director)
+                for (tag in record.song.tags) {
+                    val lowTag = tag.trim()
+                    if (lowTag.startsWith("composer:", ignoreCase = true) || lowTag.startsWith("director:", ignoreCase = true)) {
+                        val creditName = lowTag.substringAfter(":").trim()
+                        if (creditName.length >= 2) {
+                            directorScores[creditName] = (directorScores[creditName] ?: 0.0) + engagementScore * 1.15
+                        }
+                    }
                 }
             }
 
@@ -159,8 +188,14 @@ class TasteEngine {
             extractArtists(song.artist).forEachIndexed { idx, artist ->
                 val bonus = if (idx == 0) 13.0 else 8.0
                 artistScores[artist] = (artistScores[artist] ?: 0.0) + bonus
-                if (isKnownComposerOrDirector(artist)) {
-                    directorScores[artist] = (directorScores[artist] ?: 0.0) + bonus
+                for (tag in song.tags) {
+                    val lowTag = tag.trim()
+                    if (lowTag.startsWith("composer:", ignoreCase = true) || lowTag.startsWith("director:", ignoreCase = true)) {
+                        val creditName = lowTag.substringAfter(":").trim()
+                        if (creditName.length >= 2) {
+                            directorScores[creditName] = (directorScores[creditName] ?: 0.0) + bonus
+                        }
+                    }
                 }
             }
             val signals = extractRichSignals(song)
@@ -236,25 +271,34 @@ class TasteEngine {
         )
     }
 
-    fun rankUpcomingCandidates(
+    /**
+     * TasteEngine 2.0 Multi-Signal Cross-Artist Similarity & Diversity Ranker.
+     * Prevents single-artist domination (e.g., playing one song finds similar style/genre/emotion/energy
+     * across OTHER artists, enforces max 2 consecutive songs per artist, and attaches explainable reasons).
+     */
+    fun rankUpcomingWithReasons(
         candidates: List<Song>,
         currentSong: Song?,
         history: List<ListeningRecord>,
         likedSongs: List<Song>,
         onboarding: OnboardingPreferences = OnboardingPreferences(),
-        nowMs: Long = System.currentTimeMillis()
-    ): List<Song> {
+        nowMs: Long = System.currentTimeMillis(),
+        maxConsecutiveSameArtist: Int = 2,
+        recentExclusionCount: Int = 30
+    ): List<RecommendationResult> {
         if (candidates.isEmpty()) return emptyList()
 
         val profile = analyze(history, likedSongs, emptyList(), onboarding)
+        val confidence = computeConfidence(history, likedSongs)
         val artistRankMap = profile.topArtists.associate { it.first.lowercase() to it.second }
         val genreRankMap = profile.topGenres.associate { it.first.lowercase() to it.second }
         val emotionRankMap = profile.topEmotions.associate { it.first.lowercase() to it.second }
         val directorRankMap = profile.topDirectors.associate { it.first.lowercase() to it.second }
         val likedIds = likedSongs.mapTo(mutableSetOf()) { it.id }
         val activeMood = currentTimeMood(nowMs)
+        val liveEmotion = detectCurrentEmotion(history, currentSong)
 
-        val recentPlayedIds = history.take(10).mapTo(mutableSetOf()) { it.song.id }
+        val recentPlayedIds = history.take(recentExclusionCount).mapTo(mutableSetOf()) { it.song.id }
         val heavilySkippedArtists = history
             .filter { it.skippedEarly }
             .groupingBy { primaryArtist(it.song.artist).lowercase() }
@@ -263,49 +307,156 @@ class TasteEngine {
             .keys
 
         val currentSignals = currentSong?.let { extractRichSignals(it) }
-        val currentAllTags = currentSignals?.allTags().orEmpty()
+        val currentGenres = currentSignals?.typeAndGenre.orEmpty()
+        val currentEmotions = currentSignals?.emotions.orEmpty()
         val currentArtist = currentSong?.let { primaryArtist(it.artist).lowercase() }.orEmpty()
-        val recentArtistCounts = history.take(16)
+        val recentArtistCounts = history.take(20)
             .groupingBy { primaryArtist(it.song.artist).lowercase() }
             .eachCount()
 
-        return candidates
+        val scored = candidates
             .distinctBy { it.id }
             .filterNot { it.id == currentSong?.id }
-            .sortedByDescending { candidate ->
-                var score = 0.0
+            .map { candidate ->
                 val candArtistLower = primaryArtist(candidate.artist).lowercase()
                 val candSignals = extractRichSignals(candidate)
 
-                score += (artistRankMap[candArtistLower] ?: 0) * 2.0
-                score += (directorRankMap[candArtistLower] ?: 0) * 2.4
-
+                // 1. Genre & musical style similarity (cross-artist)
+                var genreScore = 0.0
+                var sharedGenre: String? = null
                 for (tag in candSignals.typeAndGenre) {
-                    score += (genreRankMap[tag] ?: 0) * 2.2
-                    if (tag in currentAllTags) score += 10.0
-                    if (tag in activeMood.preferredTags) score += 5.0
+                    genreScore += ln(1.0 + (genreRankMap[tag] ?: 0).toDouble()) * 5.2
+                    if (tag in currentGenres) {
+                        genreScore += 13.0
+                        if (sharedGenre == null) sharedGenre = tag
+                    }
+                    if (tag in activeMood.preferredTags) genreScore += 4.5
                 }
+
+                // 2. Multi-emotion & live mood alignment
+                var emotionScore = 0.0
+                var sharedEmotion: String? = null
                 for (emo in candSignals.emotions) {
-                    score += (emotionRankMap[emo] ?: 0) * 2.6
-                    if (emo in currentAllTags) score += 11.0
+                    emotionScore += ln(1.0 + (emotionRankMap[emo] ?: 0).toDouble()) * 5.6
+                    if (emo in currentEmotions) {
+                        emotionScore += 13.5
+                        if (sharedEmotion == null) sharedEmotion = emo
+                    }
+                }
+                if (liveEmotion.label.lowercase().split(" ").any { w -> w.length >= 4 && candSignals.emotions.any { it.contains(w) } }) {
+                    emotionScore += 6.5
                 }
 
-                if (currentArtist.isNotBlank() && candArtistLower != currentArtist && candSignals.allTags().any { it in currentAllTags }) {
-                    score += 8.5
-                } else if (currentArtist.isNotBlank() && candArtistLower == currentArtist) {
-                    score -= 10.0
+                // 3. Controlled artist & composer score (logarithmic cap so one artist never dominates)
+                val rawArtistPref = ln(1.0 + (artistRankMap[candArtistLower] ?: 0).toDouble()) * 3.8
+                val rawDirectorPref = ln(1.0 + (directorRankMap[candArtistLower] ?: 0).toDouble()) * 4.2
+                var artistScore = rawArtistPref + rawDirectorPref
+
+                // 4. Cross-artist musical similarity & discovery boost
+                var similarityScore = 0.0
+                var diversityScore = 0.0
+                val isSameAsCurrent = currentArtist.isNotBlank() && candArtistLower == currentArtist
+                val hasMusicalMatch = sharedGenre != null || sharedEmotion != null
+
+                if (!isSameAsCurrent && hasMusicalMatch) {
+                    // Strong boost for DIFFERENT artist sharing the same musical vibe/style!
+                    similarityScore += 16.0
+                    diversityScore += 9.5
+                } else if (isSameAsCurrent) {
+                    // Penalize immediate same-artist repetition so AI mixes explore broadly
+                    diversityScore -= 18.0
                 }
 
-                if (candArtistLower.isNotBlank()) {
-                    score -= (recentArtistCounts[candArtistLower] ?: 0) * 4.5
+                // Fresh artist discovery bonus if not heavily played recently
+                val recentArtCount = recentArtistCounts[candArtistLower] ?: 0
+                if (recentArtCount == 0 && hasMusicalMatch) {
+                    diversityScore += 6.0
+                } else {
+                    diversityScore -= recentArtCount * 6.5
                 }
 
-                if (candidate.id in likedIds) score += 8.5
-                if (candidate.id in recentPlayedIds) score -= 35.0
-                if (candArtistLower in heavilySkippedArtists) score -= 24.0
+                // 5. Engagement & safety adjustments
+                var total = genreScore + emotionScore + artistScore + similarityScore + diversityScore
+                if (candidate.id in likedIds) total += 6.5
+                if (candidate.id in recentPlayedIds) total -= 45.0
+                if (candArtistLower in heavilySkippedArtists) total -= 28.0
 
-                score
+                val reason = when {
+                    !isSameAsCurrent && sharedGenre != null && sharedEmotion != null ->
+                        "Matches $sharedGenre & $sharedEmotion vibe from a fresh artist"
+                    !isSameAsCurrent && sharedGenre != null ->
+                        "Similar $sharedGenre style to your current track"
+                    !isSameAsCurrent && sharedEmotion != null ->
+                        "Matches your $sharedEmotion listening mood"
+                    rawDirectorPref > rawArtistPref && rawDirectorPref > 2.0 ->
+                        "Selected through your preferred composer & sound style"
+                    recentArtCount == 0 ->
+                        "Discovery pick tailored to your ${liveEmotion.label} vibe"
+                    else ->
+                        "Recommended for your ${activeMood.label} session"
+                }
+
+                RecommendationResult(
+                    song = candidate,
+                    totalScore = total.toFloat(),
+                    genreScore = genreScore.toFloat(),
+                    emotionScore = emotionScore.toFloat(),
+                    artistScore = artistScore.toFloat(),
+                    similarityScore = similarityScore.toFloat(),
+                    diversityScore = diversityScore.toFloat(),
+                    confidence = confidence,
+                    recommendationReason = reason
+                )
             }
+            .sortedByDescending { it.totalScore }
+
+        // True greedy diversity pass: always selects the highest-scoring eligible track
+        // that respects maxConsecutiveSameArtist across the ENTIRE returned queue.
+        // Only if zero non-violating artists remain in the entire candidate pool does it stop adding repeats.
+        val remaining = scored.toMutableList()
+        val diversified = mutableListOf<RecommendationResult>()
+        var lastArtist = currentArtist
+        var consecutiveCount = if (currentArtist.isNotBlank()) 1 else 0
+
+        while (remaining.isNotEmpty()) {
+            val pickIdx = remaining.indexOfFirst { item ->
+                val art = primaryArtist(item.song.artist).lowercase()
+                art.isBlank() || art != lastArtist || consecutiveCount < maxConsecutiveSameArtist
+            }
+            if (pickIdx < 0) {
+                // Every remaining candidate belongs to the same blocked artist; drop excess repeats
+                // so the maxConsecutiveSameArtist guarantee is never violated.
+                break
+            }
+            val chosen = remaining.removeAt(pickIdx)
+            diversified.add(chosen)
+            val art = primaryArtist(chosen.song.artist).lowercase()
+            if (art.isNotBlank() && art == lastArtist) {
+                consecutiveCount++
+            } else {
+                lastArtist = art
+                consecutiveCount = if (art.isNotBlank()) 1 else 0
+            }
+        }
+        return diversified
+    }
+
+    fun rankUpcomingCandidates(
+        candidates: List<Song>,
+        currentSong: Song?,
+        history: List<ListeningRecord>,
+        likedSongs: List<Song>,
+        onboarding: OnboardingPreferences = OnboardingPreferences(),
+        nowMs: Long = System.currentTimeMillis()
+    ): List<Song> {
+        return rankUpcomingWithReasons(
+            candidates = candidates,
+            currentSong = currentSong,
+            history = history,
+            likedSongs = likedSongs,
+            onboarding = onboarding,
+            nowMs = nowMs
+        ).map { it.song }
     }
 
     fun buildPersonalMixes(
