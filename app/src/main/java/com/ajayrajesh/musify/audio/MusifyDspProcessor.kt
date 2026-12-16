@@ -6,6 +6,7 @@ import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import com.ajayrajesh.musify.audio.engine.MusifyMasterRack
+import com.ajayrajesh.musify.audio.engine.MusifySecondAiHarmonizer
 import com.ajayrajesh.musify.audio.engine.MusifyAiRestorationEngine
 import com.ajayrajesh.musify.model.AudioQuality
 import java.nio.ByteBuffer
@@ -94,8 +95,9 @@ class MusifyDspProcessor : BaseAudioProcessor() {
     private var channels: Int = 2
     private var floatInput: Boolean = false
 
-    val neuralMaster = MusifyAiRestorationEngine()
     private val rack = MusifyMasterRack()
+    val neuralMaster: MusifyAiRestorationEngine get() = rack.firstAi
+    val secondAi: MusifySecondAiHarmonizer get() = rack.secondAi
     private val frame = DoubleArray(2)
     private var preGain: Double = 1.0
 
@@ -127,7 +129,6 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         channels = inputAudioFormat.channelCount
         floatInput = (enc == C.ENCODING_PCM_FLOAT)
 
-        neuralMaster.configure(sampleRate)
         rack.configure(sampleRate)
         applyParams(pendingParams.getAndSet(null) ?: active)
 
@@ -157,7 +158,7 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         val out = replaceOutputBuffer(outSize).order(ByteOrder.LITTLE_ENDIAN)
         val inBuf = inputBuffer.order(ByteOrder.LITTLE_ENDIAN)
 
-        val anyActive = active.enabled || active.fxReverbMix > 0.01f || active.fxOrbital8D || active.fxLofiWarmth > 0.01f
+        val anyActive = active.enabled
         val targetWet = if (anyActive) 1.0 else 0.0
         val wetStep = 1.0 / (sampleRate * 0.025).coerceAtLeast(1.0)
 
@@ -203,8 +204,7 @@ class MusifyDspProcessor : BaseAudioProcessor() {
 
                 // Pure Zero-EQ Studio Chain: Hi-Res DC Blocker -> Real-Time AI Mastering -> Physical Studio Rack
                 rack.processPreEq(frame)
-                neuralMaster.processStereo(frame)
-                rack.processPostEq(frame)
+                        rack.processPostEq(frame)
 
                 outL = dryL + (frame[0] - dryL) * wet
                 outR = dryR + (frame[1] - dryR) * wet
@@ -244,29 +244,16 @@ class MusifyDspProcessor : BaseAudioProcessor() {
     private fun applyParams(params: DspParams) {
         active = params
         preGain = 10.0.pow(params.preGainDb.toDouble() / 20.0)
-        neuralMaster.setMasterConfig(
-            enabled = params.enabled && params.aiIntensity > 0.01f,
-            qualityTier = params.qualityTier,
-            aiIntensity = params.aiIntensity,
-            bassBias = params.bassAmount,
-            airBias = params.exciterAmount,
-            punchBias = params.transientPunch,
-            vocalBias = params.vocalFocus,
-            widthBias = params.width,
-            normalizeLoudness = params.normalizeLoudness
-        )
         rack.updateParams(params)
     }
 
     override fun onFlush() {
-        neuralMaster.reset()
         rack.reset()
         liveEnergy = 0f
         liveBassPulse = 0f
     }
 
     override fun onReset() {
-        neuralMaster.reset()
         rack.reset()
         wet = 0.0
         liveEnergy = 0f
