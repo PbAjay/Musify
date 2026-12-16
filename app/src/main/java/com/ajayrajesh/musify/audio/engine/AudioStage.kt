@@ -104,6 +104,41 @@ class Biquad64 {
         a2 = (1.0 - alpha) / a0
     }
 
+
+    fun setLowShelf(sampleRate: Int, freqHz: Double, gainDb: Double, slope: Double = 0.7071) {
+        val sr = sampleRate.coerceAtLeast(ENGINE_MIN_SAMPLE_RATE).toDouble()
+        val f0 = freqHz.coerceIn(20.0, sr * 0.45)
+        val a = Math.pow(10.0, gainDb / 40.0)
+        val w0 = 2.0 * Math.PI * f0 / sr
+        val cosW0 = Math.cos(w0)
+        val sinW0 = Math.sin(w0)
+        val alpha = sinW0 / (2.0 * slope.coerceAtLeast(0.1))
+        val twoSqrtAAlpha = 2.0 * Math.sqrt(a) * alpha
+        val a0 = (a + 1.0) + (a - 1.0) * cosW0 + twoSqrtAAlpha
+        b0 = (a * ((a + 1.0) - (a - 1.0) * cosW0 + twoSqrtAAlpha)) / a0
+        b1 = (2.0 * a * ((a - 1.0) - (a + 1.0) * cosW0)) / a0
+        b2 = (a * ((a + 1.0) - (a - 1.0) * cosW0 - twoSqrtAAlpha)) / a0
+        a1 = (-2.0 * ((a - 1.0) + (a + 1.0) * cosW0)) / a0
+        a2 = ((a + 1.0) + (a - 1.0) * cosW0 - twoSqrtAAlpha) / a0
+    }
+
+    fun setHighShelf(sampleRate: Int, freqHz: Double, gainDb: Double, slope: Double = 0.7071) {
+        val sr = sampleRate.coerceAtLeast(ENGINE_MIN_SAMPLE_RATE).toDouble()
+        val f0 = freqHz.coerceIn(20.0, sr * 0.45)
+        val a = Math.pow(10.0, gainDb / 40.0)
+        val w0 = 2.0 * Math.PI * f0 / sr
+        val cosW0 = Math.cos(w0)
+        val sinW0 = Math.sin(w0)
+        val alpha = sinW0 / (2.0 * slope.coerceAtLeast(0.1))
+        val twoSqrtAAlpha = 2.0 * Math.sqrt(a) * alpha
+        val a0 = (a + 1.0) - (a - 1.0) * cosW0 + twoSqrtAAlpha
+        b0 = (a * ((a + 1.0) + (a - 1.0) * cosW0 + twoSqrtAAlpha)) / a0
+        b1 = (-2.0 * a * ((a - 1.0) + (a + 1.0) * cosW0)) / a0
+        b2 = (a * ((a + 1.0) + (a - 1.0) * cosW0 - twoSqrtAAlpha)) / a0
+        a1 = (2.0 * ((a - 1.0) - (a + 1.0) * cosW0)) / a0
+        a2 = ((a + 1.0) - (a - 1.0) * cosW0 - twoSqrtAAlpha) / a0
+    }
+
     fun setPeaking(sampleRate: Int, freqHz: Double, q: Double, gainDb: Double) {
         val sr = sampleRate.coerceAtLeast(ENGINE_MIN_SAMPLE_RATE).toDouble()
         val f = freqHz.coerceIn(20.0, sr * 0.45)
