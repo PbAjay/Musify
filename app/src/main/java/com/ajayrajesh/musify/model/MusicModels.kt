@@ -316,6 +316,7 @@ data class UserAccount(
     val displayName: String,
     val dob: String,
     val passwordHash: String,
+    val recoveryCodeHash: String = "",
     val avatarUri: String = "",
     val languages: List<String> = emptyList(),
     val favoriteArtists: List<String> = emptyList(),
@@ -343,3 +344,15 @@ enum class DetectedEmotion(
     ENERGETIC("Drive & Adrenaline", "Punchy bass & cruising rhythm", "night drive bass workout songs", 0xFFEF4444, 0xFF7C3AED),
     CHILL("Chill & Balanced", "Smooth everyday listening vibe", "feel good chill hit songs", 0xFF8B5CF6, 0xFF3B0764)
 }
+
+data class RecommendationResult(
+    val song: Song,
+    val totalScore: Float,
+    val genreScore: Float,
+    val emotionScore: Float,
+    val artistScore: Float,
+    val similarityScore: Float,
+    val diversityScore: Float,
+    val confidence: Float,
+    val recommendationReason: String
+)
