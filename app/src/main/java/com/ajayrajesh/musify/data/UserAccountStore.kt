@@ -18,7 +18,7 @@ class UserAccountStore(context: Context) {
         val recoveryCode: String
     )
 
-    private val prefs = MusifyVaultCrypto.openEncryptedPreferences(context, "musify_accounts_vault")
+    private val prefs = context.applicationContext.getSharedPreferences("musify_accounts_vault", Context.MODE_PRIVATE)
     private val externalBackup = ExternalAccountBackup(context.applicationContext)
     private val gson = Gson()
     private val secureRandom = SecureRandom()
@@ -29,8 +29,23 @@ class UserAccountStore(context: Context) {
         restoreFromExternalBackupIfNeeded(forceMerge = false)
     }
 
+    private fun readEncryptedPref(key: String): String? {
+        val raw = prefs.getString(key, null) ?: return null
+        if (raw.isBlank()) return null
+        return if (MusifyVaultCrypto.isEncryptedPayload(raw)) {
+            MusifyVaultCrypto.decryptString(raw).takeIf { it.isNotBlank() }
+        } else {
+            raw
+        }
+    }
+
+    private fun writeEncryptedPref(key: String, plainValue: String) {
+        val enc = MusifyVaultCrypto.encryptString(plainValue)
+        prefs.edit().putString(key, enc).apply()
+    }
+
     fun getAllAccounts(): List<UserAccount> {
-        val json = prefs.getString(KEY_ACCOUNTS, null) ?: return emptyList()
+        val json = readEncryptedPref(KEY_ACCOUNTS) ?: return emptyList()
         return runCatching {
             val type = object : TypeToken<List<UserAccount>>() {}.type
             gson.fromJson<List<UserAccount>>(json, type) ?: emptyList()
@@ -38,14 +53,14 @@ class UserAccountStore(context: Context) {
     }
 
     private fun saveAllAccounts(list: List<UserAccount>, syncExternal: Boolean = true) {
-        prefs.edit().putString(KEY_ACCOUNTS, gson.toJson(list)).apply()
+        writeEncryptedPref(KEY_ACCOUNTS, gson.toJson(list))
         if (syncExternal) {
             externalBackup.saveBackup(list, cachedUserLibraries)
         }
     }
 
     fun getCurrentUser(): UserAccount? {
-        val activeUsername = prefs.getString(KEY_ACTIVE_USER, null)?.trim().orEmpty()
+        val activeUsername = readEncryptedPref(KEY_ACTIVE_USER)?.trim().orEmpty()
         if (activeUsername.isBlank()) return null
         return getAllAccounts().firstOrNull { it.username.equals(activeUsername, ignoreCase = true) }
     }
@@ -144,7 +159,7 @@ class UserAccountStore(context: Context) {
             recoveryCodeHash = hashSecretPbkdf2(normalizeRecoveryInput(recoveryCode))
         )
         saveAllAccounts(existing + account, syncExternal = true)
-        prefs.edit().putString(KEY_ACTIVE_USER, cleanUser).apply()
+        writeEncryptedPref(KEY_ACTIVE_USER, cleanUser)
         return Result.success(SignUpOutcome(account, recoveryCode))
     }
 
@@ -174,7 +189,7 @@ class UserAccountStore(context: Context) {
             saveAllAccounts(updatedList, syncExternal = true)
         }
 
-        prefs.edit().putString(KEY_ACTIVE_USER, finalAccount.username).apply()
+        writeEncryptedPref(KEY_ACTIVE_USER, finalAccount.username)
         return Result.success(finalAccount)
     }
 
@@ -210,7 +225,7 @@ class UserAccountStore(context: Context) {
         val updatedAccount = target.copy(passwordHash = hashSecretPbkdf2(newPassword))
         val updatedList = accounts.map { if (it.username.equals(cleanUser, ignoreCase = true)) updatedAccount else it }
         saveAllAccounts(updatedList, syncExternal = true)
-        prefs.edit().putString(KEY_ACTIVE_USER, updatedAccount.username).apply()
+        writeEncryptedPref(KEY_ACTIVE_USER, updatedAccount.username)
         return Result.success(updatedAccount)
     }
 
