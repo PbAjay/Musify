@@ -1,7 +1,6 @@
 package com.ajayrajesh.musify.security
 
 import android.content.Context
-import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -42,6 +41,7 @@ object MusifyVaultCrypto {
     private const val KEY_WRAPPED_AUDIO_KEY = "wrapped_audio_vault_key"
 
     val AUDIO_MAGIC = byteArrayOf('M'.code.toByte(), 'S'.code.toByte(), 'F'.code.toByte(), 'Y'.code.toByte())
+    val AUDIO_MAGIC_V2 = byteArrayOf('M'.code.toByte(), 'S'.code.toByte(), 'F'.code.toByte(), '2'.code.toByte())
     const val AUDIO_HEADER_SIZE = 4 + 16 + 32 // Magic(4) + IV(16) + HMAC-SHA256(32)
 
     private val secureRandom = SecureRandom()
@@ -103,39 +103,6 @@ object MusifyVaultCrypto {
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateMasterKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
             String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
         }.getOrDefault("")
-    }
-
-
-    /**
-     * SharedPreferences whose string values are transparently encrypted with the Keystore master key.
-     * Legacy plaintext values are read through unchanged.
-     */
-    fun openEncryptedPreferences(context: Context, name: String): SharedPreferences {
-        val base = context.applicationContext.getSharedPreferences(name, Context.MODE_PRIVATE)
-        return EncryptedStringPrefs(base)
-    }
-
-    private class EncryptedStringPrefs(private val base: SharedPreferences) : SharedPreferences by base {
-        override fun getString(key: String?, defValue: String?): String? {
-            val raw = base.getString(key, null) ?: return defValue
-            return decryptString(raw)
-        }
-
-        override fun edit(): SharedPreferences.Editor = EncryptedEditor(base.edit())
-
-        private class EncryptedEditor(private val d: SharedPreferences.Editor) : SharedPreferences.Editor by d {
-            override fun putString(key: String?, value: String?): SharedPreferences.Editor {
-                d.putString(key, value?.let { encryptString(it) })
-                return this
-            }
-            override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor { d.putBoolean(key, value); return this }
-            override fun putInt(key: String?, value: Int): SharedPreferences.Editor { d.putInt(key, value); return this }
-            override fun putLong(key: String?, value: Long): SharedPreferences.Editor { d.putLong(key, value); return this }
-            override fun putFloat(key: String?, value: Float): SharedPreferences.Editor { d.putFloat(key, value); return this }
-            override fun putStringSet(key: String?, values: MutableSet<String>?): SharedPreferences.Editor { d.putStringSet(key, values); return this }
-            override fun remove(key: String?): SharedPreferences.Editor { d.remove(key); return this }
-            override fun clear(): SharedPreferences.Editor { d.clear(); return this }
-        }
     }
 
     fun isEncryptedPayload(stored: String?): Boolean = stored?.startsWith(ENC_PREFIX) == true
@@ -222,8 +189,31 @@ object MusifyVaultCrypto {
     /**
      * Creates a seekable AES-256-CTR decrypting Cipher positioned at exact byte offset [byteOffset].
      */
-    fun createSeekableAudioCipher(context: Context, iv: ByteArray, byteOffset: Long): Cipher {
-        val keyBytes = getOrCreateAudioVaultKey(context)
+
+    /**
+     * Domain-separated 256-bit encryption key for V2 ("MSF2") vault containers so AES-CTR
+     * and HMAC-SHA256 never share raw key material.
+     */
+    fun deriveVaultEncKey(masterKey: ByteArray): ByteArray {
+        val md = MessageDigest.getInstance("SHA-256")
+        md.update("MUSIFY_VAULT_ENC_V2:".toByteArray(Charsets.UTF_8))
+        md.update(masterKey)
+        return md.digest()
+    }
+
+    /**
+     * Domain-separated 256-bit MAC key for V2 ("MSF2") vault containers.
+     */
+    fun deriveVaultMacKey(masterKey: ByteArray): ByteArray {
+        val md = MessageDigest.getInstance("SHA-256")
+        md.update("MUSIFY_VAULT_MAC_V2:".toByteArray(Charsets.UTF_8))
+        md.update(masterKey)
+        return md.digest()
+    }
+
+    fun createSeekableAudioCipher(context: Context, iv: ByteArray, byteOffset: Long, useV2Keys: Boolean = false): Cipher {
+        val masterKey = getOrCreateAudioVaultKey(context)
+        val keyBytes = if (useV2Keys) deriveVaultEncKey(masterKey) else masterKey
         val blockIndex = (byteOffset.coerceAtLeast(0L)) / 16L
         val intraBlockSkip = ((byteOffset.coerceAtLeast(0L)) % 16L).toInt()
         val counterIv = addCounterToIv(iv, blockIndex)
