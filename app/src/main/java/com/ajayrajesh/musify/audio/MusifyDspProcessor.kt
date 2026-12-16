@@ -166,8 +166,8 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         val inBuf = inputBuffer.order(ByteOrder.LITTLE_ENDIAN)
 
         val startNs = System.nanoTime()
-        val abCompare = MusifyNeuralCore.abCompareOriginal && active.enabled
-        val anyActive = active.enabled && !abCompare && !MusifyNeuralCore.autoBypassActive
+        val abCompare = false
+        val anyActive = active.enabled && !MusifyNeuralCore.autoBypassActive
         val targetWet = if (anyActive) 1.0 else 0.0
         val wetStep = 1.0 / (sampleRate * 0.025).coerceAtLeast(1.0)
         val abTrim = if (abCompare) abGainMatchLinear else 1.0
@@ -263,7 +263,7 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         liveBassPulse = liveBassPulse * 0.60f + (bassRms * 2.8f).coerceIn(0f, 1f) * 0.40f
 
         out.flip()
-        MusifyNeuralCore.recordBufferMetrics(System.nanoTime() - startNs, frameCount, sampleRate, abGainMatchLinear)
+        MusifyNeuralCore.recordBufferMetrics(System.nanoTime() - startNs, frameCount, sampleRate)
     }
 
     private fun softPeakGuard(x: Double): Double {
