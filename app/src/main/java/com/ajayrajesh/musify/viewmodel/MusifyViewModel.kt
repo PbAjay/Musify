@@ -320,10 +320,6 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         MusifyAudioEnhancer.setStreamQuality(initQ)
         MusifyAudioEnhancer.setMode(application, _settings.value.spatialAudioMode)
         MusifyAudioEnhancer.setNormalizeVolume(_settings.value.normalizeVolume)
-        if (_settings.value.spatialAudioMode == SpatialAudioMode.CONCERT_3D) {
-            val p = AudioFxPreset.ORBITAL_8D
-            _audioFx.value = AudioFxState(p, p.speed, p.pitch, p.reverbMix, p.orbital8D, p.lofiWarmth, p.orbitalSpeakerFlow, p.orbitalSpeed, p.spatialDimension)
-        }
         MusifyAudioEnhancer.setLiveFx(_audioFx.value)
         recomputeTasteProfile()
         loadPersonalizedHome()
@@ -616,6 +612,21 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     fun closeArtistProfile() {
         _openedArtistProfile.value = null
     }
+
+    fun prefetchArtistPortraits(artistNames: List<String>) {
+        viewModelScope.launch {
+            for (raw in artistNames.distinct()) {
+                val clean = raw.trim()
+                val key = clean.lowercase()
+                if (clean.length < 2 || !_artistImageMap.value[key].isNullOrBlank()) continue
+                val url = ytRepo.fetchArtistPortraitUrl(clean)
+                if (!url.isNullOrBlank()) {
+                    _artistImageMap.update { it + (key to url) }
+                }
+            }
+        }
+    }
+
 
     fun playArtistRadioStrict(artistName: String, songs: List<Song>, startSong: Song? = null) {
         if (songs.isEmpty()) return
@@ -1027,12 +1038,6 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     fun setSpatialAudioMode(mode: SpatialAudioMode) {
         MusifyAudioEnhancer.setMode(getApplication(), mode)
         updateSettings(spatialAudioMode = mode, dacHighRes24BitEnabled = mode == SpatialAudioMode.MUSIFY_AI)
-        // 3D Atmos Dome automatically turns on 8D Orbital + 360° rotation; any other mode turns it off.
-        if (mode == SpatialAudioMode.CONCERT_3D) {
-            applyAudioFxPreset(AudioFxPreset.ORBITAL_8D)
-        } else if (_audioFx.value.orbital8D) {
-            applyAudioFxPreset(AudioFxPreset.ORIGINAL)
-        }
         _snackbarMessage.value = "Audio Engine: ${mode.label}"
     }
 
