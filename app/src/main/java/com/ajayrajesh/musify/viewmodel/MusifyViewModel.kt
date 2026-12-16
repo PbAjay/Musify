@@ -280,6 +280,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     private var lastErrorRetryTrackId: String? = null
+    private var errorRetryCountForTrack: Int = 0
 
     /**
      * ExoPlayer failed to play the current stream (expired/403 URL, bad format, ...).
@@ -296,6 +297,11 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         }
         if (lastErrorRetryTrackId != song.id) {
             lastErrorRetryTrackId = song.id
+            errorRetryCountForTrack = 0
+        }
+        if (errorRetryCountForTrack < 2) {
+            errorRetryCountForTrack++
+            val attempt = errorRetryCountForTrack
             val failedUrl = lastPlayedStreamUrl
             _playerState.update { it.copy(isLoadingStream = true) }
             playJob?.cancel()
@@ -304,7 +310,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                     val resolved = ytRepo.extractFreshAudioStream(
                         song = song,
                         quality = getActiveStreamQuality(),
-                        excludeUrl = failedUrl
+                        excludeUrl = failedUrl,
+                        forceMirrorRescue = (attempt >= 2)
                     )
                     if (playRequestSeq.get() != reqToken || _playerState.value.currentSong?.id != song.id) {
                         return@launch
@@ -1529,6 +1536,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         crossfadeTriggeredForId = null
         crossfadePrefetchedForId = null
         lastErrorRetryTrackId = null
+        errorRetryCountForTrack = 0
         fadeInJob?.cancel()
         crossfadeOutJob?.cancel()
         if (!isAutoCrossfade) {
