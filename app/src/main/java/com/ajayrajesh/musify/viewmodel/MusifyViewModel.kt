@@ -2,11 +2,13 @@ package com.ajayrajesh.musify.viewmodel
 
 import android.app.Application
 import android.content.Intent
+import android.net.Uri
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ajayrajesh.musify.ai.TasteEngine
 import com.ajayrajesh.musify.audio.MusifyAudioEnhancer
+import com.ajayrajesh.musify.audio.core.MusifyNeuralCore
 import com.ajayrajesh.musify.data.DataUsageTracker
 import com.ajayrajesh.musify.data.LocalMusicScanner
 import com.ajayrajesh.musify.data.LocalStorage
@@ -77,6 +79,11 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _currentUser = MutableStateFlow(accountStore.getCurrentUser())
     val currentUser: StateFlow<UserAccount?> = _currentUser.asStateFlow()
+
+    private val _savedAccountCount = MutableStateFlow(accountStore.getAllAccounts().size)
+    val savedAccountCount: StateFlow<Int> = _savedAccountCount.asStateFlow()
+
+    private var backupSyncJob: Job? = null
 
     private val _devNotifications = MutableStateFlow(devNotifRepo.getCachedNotifications())
     val devNotifications: StateFlow<List<DevNotification>> = _devNotifications.asStateFlow()
@@ -354,11 +361,48 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     // Inbuilt Username + Password + DOB Account System
+    private fun restoreUserLibraryFromExternalIfAvailable(username: String) {
+        val backupJson = accountStore.getBackedUpLibraryJson(username) ?: return
+        if (storage.importLibraryBackupJson(backupJson)) {
+            _likedSongs.value = storage.getLikedSongs()
+            _playlists.value = storage.getPlaylists()
+            _history.value = storage.getHistory()
+            _recentSearches.value = storage.getRecentSearches()
+        }
+    }
+
+    private fun scheduleExternalBackupSync() {
+        val active = _currentUser.value ?: return
+        backupSyncJob?.cancel()
+        backupSyncJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(800L)
+            runCatching {
+                val snapshotJson = storage.exportLibraryBackupJson()
+                accountStore.syncUserLibraryBackup(active.username, snapshotJson)
+            }
+        }
+    }
+
+    fun restoreAccountBackupFromUri(uri: Uri): Pair<Boolean, String> {
+        val restoredCount = accountStore.restoreFromBackupUri(uri)
+        val total = accountStore.getAllAccounts().size
+        _savedAccountCount.value = total
+        return if (restoredCount > 0) {
+            val msg = "Restored $restoredCount account${if (restoredCount > 1) "s" else ""} from backup! Log in now."
+            _snackbarMessage.value = msg
+            true to msg
+        } else {
+            false to "Selected file is not a valid Musify backup (.mbak)."
+        }
+    }
+
     fun loginWithUsername(username: String, password: String): String? {
         val res = accountStore.login(username, password)
         return res.fold(
             onSuccess = { acc ->
                 _currentUser.value = acc
+                _savedAccountCount.value = accountStore.getAllAccounts().size
+                restoreUserLibraryFromExternalIfAvailable(acc.username)
                 updateSettings(listenerName = acc.displayName)
                 if (acc.languages.isNotEmpty() || acc.favoriteArtists.isNotEmpty()) {
                     val prefs = OnboardingPreferences(
@@ -371,6 +415,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 recomputeTasteProfile()
                 loadPersonalizedHome()
+                scheduleExternalBackupSync()
                 _snackbarMessage.value = "Welcome back, ${acc.displayName}!"
                 null
             },
@@ -378,17 +423,47 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
+    private val _lastGeneratedRecoveryCode = MutableStateFlow<String?>(null)
+    val lastGeneratedRecoveryCode: StateFlow<String?> = _lastGeneratedRecoveryCode.asStateFlow()
+
+    fun dismissRecoveryCodeBanner() {
+        _lastGeneratedRecoveryCode.value = null
+    }
+
+    fun toggleAbCompareOriginal(compareOriginal: Boolean) {
+        MusifyNeuralCore.setAbCompareOriginal(compareOriginal)
+        _snackbarMessage.value = if (compareOriginal) {
+            "A/B Compare: Original Unprocessed Audio"
+        } else {
+            "A/B Compare: Musify Dual-AI Enhanced"
+        }
+    }
+
+    fun deleteActiveAccount() {
+        if (accountStore.deleteActiveAccount()) {
+            storage.clearHistoryAndAiData()
+            _history.value = emptyList()
+            _recentSearches.value = emptyList()
+            _currentUser.value = null
+            _savedAccountCount.value = accountStore.getAllAccounts().size
+            _snackbarMessage.value = "Account deleted from this device"
+        }
+    }
+
     fun signUpWithUsername(username: String, password: String, dob: String, displayName: String): String? {
-        val res = accountStore.signUp(username, password, dob, displayName)
+        val res = accountStore.signUpWithRecoveryCode(username, password, dob, displayName)
         return res.fold(
-            onSuccess = { acc ->
+            onSuccess = { outcome ->
+                val acc = outcome.account
                 _currentUser.value = acc
+                _savedAccountCount.value = accountStore.getAllAccounts().size
+                _lastGeneratedRecoveryCode.value = outcome.recoveryCode
                 updateSettings(listenerName = acc.displayName)
-                // Trigger 2-step Language -> Favorite Artists onboarding for new user
                 val prefs = OnboardingPreferences(completed = false)
                 _onboarding.value = prefs
                 storage.saveOnboardingPreferences(prefs)
-                _snackbarMessage.value = "Account created! Pick your languages & artists."
+                scheduleExternalBackupSync()
+                _snackbarMessage.value = "Account created! Save Recovery Code: ${outcome.recoveryCode}"
                 null
             },
             onFailure = { it.message ?: "Sign up failed" }
@@ -400,9 +475,21 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         return res.fold(
             onSuccess = { acc ->
                 _currentUser.value = acc
+                _savedAccountCount.value = accountStore.getAllAccounts().size
+                restoreUserLibraryFromExternalIfAvailable(acc.username)
                 updateSettings(listenerName = acc.displayName)
+                if (acc.languages.isNotEmpty() || acc.favoriteArtists.isNotEmpty()) {
+                    val prefs = OnboardingPreferences(
+                        completed = true,
+                        favoriteArtists = acc.favoriteArtists,
+                        favoriteStyles = acc.languages
+                    )
+                    _onboarding.value = prefs
+                    storage.saveOnboardingPreferences(prefs)
+                }
                 recomputeTasteProfile()
                 loadPersonalizedHome()
+                scheduleExternalBackupSync()
                 _snackbarMessage.value = "Password updated! Welcome back, ${acc.displayName}."
                 null
             },
@@ -439,12 +526,15 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             recomputeTasteProfile()
             loadPersonalizedHome()
         }
+        scheduleExternalBackupSync()
         _snackbarMessage.value = "Profile saved"
     }
 
     fun logoutAccount() {
+        scheduleExternalBackupSync()
         accountStore.logout()
         _currentUser.value = null
+        _savedAccountCount.value = accountStore.getAllAccounts().size
         _snackbarMessage.value = "Signed out"
     }
 
@@ -752,6 +842,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         _onboarding.value = prefs
         storage.saveOnboardingPreferences(prefs)
         accountStore.updateActiveProfile(languages = selectedStyles.distinct(), favoriteArtists = selectedArtists.distinct())?.let { _currentUser.value = it }
+        scheduleExternalBackupSync()
         recomputeTasteProfile()
         loadPersonalizedHome()
         _snackbarMessage.value = "Home feed personalized for your taste!"
@@ -1737,6 +1828,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         val updated = listOf(record) + _history.value
         _history.value = updated
         storage.saveHistory(updated)
+        scheduleExternalBackupSync()
         if (_settings.value.personalAiEnabled) {
             recomputeTasteProfile()
             refreshLiveMixesOnly()
@@ -1804,6 +1896,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         val updated = if (exists) current.filterNot { it.id == song.id } else listOf(song) + current
         _likedSongs.value = updated
         storage.saveLikedSongs(updated)
+        scheduleExternalBackupSync()
         if (_playerState.value.currentSong?.id == song.id) {
             MusifyPlaybackBridge.syncNotificationState(
                 liked = !exists,
@@ -1837,6 +1930,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         }
         _playlists.value = updated
         storage.savePlaylists(updated)
+        scheduleExternalBackupSync()
         _snackbarMessage.value = "Added '${song.title}' to playlist"
     }
 
