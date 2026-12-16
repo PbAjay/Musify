@@ -888,6 +888,12 @@ private fun AiPrivacySettingsPage(vm: MusifyViewModel) {
             ) {
                 Text("Reset Listening Stats & AI History", color = MusifyMagenta)
             }
+            OutlinedButton(
+                onClick = { vm.deleteActiveAccount() },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Delete Account & Local Profile", color = MusifyMagenta, fontWeight = FontWeight.Bold)
+            }
         }
     }
 }
