@@ -61,7 +61,7 @@ fun SplashScreen() {
             modifier = Modifier.scale(scaleAnim.value).alpha(alphaAnim.value)
         ) {
             Image(
-                painter = painterResource(id = R.drawable.ic_musify_logo),
+                painter = painterResource(id = R.drawable.ic_musify_brand_logo),
                 contentDescription = "Musify Logo",
                 modifier = Modifier.size(164.dp).clip(RoundedCornerShape(36.dp))
             )
