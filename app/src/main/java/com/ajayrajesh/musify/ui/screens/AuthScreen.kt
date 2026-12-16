@@ -1,5 +1,8 @@
 package com.ajayrajesh.musify.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,6 +26,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
@@ -32,6 +37,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -57,6 +63,7 @@ import com.ajayrajesh.musify.R
 import com.ajayrajesh.musify.ui.theme.MusifyAccent
 import com.ajayrajesh.musify.ui.theme.MusifyBackground
 import com.ajayrajesh.musify.ui.theme.MusifyCardBorder
+import com.ajayrajesh.musify.ui.theme.MusifyEmerald
 import com.ajayrajesh.musify.ui.theme.MusifyMagenta
 import com.ajayrajesh.musify.ui.theme.MusifySurface
 import com.ajayrajesh.musify.ui.theme.MusifySurfaceElevated
@@ -69,11 +76,13 @@ private enum class AuthMode {
 
 @Composable
 fun AuthScreen(
+    savedAccountCount: Int = 0,
     onLogin: (username: String, password: String) -> String?,
     onSignUp: (username: String, password: String, dob: String, displayName: String) -> String?,
-    onRecoverWithDob: (username: String, dob: String, newPassword: String) -> String?
+    onRecoverWithDob: (username: String, dob: String, newPassword: String) -> String?,
+    onRestoreFromBackupUri: (Uri) -> Pair<Boolean, String> = { false to "Backup restore unavailable" }
 ) {
-    var mode by remember { mutableStateOf(AuthMode.SIGN_UP) }
+    var mode by remember { mutableStateOf(if (savedAccountCount > 0) AuthMode.LOGIN else AuthMode.SIGN_UP) }
     var displayName by remember { mutableStateOf("") }
     var dob by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
@@ -81,6 +90,23 @@ fun AuthScreen(
     var confirmPassword by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
+    var infoBanner by remember { mutableStateOf<String?>(null) }
+
+    val backupPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val (ok, msg) = onRestoreFromBackupUri(uri)
+            if (ok) {
+                errorText = null
+                infoBanner = msg
+                mode = AuthMode.LOGIN
+            } else {
+                infoBanner = null
+                errorText = msg
+            }
+        }
+    }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedContainerColor = MusifySurfaceElevated,
@@ -106,7 +132,7 @@ fun AuthScreen(
             .padding(horizontal = 22.dp, vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
 
         Box(
             modifier = Modifier
@@ -126,7 +152,28 @@ fun AuthScreen(
         Text("Musify", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Black)
         Text("By Ajay Rajesh • Personal AI Music", color = MusifyTextMuted, fontSize = 13.sp)
 
-        Spacer(Modifier.height(20.dp))
+        if (savedAccountCount > 0 && infoBanner == null) {
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(MusifyEmerald.copy(alpha = 0.16f))
+                    .border(1.dp, MusifyEmerald.copy(alpha = 0.45f), RoundedCornerShape(50))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MusifyEmerald, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "Saved account detected on device",
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        Spacer(Modifier.height(18.dp))
 
         if (mode != AuthMode.RECOVER_DOB) {
             Row(
@@ -221,7 +268,7 @@ fun AuthScreen(
                     Icon(Icons.Rounded.Info, contentDescription = null, tint = MusifyVioletGlow, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "Remember your Date of Birth — it is required to log in and recover your account if you ever forget your password.",
+                        text = "Remember your Date of Birth — it is required to recover your account if you forget your password. Your account auto-backs up to Documents/Musify.",
                         color = Color.White.copy(alpha = 0.88f),
                         fontSize = 11.sp,
                         lineHeight = 15.sp
@@ -244,8 +291,8 @@ fun AuthScreen(
                 OutlinedTextField(
                     value = dob,
                     onValueChange = { dob = it; errorText = null },
-                    label = { Text("Date of Birth (DD/MM/YYYY)") },
-                    placeholder = { Text("Enter the DOB used at sign up") },
+                    label = { Text("Date of Birth or Recovery Code") },
+                    placeholder = { Text("DD/MM/YYYY or XXXX-XXXX-XXXX") },
                     leadingIcon = { Icon(Icons.Rounded.CalendarMonth, contentDescription = null, tint = MusifyVioletGlow) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
@@ -286,6 +333,15 @@ fun AuthScreen(
                     shape = RoundedCornerShape(14.dp),
                     colors = fieldColors,
                     modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            if (!infoBanner.isNullOrBlank()) {
+                Text(
+                    text = infoBanner!!,
+                    color = MusifyEmerald,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
                 )
             }
 
@@ -346,6 +402,21 @@ fun AuthScreen(
                     modifier = Modifier.align(Alignment.CenterHorizontally)
                 ) {
                     Text("Forgot Password? Log in with DOB", color = MusifyVioletGlow, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                }
+
+                OutlinedButton(
+                    onClick = { backupPicker.launch(arrayOf("*/*")) },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = MusifyVioletGlow, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Restore Backup (Documents/Musify)",
+                        color = Color.White.copy(alpha = 0.90f),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             } else if (mode == AuthMode.RECOVER_DOB) {
                 TextButton(
