@@ -131,9 +131,9 @@ enum class SpatialAudioMode(val label: String, val shortBadge: String, val descr
         "Forward vocals, acoustic detail & clean separation"
     ),
     OFF(
-        "Studio Flat (Off)",
-        "DSP Off",
-        "Unprocessed source audio stream"
+        "Studio Quality",
+        "Studio Flat",
+        "Original Track Audio"
     )
 }
 
