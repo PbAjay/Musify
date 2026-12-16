@@ -1,18 +1,23 @@
 package com.ajayrajesh.musify.audio.engine
 
 import com.ajayrajesh.musify.audio.DspParams
+import com.ajayrajesh.musify.model.SpatialAudioMode
 
 /**
- * Musify Dual-AI Zero-EQ 64-Bit Master Audio Rack.
+ * Musify 64-Bit Master Audio Rack.
  *
- * Signal flow (strictly ZERO EQ, zero 8D/FX distortion):
- *   HiRes DC Blocker -> First AI Restoration Engine -> Second AI Harmonic Co-Processor
- *   -> Sub-Bass Harmonics -> Codec Air Restorer -> Transient Punch -> Zero-EQ Vocal Focus
- *   -> Spatial Dome -> Multiband Dynamics & Soft-Clip Limiter -> 16-bit TPDF Dither.
+ * - MUSIFY_AI (Adaptive): Routes through the dedicated Studio-Transparent 10-Band
+ *   Predictive Millisecond Dynamic EQ Engine ([predictiveAiEq]) with 24 ms lookahead
+ *   and zero heavy color-stacking, preserving Studio Quality clarity while adapting
+ *   every millisecond to each section of the song.
+ * - CRYSTAL_VOCAL / CONCERT_3D / DEEP_BASS: Preserves each mode's dedicated Zero-EQ
+ *   & selective control stages untouched.
+ * - OFF (Studio Quality): Full bypass.
  */
 class MusifyMasterRack {
 
     private val hiResMaster = HiResPcmMasterStage()
+    val predictiveAiEq = MusifyAiPredictiveDynamicEqEngine()
     val firstAi = MusifyAiRestorationEngine()
     val secondAi = MusifySecondAiHarmonizer()
     private val selectiveEq = SelectiveAdaptiveEqStage()
@@ -23,12 +28,16 @@ class MusifyMasterRack {
     private val spatialDome = SpatialDomeStage()
     private val multibandDynamics = MultibandDynamicsStage()
 
+    @Volatile
+    private var activeSpatialMode: SpatialAudioMode = SpatialAudioMode.OFF
+
     init {
         firstAi.linkedSecondAi = secondAi
     }
 
     private val stages: Array<AudioStage> = arrayOf(
         hiResMaster,
+        predictiveAiEq,
         firstAi,
         secondAi,
         selectiveEq,
@@ -47,9 +56,30 @@ class MusifyMasterRack {
     }
 
     fun updateParams(params: DspParams) {
+        val prevMode = activeSpatialMode
+        activeSpatialMode = params.spatialMode
+        if (prevMode != activeSpatialMode) {
+            // Clear stale filter states on mode transitions so no EQ leaks across modes
+            reset()
+        }
+
+        val isMusifyAi = params.enabled && params.spatialMode == SpatialAudioMode.MUSIFY_AI
         hiResMaster.setParams(enableNoiseShaping = params.noiseShaping)
+
+        predictiveAiEq.setConfig(
+            enabled = isMusifyAi,
+            qualityTier = params.qualityTier,
+            aiIntensity = params.aiIntensity,
+            bitrateKbps = params.bitrateKbps,
+            normalizeLoudness = params.normalizeLoudness,
+            widthLimit = params.width.coerceIn(1.0f, 1.16f),
+            bassGuardScale = 1.0f,
+            airGuardScale = 1.0f
+        )
+
+        val legacyActive = params.enabled && !isMusifyAi && params.spatialMode != SpatialAudioMode.OFF
         firstAi.setMasterConfig(
-            enabled = params.enabled && params.aiIntensity > 0.01f,
+            enabled = legacyActive && params.aiIntensity > 0.01f,
             qualityTier = params.qualityTier,
             aiIntensity = params.aiIntensity,
             bassBias = params.bassAmount,
@@ -60,35 +90,46 @@ class MusifyMasterRack {
             normalizeLoudness = params.normalizeLoudness
         )
         secondAi.setMasterConfig(
-            enabled = params.enabled && params.aiIntensity > 0.01f,
+            enabled = legacyActive && params.aiIntensity > 0.01f,
             qualityTier = params.qualityTier,
             aiIntensity = params.aiIntensity,
             bassBias = params.bassAmount,
             vocalBias = params.vocalFocus,
             widthBias = params.width
         )
-        selectiveEq.setMode(params.spatialMode)
-        subBass.setParams(params.bassAmount, params.bassCutoffHz)
-        codecRestorer.setParams(params.exciterAmount, params.exciterCutoffHz, params.bitrateKbps)
-        transientPunch.setParams(params.transientPunch)
-        vocalFocus.setParams(params.vocalFocus)
-        spatialDome.setParams(params.width, params.bassMonoHz, params.ambience)
+        selectiveEq.setMode(if (isMusifyAi) SpatialAudioMode.OFF else params.spatialMode)
+        subBass.setParams(if (legacyActive) params.bassAmount else 0f, params.bassCutoffHz)
+        codecRestorer.setParams(if (legacyActive) params.exciterAmount else 0f, params.exciterCutoffHz, params.bitrateKbps)
+        transientPunch.setParams(if (legacyActive) params.transientPunch else 0f)
+        vocalFocus.setParams(if (legacyActive) params.vocalFocus else 0f)
+        spatialDome.setParams(
+            if (legacyActive) params.width else 1.0f,
+            params.bassMonoHz,
+            if (legacyActive) params.ambience else 0f
+        )
         multibandDynamics.setParams(
             thresholdDb = params.compThresholdDb,
-            ratio = params.compRatio,
+            ratio = if (legacyActive) params.compRatio else 1.0f,
             attackMs = params.compAttackMs,
             releaseMs = params.compReleaseMs,
-            makeupDb = params.compMakeupDb
+            makeupDb = if (legacyActive) params.compMakeupDb else 0f
         )
     }
 
     fun processPreEq(frame: DoubleArray) {
         hiResMaster.processStereo(frame)
+        if (activeSpatialMode == SpatialAudioMode.MUSIFY_AI) {
+            predictiveAiEq.processStereo(frame)
+            return
+        }
         firstAi.processStereo(frame)
         secondAi.processStereo(frame)
     }
 
     fun processPostEq(frame: DoubleArray) {
+        if (activeSpatialMode == SpatialAudioMode.MUSIFY_AI) {
+            return
+        }
         selectiveEq.processStereo(frame)
         subBass.processStereo(frame)
         codecRestorer.processStereo(frame)
