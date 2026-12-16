@@ -416,6 +416,7 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
 
         if (!showSplash && currentUser != null && !onboarding.completed) {
             OnboardingScreen(
+                vm = vm,
                 onComplete = { artists, styles ->
                     vm.completeOnboarding(artists, styles)
                 },
