@@ -212,7 +212,7 @@ object MusifyAudioEnhancer {
     private fun pushDsp() {
         applyLoudness()
         val fx = activeFx
-        val fxActive = fx.reverbMix > 0.01f || fx.orbital8D || fx.lofiWarmth > 0.01f
+        val fxActive = false
 
         if (activeMode == SpatialAudioMode.OFF && !fxActive) {
             processor.setParams(DspParams.BYPASS)
@@ -271,7 +271,7 @@ object MusifyAudioEnhancer {
         processor.setParams(params)
 
         val fxTag = if (fxActive) " • FX: ${fx.preset.label}" else ""
-        chainSummary = "AI Zero-EQ Studio • 32-bit Float • ${cal.type.displayLabel}$fxTag"
+        chainSummary = "Musify Dual-AI Zero-EQ • ${activeQuality.label} • ${cal.type.displayLabel}"
     }
 
     private fun studioProfileFor(mode: SpatialAudioMode, song: Song?): StudioProfile {
