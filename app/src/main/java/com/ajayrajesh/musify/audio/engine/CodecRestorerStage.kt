@@ -1,12 +1,13 @@
 package com.ajayrajesh.musify.audio.engine
 
+import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.tanh
 
 /**
- * Restores upper-harmonic air and sheen lost during YouTube M4A / Opus compression.
- * Uses asymmetric soft harmonic synthesis above the codec's roll-off frequency.
- *
- * The amount is smoothed (20 ms) and filter state is cleared when the stage wakes from "off".
+ * Upgraded Zero-EQ Adaptive Bandwidth & Harmonic Air Restorer.
+ * Synthesizes clean studio shimmer above codec roll-off with an automatic
+ * high-frequency harshness guard so cymbals and vocals stay silky on TWS.
  */
 class CodecRestorerStage : AudioStage {
 
@@ -16,22 +17,25 @@ class CodecRestorerStage : AudioStage {
     private var targetAmount: Double = 0.0
     private var amount: Double = 0.0
     private var smoothCoef: Double = 0.0
-    private var cutoffHz: Double = 6500.0
-    private var sampleRate: Int = 48000
+    private var cutoffHz: Double = 7200.0
+    private var sampleRate: Int = 48_000
     private var running: Boolean = false
 
+    private var hiEnv: Double = 0.0
+    private var hiAttCoef: Double = 0.0
+    private var hiRelCoef: Double = 0.0
+
     fun setParams(amount: Float, cutoffHz: Float, bitrateKbps: Int) {
-        // Automatically compensate slightly more on lower-bitrate YouTube streams
         val bitrateBoost = when {
-            bitrateKbps in 1..56 -> 1.35
-            bitrateKbps in 57..96 -> 1.18
+            bitrateKbps in 1..56 -> 1.32
+            bitrateKbps in 57..96 -> 1.16
             bitrateKbps in 97..136 -> 1.05
             else -> 1.0
         }
-        this.targetAmount = (amount.toDouble() * bitrateBoost).coerceIn(0.0, 1.2)
+        this.targetAmount = (amount.toDouble() * bitrateBoost).coerceIn(0.0, 1.35)
         val adaptiveCutoff = when {
-            bitrateKbps in 1..64 -> (cutoffHz.toDouble() - 1200.0).coerceAtLeast(3800.0)
-            else -> cutoffHz.toDouble().coerceIn(4200.0, 11000.0)
+            bitrateKbps in 1..64 -> (cutoffHz.toDouble() - 1000.0).coerceAtLeast(4200.0)
+            else -> cutoffHz.toDouble().coerceIn(4800.0, 11500.0)
         }
         if (adaptiveCutoff != this.cutoffHz) {
             this.cutoffHz = adaptiveCutoff
@@ -40,10 +44,13 @@ class CodecRestorerStage : AudioStage {
     }
 
     override fun configure(sampleRate: Int) {
-        this.sampleRate = sampleRate
-        smoothCoef = onePoleCoef(0.020, sampleRate)
-        highExtract.setHighPass(sampleRate, cutoffHz, 0.7071)
-        airPolish.setHighPass(sampleRate, (cutoffHz * 1.15).coerceAtMost(sampleRate * 0.42), 0.7071)
+        this.sampleRate = sampleRate.coerceAtLeast(ENGINE_MIN_SAMPLE_RATE)
+        val sr = this.sampleRate.toDouble()
+        smoothCoef = onePoleCoef(0.020, this.sampleRate)
+        highExtract.setHighPass(this.sampleRate, cutoffHz, 0.7071)
+        airPolish.setHighPass(this.sampleRate, (cutoffHz * 1.15).coerceAtMost(this.sampleRate * 0.42), 0.7071)
+        hiAttCoef = exp(-1.0 / (0.002 * sr))
+        hiRelCoef = exp(-1.0 / (0.045 * sr))
     }
 
     override fun processStereo(frame: DoubleArray) {
@@ -51,6 +58,7 @@ class CodecRestorerStage : AudioStage {
             if (running) {
                 running = false
                 amount = 0.0
+                hiEnv = 0.0
                 highExtract.reset()
                 airPolish.reset()
             }
@@ -60,20 +68,28 @@ class CodecRestorerStage : AudioStage {
             running = true
             highExtract.reset()
             airPolish.reset()
+            hiEnv = 0.0
         }
         amount = targetAmount + (amount - targetAmount) * smoothCoef
 
         val hiL = highExtract.processL(frame[0])
         val hiR = highExtract.processR(frame[1])
 
-        // Even + odd harmonic generation (warm studio air without harsh fizz)
-        val genL = tanh(hiL * 2.4 + hiL * hiL * 0.35) - hiL
-        val genR = tanh(hiR * 2.4 + hiR * hiR * 0.35) - hiR
+        val hiPeak = maxOf(abs(hiL), abs(hiR))
+        hiEnv = if (hiPeak > hiEnv) {
+            hiAttCoef * hiEnv + (1.0 - hiAttCoef) * hiPeak
+        } else {
+            hiRelCoef * hiEnv + (1.0 - hiRelCoef) * hiPeak
+        }
+        val guard = (1.0 - ((hiEnv - 0.14).coerceAtLeast(0.0) * 2.2)).coerceIn(0.45, 1.0)
+
+        val genL = tanh(hiL * 2.3 + hiL * hiL * 0.28) - hiL * 0.72
+        val genR = tanh(hiR * 2.3 + hiR * hiR * 0.28) - hiR * 0.72
 
         val cleanL = airPolish.processL(genL)
         val cleanR = airPolish.processR(genR)
 
-        val mix = amount * 0.34
+        val mix = amount * guard * 0.34
         frame[0] += cleanL * mix
         frame[1] += cleanR * mix
     }
@@ -81,6 +97,7 @@ class CodecRestorerStage : AudioStage {
     override fun reset() {
         highExtract.reset()
         airPolish.reset()
+        hiEnv = 0.0
         amount = 0.0
         running = false
     }
