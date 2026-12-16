@@ -4,7 +4,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlin.math.log10
 
 /**
  * Musify Neural Core v1.0 — Central Audio Intelligence & Diagnostics Orchestrator.
@@ -14,11 +13,8 @@ import kotlin.math.log10
  *  1. Honest Format Inspector: strictly separates Source Format, Decoded PCM,
  *     DSP Processing Format, and Media3 Output Format (16-bit PCM sink).
  *  2. Real-Time DSP Budget Guard: tracks per-buffer DSP time (us) & DSP budget
- *     utilization % (NOT device-wide CPU %), auto-engaging safe bypass on consecutive overruns.
- *  3. Loudness-Matched A/B Compare: measures smoothed Wet vs Dry RMS in the DSP processor
- *     and trims Original Audio to match Enhanced perceived loudness (clamped ±3.2 dB)
- *     so A/B listening tests aren't fooled by simple volume differences.
- *  4. Worker-Thread ML Model Adapter: ready for quantized LiteRT (.tflite) analyzers.
+ *     utilization %, auto-engaging safe bypass on consecutive overruns.
+ *  3. Worker-Thread ML Model Adapter: ready for quantized LiteRT (.tflite) analyzers.
  */
 object MusifyNeuralCore {
 
@@ -33,28 +29,18 @@ object MusifyNeuralCore {
         val outputSinkFormat: String = "16-bit PCM (Media3 AudioSink)",
         val outputRoute: String = "Default Output",
         val activeEngineSummary: String = "Musify Dual-AI",
-        val abCompareOriginal: Boolean = false,
-        val abGainMatchDb: Float = 0f,
         val avgProcessTimeUs: Long = 0L,
         val dspBudgetUtilizationPercent: Float = 0f,
         val underrunGuardsTriggered: Int = 0,
         val autoBypassActive: Boolean = false
     )
 
-    /**
-     * Optional background-thread ML inference runtime interface (e.g., Google LiteRT).
-     * Never invoked inside Media3's real-time audio buffer callback.
-     */
     fun interface OnDeviceModelRuntime {
         fun runtimeLabel(): String
     }
 
     private val _diagnostics = MutableStateFlow(AudioFormatDiagnostics())
     val diagnostics: StateFlow<AudioFormatDiagnostics> = _diagnostics.asStateFlow()
-
-    @Volatile
-    var abCompareOriginal: Boolean = false
-        private set
 
     @Volatile
     var autoBypassActive: Boolean = false
@@ -110,33 +96,22 @@ object MusifyNeuralCore {
         }
     }
 
-    fun setAbCompareOriginal(compareOriginal: Boolean) {
-        abCompareOriginal = compareOriginal
-        _diagnostics.update { it.copy(abCompareOriginal = compareOriginal) }
-    }
-
     fun clearAutoBypass() {
         consecutiveSlowBuffers = 0
         autoBypassActive = false
         _diagnostics.update { it.copy(autoBypassActive = false) }
     }
 
-    /**
-     * Lock-free telemetry recorder called from MusifyDspProcessor after each audio buffer.
-     * Throttles StateFlow updates to ~4 Hz so it adds near-zero allocation overhead.
-     */
     fun recordBufferMetrics(
         processNs: Long,
         frameCount: Int,
-        sampleRate: Int,
-        abGainMatchLinear: Double = 1.0
+        sampleRate: Int
     ) {
         if (frameCount <= 0 || sampleRate <= 0) return
         val processUs = processNs / 1000.0
         val budgetUs = (frameCount.toDouble() / sampleRate.toDouble()) * 1_000_000.0
         smoothedProcessUs = if (smoothedProcessUs == 0.0) processUs else (smoothedProcessUs * 0.85 + processUs * 0.15)
         val budgetPct = ((smoothedProcessUs / budgetUs.coerceAtLeast(1.0)) * 100.0).toFloat().coerceIn(0f, 100f)
-        val matchDb = (20.0 * log10(abGainMatchLinear.coerceIn(0.5, 2.0))).toFloat()
 
         if (processUs > budgetUs * 0.85) {
             consecutiveSlowBuffers++
@@ -160,7 +135,6 @@ object MusifyNeuralCore {
                 it.copy(
                     avgProcessTimeUs = smoothedProcessUs.toLong(),
                     dspBudgetUtilizationPercent = budgetPct,
-                    abGainMatchDb = matchDb,
                     autoBypassActive = autoBypassActive
                 )
             }
