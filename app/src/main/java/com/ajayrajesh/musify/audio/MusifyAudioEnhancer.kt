@@ -217,7 +217,7 @@ object MusifyAudioEnhancer {
 
         if (activeMode == SpatialAudioMode.OFF && !fxActive) {
             processor.setParams(DspParams.BYPASS)
-            chainSummary = "Studio Flat (Direct Pass-Through) • ${hardwareCalibration.type.displayLabel}"
+            chainSummary = "Studio Quality • Original Track Audio"
             MusifyNeuralCore.updateOutputAndSummary(hardwareCalibration.type.displayLabel, chainSummary)
             return
         }
@@ -269,7 +269,8 @@ object MusifyAudioEnhancer {
             fxLofiWarmth = fx.lofiWarmth,
             aiIntensity = finalAiDrive,
             normalizeLoudness = normalizeVolume,
-            qualityTier = activeQuality
+            qualityTier = activeQuality,
+            spatialMode = activeMode
         )
         processor.setParams(params)
 
