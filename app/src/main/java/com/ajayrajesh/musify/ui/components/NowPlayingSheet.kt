@@ -61,6 +61,7 @@ import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.ajayrajesh.musify.audio.MusifyAudioEnhancer
+import com.ajayrajesh.musify.audio.core.MusifyNeuralCore
 import com.ajayrajesh.musify.model.AudioFxPreset
 import com.ajayrajesh.musify.model.LyricLine
 import com.ajayrajesh.musify.model.LyricsData
@@ -98,6 +99,7 @@ fun NowPlayingSheet(
     val prefs by vm.settings.collectAsState()
     val aiUpcomingMode by vm.aiUpcomingMode.collectAsState()
     val liveOutputLabel by MusifyAudioEnhancer.activeOutputLabel.collectAsState()
+    val neuralDiag by MusifyNeuralCore.diagnostics.collectAsState()
 
     val track = state.currentSong ?: return
     val isSaved = savedSongs.any { it.id == track.id }
@@ -490,6 +492,34 @@ IconButton(onClick = { vm.toggleAiUpcomingMode() }) {
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Auto-Detected Output: $audioRoute", color = MusifyEmerald, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.White.copy(alpha = 0.05f))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("A/B Compare: Original Audio", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text(
+                                if (neuralDiag.abCompareOriginal) "Original (Loudness-Matched ${String.format(Locale.US, "%+.1f dB", neuralDiag.abGainMatchDb)})" else "Listening to Musify Dual-AI Zero-EQ",
+                                color = MusifyTextMuted,
+                                fontSize = 11.sp
+                            )
+                        }
+                        Switch(
+                            checked = neuralDiag.abCompareOriginal,
+                            onCheckedChange = { vm.toggleAbCompareOriginal(it) },
+                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = MusifyAccent)
+                        )
+                    }
+                    Text(
+                        "Source: ${neuralDiag.sourceCodec} (${if (neuralDiag.sourceBitrateKbps > 0) "${neuralDiag.sourceBitrateKbps} kbps" else "Auto"}) • DSP: ${neuralDiag.decodedSampleRateHz / 1000} kHz • ${neuralDiag.avgProcessTimeUs} µs (${String.format(Locale.US, "%.1f", neuralDiag.dspBudgetUtilizationPercent)}% DSP Budget)",
+                        color = MusifyTextMuted,
+                        fontSize = 10.sp
+                    )
                     SpatialAudioMode.entries.forEach { mode ->
                         val active = prefs.spatialAudioMode == mode
                         Column(
@@ -526,7 +556,11 @@ IconButton(onClick = { vm.toggleAiUpcomingMode() }) {
                     MetadataLine("Label", c?.label ?: "Musify")
                     MetadataLine("Released", c?.releaseDate ?: "Unknown")
                     HorizontalDivider(color = Color.White.copy(0.1f))
-                    MetadataLine("Audio Pipeline", "${c?.audioCodec ?: "FLAC"} • ${c?.bitrateKbps ?: 160} kbps • ${prefs.spatialAudioMode.shortBadge}")
+                    MetadataLine("Source Format", "${neuralDiag.sourceCodec} • ${if (neuralDiag.sourceBitrateKbps > 0) "${neuralDiag.sourceBitrateKbps} kbps" else "Variable"} (${neuralDiag.sourceFormatNote})")
+                    MetadataLine("Decoded PCM", "${neuralDiag.decodedSampleRateHz} Hz • ${neuralDiag.decodedChannels}ch • ${neuralDiag.decodedBitDepth}")
+                    MetadataLine("Processing", "${neuralDiag.processingFormat} • ${prefs.spatialAudioMode.shortBadge}")
+                    MetadataLine("Output Sink", "${neuralDiag.outputRoute} • ${neuralDiag.outputSinkFormat}")
+                    MetadataLine("DSP Timing", "${neuralDiag.avgProcessTimeUs} µs/buf • ${String.format(Locale.US, "%.1f", neuralDiag.dspBudgetUtilizationPercent)}% DSP Budget")
                 }
             },
             confirmButton = { TextButton(onClick = { modal = NowPlayingModal.NONE }) { Text("Close", color = MusifyAccent) } }
