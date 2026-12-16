@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.audiofx.LoudnessEnhancer
 import com.ajayrajesh.musify.audio.engine.Flac22Bit441kHzConverter
 import com.ajayrajesh.musify.audio.engine.HardwareCalibration
+import com.ajayrajesh.musify.audio.core.MusifyNeuralCore
 import com.ajayrajesh.musify.audio.engine.OutputHardwareOptimizer
 import com.ajayrajesh.musify.audio.engine.OutputHardwareType
 import com.ajayrajesh.musify.model.AudioFxState
@@ -216,7 +217,8 @@ object MusifyAudioEnhancer {
 
         if (activeMode == SpatialAudioMode.OFF && !fxActive) {
             processor.setParams(DspParams.BYPASS)
-            chainSummary = "Studio Flat (32-bit Float Bypass) • ${hardwareCalibration.type.displayLabel}"
+            chainSummary = "Studio Flat (Direct Pass-Through) • ${hardwareCalibration.type.displayLabel}"
+            MusifyNeuralCore.updateOutputAndSummary(hardwareCalibration.type.displayLabel, chainSummary)
             return
         }
 
@@ -272,6 +274,7 @@ object MusifyAudioEnhancer {
 
         val fxTag = if (fxActive) " • FX: ${fx.preset.label}" else ""
         chainSummary = "Musify Dual-AI Zero-EQ • ${activeQuality.label} • ${cal.type.displayLabel}"
+        MusifyNeuralCore.updateOutputAndSummary(cal.type.displayLabel, chainSummary)
     }
 
     private fun studioProfileFor(mode: SpatialAudioMode, song: Song?): StudioProfile {
