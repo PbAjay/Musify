@@ -141,6 +141,7 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
     var showMiniSettings by remember { mutableStateOf(false) }
     var showDevNotifs by remember { mutableStateOf(false) }
     val currentUser by vm.currentUser.collectAsState()
+    val savedAccountCount by vm.savedAccountCount.collectAsState()
     val devNotifs by vm.devNotifications.collectAsState()
     var isVaultUnlocked by remember { mutableStateOf(!vm.hasVaultPin()) }
 
@@ -408,9 +409,11 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
 
         if (!showSplash && currentUser == null) {
             AuthScreen(
+                savedAccountCount = savedAccountCount,
                 onLogin = { u, p -> vm.loginWithUsername(u, p) },
                 onSignUp = { u, p, d, n -> vm.signUpWithUsername(u, p, d, n) },
-                onRecoverWithDob = { u, d, np -> vm.recoverPasswordWithDob(u, d, np) }
+                onRecoverWithDob = { u, d, np -> vm.recoverPasswordWithDob(u, d, np) },
+                onRestoreFromBackupUri = { uri -> vm.restoreAccountBackupFromUri(uri) }
             )
         }
 
