@@ -60,7 +60,10 @@ class MusifyMasterRack {
         secondAi.setMasterConfig(
             enabled = params.enabled && params.aiIntensity > 0.01f,
             qualityTier = params.qualityTier,
-            aiIntensity = params.aiIntensity
+            aiIntensity = params.aiIntensity,
+            bassBias = params.bassAmount,
+            vocalBias = params.vocalFocus,
+            widthBias = params.width
         )
         subBass.setParams(params.bassAmount, params.bassCutoffHz)
         codecRestorer.setParams(params.exciterAmount, params.exciterCutoffHz, params.bitrateKbps)
