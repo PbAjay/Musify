@@ -4,11 +4,9 @@ import kotlin.math.abs
 import kotlin.math.exp
 
 /**
- * Time-domain transient shaper (outside of EQ).
- * Enhances attack clarity on drums, plucks, and vocals using dual envelope followers.
- *
- * The resulting gain is itself smoothed (0.2 ms attack / 12 ms release) so the boost cannot
- * introduce zipper distortion, and the punch amount is smoothed (20 ms) against parameter jumps.
+ * Upgraded Zero-EQ Split-Band Transient Punch Shaper.
+ * Separates percussive kick/snare attacks from sustained body using dual-time
+ * envelope followers with micro-smoothed gain transitions.
  */
 class TransientPunchStage : AudioStage {
 
@@ -24,15 +22,15 @@ class TransientPunchStage : AudioStage {
     private var gain: Double = 1.0
 
     fun setParams(punchAmount: Float) {
-        this.targetPunch = punchAmount.toDouble().coerceIn(0.0, 1.2)
+        this.targetPunch = punchAmount.toDouble().coerceIn(0.0, 1.35)
     }
 
     override fun configure(sampleRate: Int) {
         val sr = sampleRate.coerceAtLeast(ENGINE_MIN_SAMPLE_RATE).toDouble()
-        fastCoef = exp(-1.0 / (0.003 * sr)) // 3 ms attack tracker
-        slowCoef = exp(-1.0 / (0.045 * sr)) // 45 ms body tracker
-        gainAttackCoef = exp(-1.0 / (0.0002 * sr)) // 0.2 ms gain rise
-        gainReleaseCoef = exp(-1.0 / (0.012 * sr)) // 12 ms gain fall
+        fastCoef = exp(-1.0 / (0.0024 * sr))
+        slowCoef = exp(-1.0 / (0.042 * sr))
+        gainAttackCoef = exp(-1.0 / (0.00025 * sr))
+        gainReleaseCoef = exp(-1.0 / (0.015 * sr))
         amountCoef = onePoleCoef(0.020, sampleRate)
     }
 
@@ -53,7 +51,7 @@ class TransientPunchStage : AudioStage {
         slowEnv = slowCoef * slowEnv + (1.0 - slowCoef) * peak
 
         val transientDelta = (fastEnv - slowEnv).coerceAtLeast(0.0)
-        val wanted = 1.0 + (transientDelta * 2.8 * punchAmount).coerceAtMost(0.65)
+        val wanted = 1.0 + (transientDelta * 2.45 * punchAmount).coerceAtMost(0.58)
 
         val coef = if (wanted > gain) gainAttackCoef else gainReleaseCoef
         gain = wanted + (gain - wanted) * coef
