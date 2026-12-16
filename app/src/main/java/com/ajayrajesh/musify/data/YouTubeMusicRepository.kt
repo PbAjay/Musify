@@ -4,6 +4,7 @@ import com.ajayrajesh.musify.model.AudioQuality
 import com.ajayrajesh.musify.model.ResolvedAudio
 import com.ajayrajesh.musify.model.Song
 import com.ajayrajesh.musify.model.TrackCredits
+import com.ajayrajesh.musify.model.upgradeArtworkUrl
 import com.ajayrajesh.musify.security.MusifyStreamHeaderRegistry
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
@@ -158,10 +159,11 @@ class YouTubeMusicRepository {
                     val snippet = obj.getAsJsonObject("snippet") ?: return@mapNotNull null
                     val title = snippet.get("title")?.asString ?: "Unknown Track"
                     val channel = cleanArtistName(snippet.get("channelTitle")?.asString ?: "Unknown Artist")
-                    val thumb = snippet.getAsJsonObject("thumbnails")
-                        ?.getAsJsonObject("high")
-                        ?.get("url")?.asString
-                        ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+                    val thumbsObj = snippet.getAsJsonObject("thumbnails")
+                    val rawThumb = listOf("maxres", "standard", "high")
+                        .firstNotNullOfOrNull { k -> thumbsObj?.getAsJsonObject(k)?.get("url")?.asString?.takeIf { it.isNotBlank() } }
+                        ?: "https://i.ytimg.com/vi/$videoId/sddefault.jpg"
+                    val thumb = upgradeArtworkUrl(rawThumb, 1200)
                     Song(
                         id = videoId,
                         title = cleanTrackTitle(title),
@@ -266,7 +268,7 @@ class YouTubeMusicRepository {
                         ?: return@runCatching null
                     if (results.size() == 0) return@runCatching null
                     val rawArt = results[0].asJsonObject.get("artworkUrl100")?.asString.orEmpty()
-                    rawArt.replace("100x100bb", "600x600bb").takeIf { it.isNotBlank() }
+                    rawArt.replace("100x100bb", "1000x1000bb").takeIf { it.isNotBlank() }
                 }
             }.getOrNull()
         }
@@ -391,9 +393,20 @@ class YouTubeMusicRepository {
         }
         if (list.isEmpty()) return null
         if (verifyHttpOk) {
-            val ok = list.filter { isStreamPlayableHttp(it) }
-            if (ok.isEmpty()) return null
-            list = ok
+            // Check highest-priority streams first and stop as soon as 2 are confirmed HTTP 206/200
+            val prioritized = list.sortedWith(
+                compareByDescending<CandidateStream> { it.isProgressive }
+                    .thenByDescending { it.bitrateKbps }
+            )
+            val verified = mutableListOf<CandidateStream>()
+            for (cand in prioritized.take(5)) {
+                if (isStreamPlayableHttp(cand)) {
+                    verified.add(cand)
+                    if (verified.size >= 2) break
+                }
+            }
+            if (verified.isEmpty()) return null
+            list = verified
         }
         list.forEach { MusifyStreamHeaderRegistry.register(it.url, it.userAgent) }
         return StreamBundle(
@@ -424,36 +437,24 @@ class YouTubeMusicRepository {
     ): StreamBundle? {
         val cleanId = extractVideoId(song.youtubeUrl) ?: song.id.takeIf { it.length == 11 }
 
-        if (verifyHttpOk && !cleanId.isNullOrBlank()) {
-            val fastInnertube = filterPlayableStreams(fetchBundleViaInnertube(cleanId, song), excludeUrl, true)
+        // Layer 1: Direct Innertube (ANDROID_VR / IOS / ANDROID_TESTSUITE) — fast & avoids 403 on topic/LoFi tracks
+        if (!cleanId.isNullOrBlank()) {
+            val fastInnertube = filterPlayableStreams(fetchBundleViaInnertube(cleanId, song), excludeUrl, verifyHttpOk = true)
             if (fastInnertube != null) {
                 cacheBundle(song.id, fastInnertube)
                 return fastInnertube
             }
         }
 
-        val direct = filterPlayableStreams(fetchBundleViaNewPipe(song), excludeUrl, verifyHttpOk)
+        // Layer 2: NewPipe extraction with live HTTP 206/200 verification
+        val direct = filterPlayableStreams(fetchBundleViaNewPipe(song), excludeUrl, verifyHttpOk = true)
         if (direct != null) {
             cacheBundle(song.id, direct)
             return direct
         }
 
-        if (!cleanId.isNullOrBlank()) {
-            val innertube = filterPlayableStreams(fetchBundleViaInnertube(cleanId, song), excludeUrl, verifyHttpOk)
-            if (innertube != null) {
-                cacheBundle(song.id, innertube)
-                return innertube
-            }
-        }
-
-        delay(200L)
-        val retryDirect = filterPlayableStreams(fetchBundleViaNewPipe(song), excludeUrl, verifyHttpOk)
-        if (retryDirect != null) {
-            cacheBundle(song.id, retryDirect)
-            return retryDirect
-        }
-
-        val rescued = filterPlayableStreams(rescueUnplayableSongViaMirror(song, cleanId), excludeUrl, true)
+        // Layer 3: Automatic Mirror Video-ID Rescue (verified playable mirror for the exact same song)
+        val rescued = rescueUnplayableSongViaMirror(song, cleanId, excludeUrl)
         if (rescued != null) {
             cacheBundle(song.id, rescued)
             return rescued
@@ -495,9 +496,15 @@ class YouTubeMusicRepository {
                 .take(40)
                 .map { it.toSong(song.artist) }
 
-            val bestThumb = song.thumbnailUrl.takeIf { it.isNotBlank() }
-                ?: info.thumbnails.lastOrNull()?.url?.takeIf { it.isNotBlank() }
-                ?: "https://i.ytimg.com/vi/${song.id}/hqdefault.jpg"
+            val upgradedSongThumb = upgradeArtworkUrl(song.thumbnailUrl, 1200)
+            val streamBestThumb = pickBestThumbnailUrl(info.thumbnails, song.id)
+            val bestThumb = when {
+                upgradedSongThumb.contains("googleusercontent.com", ignoreCase = true) -> upgradedSongThumb
+                streamBestThumb.contains("googleusercontent.com", ignoreCase = true) -> streamBestThumb
+                streamBestThumb.isNotBlank() -> streamBestThumb
+                upgradedSongThumb.isNotBlank() -> upgradedSongThumb
+                else -> "https://i.ytimg.com/vi/${song.id}/sddefault.jpg"
+            }
 
             val enriched = song.copy(
                 title = song.title.ifBlank { cleanTrackTitle(info.name ?: "Track") },
@@ -523,23 +530,28 @@ class YouTubeMusicRepository {
     private fun fetchBundleViaInnertube(videoId: String, originalSong: Song): StreamBundle? {
         val clients = listOf(
             Triple(
-                "IOS",
-                "20.10.4",
-                "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
-            ),
-            Triple(
                 "ANDROID_VR",
                 "1.60.19",
                 "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
             ),
             Triple(
-                "WEB_EMBEDDED_PLAYER",
-                "1.20260101.00.00",
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:131.0) Gecko/20100101 Firefox/131.0"
+                "IOS",
+                "20.10.4",
+                "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+            ),
+            Triple(
+                "ANDROID_TESTSUITE",
+                "1.9",
+                "com.google.android.youtube/19.29.37 (Linux; U; Android 14) gzip"
             ),
             Triple(
                 "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
                 "2.0",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:131.0) Gecko/20100101 Firefox/131.0"
+            ),
+            Triple(
+                "WEB_EMBEDDED_PLAYER",
+                "1.20260101.00.00",
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:131.0) Gecko/20100101 Firefox/131.0"
             )
         )
@@ -683,7 +695,7 @@ class YouTubeMusicRepository {
         }
     }
 
-    private suspend fun rescueUnplayableSongViaMirror(song: Song, brokenVideoId: String?): StreamBundle? {
+    private suspend fun rescueUnplayableSongViaMirror(song: Song, brokenVideoId: String?, excludeUrl: String? = null): StreamBundle? {
         val cleanTitle = cleanTrackTitle(song.title)
             .replace(Regex("\\([^)]*\\)|\\[[^]]*]"), " ")
             .replace(Regex("\\s+"), " ")
@@ -725,11 +737,11 @@ class YouTubeMusicRepository {
                 seenMirrorIds.add(mirror.id)
                 val mirrorUrl = "https://www.youtube.com/watch?v=${mirror.id}"
 
-                val np = fetchBundleViaNewPipe(song, overrideUrl = mirrorUrl)
-                if (np != null) return np
-
-                val itube = fetchBundleViaInnertube(mirror.id, song)
+                val itube = filterPlayableStreams(fetchBundleViaInnertube(mirror.id, song), excludeUrl, verifyHttpOk = true)
                 if (itube != null) return itube
+
+                val np = filterPlayableStreams(fetchBundleViaNewPipe(song, overrideUrl = mirrorUrl), excludeUrl, verifyHttpOk = true)
+                if (np != null) return np
             }
         }
         return null
@@ -775,8 +787,7 @@ class YouTubeMusicRepository {
                 title = cleanTrackTitle(info.name ?: "Musify Audio"),
                 artist = cleanArtistName(info.uploaderName ?: "Unknown Artist"),
                 durationSec = info.duration,
-                thumbnailUrl = info.thumbnails.lastOrNull()?.url
-                    ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+                thumbnailUrl = pickBestThumbnailUrl(info.thumbnails, videoId),
                 youtubeUrl = info.url,
                 tags = extractTags(info.name ?: "", info.uploaderName ?: "", "")
             )
@@ -903,10 +914,24 @@ class YouTubeMusicRepository {
         )
     }
 
+    private fun pickBestThumbnailUrl(thumbnails: List<Image>, videoId: String): String {
+        val valid = thumbnails.filter { !it.url.isNullOrBlank() }
+        val googleArt = valid
+            .filter { it.url.contains("googleusercontent.com", ignoreCase = true) }
+            .maxByOrNull { it.width.coerceAtLeast(0) * it.height.coerceAtLeast(0) }
+        if (googleArt != null) {
+            return upgradeArtworkUrl(googleArt.url, 1200)
+        }
+        val largest = valid.maxByOrNull { it.width.coerceAtLeast(0) * it.height.coerceAtLeast(0) }
+            ?: valid.lastOrNull()
+        val raw = largest?.url?.takeIf { it.isNotBlank() }
+            ?: "https://i.ytimg.com/vi/$videoId/sddefault.jpg"
+        return upgradeArtworkUrl(raw, 1200)
+    }
+
     private fun StreamInfoItem.toSong(contextQuery: String): Song {
         val videoId = extractVideoId(url) ?: url.hashCode().toString()
-        val thumb = thumbnails.lastOrNull()?.url?.takeIf { it.isNotBlank() }
-            ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+        val thumb = pickBestThumbnailUrl(thumbnails, videoId)
         val cleanArtist = cleanArtistName(uploaderName ?: "Unknown Artist")
         val cleanTitle = cleanTrackTitle(name ?: "Untitled Track")
         return Song(
