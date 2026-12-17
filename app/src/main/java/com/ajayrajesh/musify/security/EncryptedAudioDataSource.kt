@@ -295,12 +295,24 @@ Long {
             val chosen: DataSource = if (uri.scheme.equals(SCHEME_MSFY, ignoreCase = true)) {
                 encryptedSource
             } else {
-                val ua = MusifyStreamHeaderRegistry.userAgentFor(uri.toString())
+                val urlStr = uri.toString()
+                val ua = MusifyStreamHeaderRegistry.userAgentFor(urlStr)
+                val headers = buildMap<String, String> {
+                    if (urlStr.contains("googlevideo.com", ignoreCase = true)) {
+                        put("Accept", "*/*")
+                        put("Accept-Language", "en-US,en;q=0.9")
+                        if (ua.contains("Mozilla", ignoreCase = true)) {
+                            put("Origin", "https://music.youtube.com")
+                            put("Referer", "https://music.youtube.com/")
+                        }
+                    }
+                }
                 val httpFactory = DefaultHttpDataSource.Factory()
                     .setUserAgent(ua)
+                    .setDefaultRequestProperties(headers)
                     .setAllowCrossProtocolRedirects(true)
-                    .setConnectTimeoutMs(15_000)
-                    .setReadTimeoutMs(20_000)
+                    .setConnectTimeoutMs(12_000)
+                    .setReadTimeoutMs(18_000)
                 val ds = DefaultDataSource.Factory(appContext, httpFactory).createDataSource()
                 transferListeners.forEach { ds.addTransferListener(it) }
                 ds
