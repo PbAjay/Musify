@@ -5,6 +5,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import androidx.annotation.RequiresApi
 import android.os.Environment
 import android.provider.MediaStore
 import com.ajayrajesh.musify.model.UserAccount
@@ -285,6 +286,7 @@ class ExternalAccountBackup(private val context: Context) {
         }.getOrNull()
     }
 
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun writeViaMediaStore(bytes: ByteArray): Boolean {
         val resolver = context.contentResolver
         val collection = MediaStore.Files.getContentUri("external")
@@ -322,6 +324,7 @@ class ExternalAccountBackup(private val context: Context) {
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun findOwnedBackupUri(collection: Uri): Uri? {
         val resolver = context.contentResolver
         val projection = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME)
@@ -340,6 +343,7 @@ class ExternalAccountBackup(private val context: Context) {
         }.getOrNull()
     }
 
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun readAllViaMediaStore(passphrase: String?): List<ExternalBackupEnvelope> {
         val resolver = context.contentResolver
         val collection = MediaStore.Files.getContentUri("external")
