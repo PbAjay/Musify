@@ -1,5 +1,6 @@
 package com.ajayrajesh.musify.model
 
+import com.ajayrajesh.musify.audio.reconstruction.ReconstructionQualityLevel
 import java.util.UUID
 
 data class Song(
@@ -207,7 +208,8 @@ data class UserSettings(
     val enhancerLevel: EnhancerLevel = EnhancerLevel.X10000,
     val crossfadeSeconds: Int = 3,
     val encryptedVaultDownloads: Boolean = true,
-    val vaultPinHash: String = ""
+    val vaultPinHash: String = "",
+    val reconstructionQuality: ReconstructionQualityLevel = ReconstructionQualityLevel.BEST_AVAILABLE_LOSSLESS
 )
 
 data class PlayerUiState(
