@@ -144,11 +144,11 @@ class MusifyAiRestorationEngine : AudioStage {
             AudioQuality.LOSSLESS_DAC -> 8_000.0
         }
         liveTierLabel = when (qualityTier) {
-            AudioQuality.LOW -> "Low-Bitrate Rescue"
-            AudioQuality.NORMAL -> "Medium Codec Repair"
-            AudioQuality.HIGH, AudioQuality.AUTO -> "High Studio Clarity"
-            AudioQuality.VERY_HIGH -> "Very High Master"
-            AudioQuality.LOSSLESS_DAC -> "Lossless Studio Master"
+            AudioQuality.LOW -> "Low-Bitrate Adaptive"
+            AudioQuality.NORMAL -> "Balanced Adaptive"
+            AudioQuality.HIGH, AudioQuality.AUTO -> "Detailed Adaptive"
+            AudioQuality.VERY_HIGH -> "Studio Pro Adaptive"
+            AudioQuality.LOSSLESS_DAC -> "Reference Adaptive"
         }
         if (tierChanged || abs(newCutoff - dynCodecCutoffHz) > 50.0) {
             dynCodecCutoffHz = newCutoff
@@ -340,7 +340,10 @@ class MusifyAiRestorationEngine : AudioStage {
                 vocalRatio = vocalRatio,
                 crestFactor = crest,
                 stereoCorrelation = correlation,
-                rmsLevel = rmsFull
+                rmsLevel = rmsFull,
+                firstAiSubDrive = dynSubDrive,
+                firstAiAirDrive = dynAirDrive,
+                firstAiPunchDrive = dynPunchDrive
             )
         )
 
