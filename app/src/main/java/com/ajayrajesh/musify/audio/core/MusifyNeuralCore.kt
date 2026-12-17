@@ -6,17 +6,23 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 /**
- * Musify Neural Core v1.0 — Central Audio Intelligence & Diagnostics Orchestrator.
+ * Musify Neural Core v1.5 — Central Audio Diagnostics, Format Honesty & Model Runtime Manager.
  *
- * Sits cleanly above Musify's 64-bit Zero-EQ Dual-AI DSP rack without duplicating
- * playback pipelines:
- *  1. Honest Format Inspector: strictly separates Source Format, Decoded PCM,
- *     DSP Processing Format, and Media3 Output Format (16-bit PCM sink).
- *  2. Real-Time DSP Budget Guard: tracks per-buffer DSP time (us) & DSP budget
- *     utilization %, auto-engaging safe bypass on consecutive overruns.
- *  3. Worker-Thread ML Model Adapter: ready for quantized LiteRT (.tflite) analyzers.
+ * Strictly distinguishes:
+ *  - Source Format (codec & bitrate of stream/file)
+ *  - Decoded PCM Format (sample rate, channels, input PCM depth)
+ *  - Internal DSP Format (64-bit floating-point adaptive DSP)
+ *  - Actual Media3 Output Sink Format (16-bit PCM unless true 24-bit path is verified)
+ *  - Honest Engine Status ("Studio Quality (Bypass)", "Adaptive DSP Engine", or "Neural + DSP Engine"
+ *    ONLY when a verified LiteRT `.tflite` restoration model is loaded and active).
  */
 object MusifyNeuralCore {
+
+    enum class EngineModeStatus(val label: String) {
+        BYPASS("Studio Quality (Direct Bypass)"),
+        ADAPTIVE_DSP("Adaptive DSP Engine"),
+        NEURAL_AND_DSP("Neural + DSP Engine")
+    }
 
     data class AudioFormatDiagnostics(
         val sourceCodec: String = "Unknown",
@@ -25,18 +31,21 @@ object MusifyNeuralCore {
         val decodedSampleRateHz: Int = 48_000,
         val decodedChannels: Int = 2,
         val decodedBitDepth: String = "16-bit PCM",
-        val processingFormat: String = "64-bit Float Internal • Zero-EQ",
+        val processingFormat: String = "64-bit Float Internal DSP",
         val outputSinkFormat: String = "16-bit PCM (Media3 AudioSink)",
         val outputRoute: String = "Default Output",
-        val activeEngineSummary: String = "Musify Dual-AI",
+        val engineStatus: EngineModeStatus = EngineModeStatus.ADAPTIVE_DSP,
+        val activeEngineSummary: String = "Adaptive DSP Engine",
+        val neuralModelLabel: String = "No neural model loaded (LiteRT ready)",
         val avgProcessTimeUs: Long = 0L,
         val dspBudgetUtilizationPercent: Float = 0f,
         val underrunGuardsTriggered: Int = 0,
         val autoBypassActive: Boolean = false
     )
 
-    fun interface OnDeviceModelRuntime {
+    interface OnDeviceModelRuntime {
         fun runtimeLabel(): String
+        fun isReadyForInference(): Boolean = false
     }
 
     private val _diagnostics = MutableStateFlow(AudioFormatDiagnostics())
@@ -48,10 +57,28 @@ object MusifyNeuralCore {
 
     @Volatile
     var activeModelRuntime: OnDeviceModelRuntime? = null
+        private set
 
     private var consecutiveSlowBuffers: Int = 0
     private var smoothedProcessUs: Double = 0.0
     private var lastPublishNs: Long = 0L
+
+    fun registerModelRuntime(runtime: OnDeviceModelRuntime?) {
+        activeModelRuntime = runtime
+        val ready = runtime?.isReadyForInference() == true
+        _diagnostics.update {
+            it.copy(
+                neuralModelLabel = if (ready) runtime!!.runtimeLabel() else "No neural model loaded (LiteRT ready)",
+                engineStatus = when {
+                    it.engineStatus == EngineModeStatus.BYPASS -> EngineModeStatus.BYPASS
+                    ready -> EngineModeStatus.NEURAL_AND_DSP
+                    else -> EngineModeStatus.ADAPTIVE_DSP
+                }
+            )
+        }
+    }
+
+    fun isNeuralModelActive(): Boolean = activeModelRuntime?.isReadyForInference() == true
 
     fun updateSourceFormat(
         codec: String,
@@ -63,9 +90,9 @@ object MusifyNeuralCore {
             cleanCodec.contains("WAV", ignoreCase = true) ||
             cleanCodec.contains("ALAC", ignoreCase = true)
         val note = when {
-            isLosslessCodec -> "Native Lossless"
-            isOfflineVault -> "Offline Cached ($cleanCodec)"
-            else -> "Compressed Stream (Zero-EQ DSP)"
+            isLosslessCodec -> "Lossless Source (16-bit Media3 Sink)"
+            isOfflineVault -> "Offline Vault ($cleanCodec)"
+            else -> "Compressed Stream ($cleanCodec)"
         }
         _diagnostics.update {
             it.copy(
@@ -87,10 +114,20 @@ object MusifyNeuralCore {
         }
     }
 
-    fun updateOutputAndSummary(outputRoute: String, summary: String) {
+    fun updateOutputAndSummary(
+        outputRoute: String,
+        summary: String,
+        isBypass: Boolean = false
+    ) {
+        val status = when {
+            isBypass -> EngineModeStatus.BYPASS
+            isNeuralModelActive() -> EngineModeStatus.NEURAL_AND_DSP
+            else -> EngineModeStatus.ADAPTIVE_DSP
+        }
         _diagnostics.update {
             it.copy(
                 outputRoute = outputRoute.ifBlank { "Device Output" },
+                engineStatus = status,
                 activeEngineSummary = summary
             )
         }
