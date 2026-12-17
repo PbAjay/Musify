@@ -192,7 +192,7 @@ class SongAudioDownloader(
             }
 
             // Atomic replacement so a failed commit never destroys a previously valid download
-            val backupPrev = File(vaultDir, "$opaqueName.prev")
+            val backupPrev = File(storeDir, "$opaqueName.prev")
             if (backupPrev.exists()) backupPrev.delete()
             val hadExisting = outFile.exists()
             if (hadExisting) {
