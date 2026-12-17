@@ -1,6 +1,7 @@
 
 package com.ajayrajesh.musify.ai
 
+import com.ajayrajesh.musify.data.YouTubeMetadataNormalizer
 import com.ajayrajesh.musify.model.ArtistSeed
 import com.ajayrajesh.musify.model.DetectedEmotion
 import com.ajayrajesh.musify.model.ListeningRecord
@@ -27,22 +28,22 @@ class TasteEngine {
         MORNING(
             "Morning Boost",
             setOf("melody", "acoustic", "fresh", "pop", "devotional", "classical", "feel good", "piano", "flute", "calm"),
-            "Fresh Morning Melody Hit Songs Mix"
+            "Fresh Morning Melody Hit Songs"
         ),
         AFTERNOON(
             "Afternoon Groove",
             setOf("pop", "hits", "trending", "mass", "kuthu", "dance", "hip hop", "workout", "high energy"),
-            "Trending Hit Songs Official Audio Mix"
+            "Trending Hit Songs"
         ),
         EVENING(
             "Evening Drive",
             setOf("romantic", "melody", "indie", "r&b", "rock", "malayalam", "tamil", "hindi", "guitar", "emotional"),
-            "Soulful Evening Drive Songs Mix"
+            "Soulful Evening Drive Songs"
         ),
         LATE_NIGHT(
             "Late Night Vibes",
             setOf("lofi", "lo-fi", "chill", "sad", "melody", "acoustic", "ambient", "slowed", "anime", "piano", "emotional"),
-            "Late Night Chill Lo-Fi Melody Songs Mix"
+            "Late Night Chill Lo-Fi Melody Songs"
         )
     }
 
@@ -283,7 +284,7 @@ class TasteEngine {
         likedSongs: List<Song>,
         onboarding: OnboardingPreferences = OnboardingPreferences(),
         nowMs: Long = System.currentTimeMillis(),
-        maxConsecutiveSameArtist: Int = 2,
+        maxConsecutiveSameArtist: Int = 1,
         recentExclusionCount: Int = 30
     ): List<RecommendationResult> {
         if (candidates.isEmpty()) return emptyList()
@@ -410,27 +411,44 @@ class TasteEngine {
             }
             .sortedByDescending { it.totalScore }
 
-        // True greedy diversity pass: always selects the highest-scoring eligible track
-        // that respects maxConsecutiveSameArtist across the ENTIRE returned queue.
-        // Only if zero non-violating artists remain in the entire candidate pool does it stop adding repeats.
+        // Two-pass greedy diversity scheduler:
+        // Enforces maxConsecutiveSameArtist AND caps any single artist to max 2 appearances
+        // within the first 12 upcoming tracks so one artist/director never dominates Up Next.
         val remaining = scored.toMutableList()
         val diversified = mutableListOf<RecommendationResult>()
+        val artistTotalCounts = mutableMapOf<String, Int>()
         var lastArtist = currentArtist
         var consecutiveCount = if (currentArtist.isNotBlank()) 1 else 0
 
         while (remaining.isNotEmpty()) {
-            val pickIdx = remaining.indexOfFirst { item ->
+            val perArtistWindowCap = if (diversified.size < 12) 2 else 4
+            var pickIdx = remaining.indexOfFirst { item ->
                 val art = primaryArtist(item.song.artist).lowercase()
-                art.isBlank() || art != lastArtist || consecutiveCount < maxConsecutiveSameArtist
+                val totalForArt = artistTotalCounts[art] ?: 0
+                art.isBlank() ||
+                    ((art != lastArtist || consecutiveCount < maxConsecutiveSameArtist) && totalForArt < perArtistWindowCap)
             }
             if (pickIdx < 0) {
-                // Every remaining candidate belongs to the same blocked artist; drop excess repeats
-                // so the maxConsecutiveSameArtist guarantee is never violated.
-                break
+                // Relax total cap while still respecting maxConsecutiveSameArtist
+                pickIdx = remaining.indexOfFirst { item ->
+                    val art = primaryArtist(item.song.artist).lowercase()
+                    art.isBlank() || art != lastArtist || consecutiveCount < maxConsecutiveSameArtist
+                }
+            }
+            if (pickIdx < 0) {
+                // Only keep a minimal safety tail if the queue has fewer than 4 tracks total
+                if (diversified.size < 4) {
+                    pickIdx = 0
+                } else {
+                    break
+                }
             }
             val chosen = remaining.removeAt(pickIdx)
             diversified.add(chosen)
             val art = primaryArtist(chosen.song.artist).lowercase()
+            if (art.isNotBlank()) {
+                artistTotalCounts[art] = (artistTotalCounts[art] ?: 0) + 1
+            }
             if (art.isNotBlank() && art == lastArtist) {
                 consecutiveCount++
             } else {
@@ -509,7 +527,7 @@ class TasteEngine {
                     if (e1 != null) append("$e1 ")
                     if (g1 != null) append("$g1 ")
                     if (g2 != null && g2 != g1) append("$g2 ")
-                    append("songs playlist mix")
+                    append("songs")
                 }.trim(),
                 category = "Today's AI",
                 accentHex = 0xFF7C4DFF,
@@ -560,7 +578,7 @@ class TasteEngine {
             id = "mood_late_night_chill",
             title = "Late Night Chill",
             subtitle = "Soft melodies, lo-fi & midnight calm",
-            query = "Late Night Chill Lo-Fi Melody Songs Mix",
+            query = "Late Night Chill Lo-Fi Melody Songs",
             category = "Moods",
             accentHex = 0xFF536DFE,
             secondaryHex = 0xFF141B3A
@@ -753,15 +771,29 @@ class TasteEngine {
         if (cleaned.length < 2 || results.isEmpty()) return null
 
         val lowerClean = cleaned.lowercase().replace(".", " ")
-        val tokens = lowerClean.split(" ").filter { it.length >= 2 }
+        val phoneticClean = YouTubeMetadataNormalizer.canonicalizePhonetic(cleaned)
+        val tokens = phoneticClean.split(" ").filter { it.length >= 2 }
 
+        // 1. Check Artist Studio / known catalog first via phonetic matching
+        val knownSeed = ONBOARDING_ARTISTS.firstOrNull { seed ->
+            val sp = YouTubeMetadataNormalizer.canonicalizePhonetic(seed.name)
+            sp == phoneticClean || sp.contains(phoneticClean) || phoneticClean.contains(sp)
+        }?.name
+
+        // 2. Match against actual returned songs using phonetic equality (handles Adithya == Aditya)
         val matchedArtists = results.flatMap { extractArtists(it.artist) }
             .filter { artist ->
+                !artist.equals("Unknown Artist", ignoreCase = true) &&
+                    !artist.equals("Musify Artist", ignoreCase = true)
+            }
+            .filter { artist ->
                 val aLower = artist.lowercase().replace(".", " ")
+                val aPhonetic = YouTubeMetadataNormalizer.canonicalizePhonetic(artist)
                 aLower == lowerClean ||
-                    aLower.contains(lowerClean) ||
-                    lowerClean.contains(aLower) ||
-                    (tokens.isNotEmpty() && tokens.all { aLower.contains(it) })
+                    aPhonetic == phoneticClean ||
+                    aPhonetic.contains(phoneticClean) ||
+                    phoneticClean.contains(aPhonetic) ||
+                    (tokens.isNotEmpty() && tokens.all { aPhonetic.contains(it) })
             }
 
         val canonical = matchedArtists
@@ -773,6 +805,20 @@ class TasteEngine {
         if (canonical != null && matchedArtists.size >= 2) {
             return canonical
         }
+        if (knownSeed != null) return knownSeed
+        if (canonical != null) return canonical
+
+        // 3. If the user typed a 1–3 word name and >= 40% of top results share one primary artist,
+        //    that artist is almost certainly the searched artist (even for obscure/new indie artists!)
+        val dominantArtist = results.take(10)
+            .map { primaryArtist(it.artist) }
+            .filter { it.length >= 2 && !it.equals("Unknown Artist", true) && !it.equals("Musify Artist", true) }
+            .groupingBy { it }
+            .eachCount()
+            .maxByOrNull { it.value }
+        if (dominantArtist != null && dominantArtist.value >= 4 && tokens.size in 1..3) {
+            return dominantArtist.key
+        }
 
         val explicitMixIntent = Regex("\\b(mix|playlist|radio|songs|hits)\\b", RegexOption.IGNORE_CASE)
             .containsMatchIn(rawQuery)
@@ -781,7 +827,7 @@ class TasteEngine {
                 w.replaceFirstChar { ch -> ch.uppercase() }
             }
         }
-        return canonical
+        return null
     }
 
     private fun buildSmartQueries(
@@ -1071,7 +1117,7 @@ class TasteEngine {
                     id = "ai_lang_${lang.lowercase()}",
                     title = "$lang Taste AI Mix",
                     subtitle = "Freshly generated $lang picks for you",
-                    query = "$lang trending hit songs 2026 official audio",
+                    query = "$lang trending hit songs 2026",
                     category = lang,
                     accentHex = c1,
                     secondaryHex = c2
@@ -1086,7 +1132,7 @@ class TasteEngine {
                     id = "ai_artist_${artist.lowercase().replace(" ", "_")}",
                     title = "$artist & Similar",
                     subtitle = "Custom Taste AI blend around $artist",
-                    query = "$artist best hit songs official audio",
+                    query = "$artist best hit songs",
                     category = "Artist",
                     accentHex = c1,
                     secondaryHex = c2,
