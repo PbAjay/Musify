@@ -184,7 +184,7 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         val startNs = System.nanoTime()
         val abCompare = false
         val anyActive = active.enabled &&
-            (active.spatialMode != SpatialAudioMode.OFF || rack.isFxActive) &&
+            active.spatialMode != SpatialAudioMode.OFF &&
             !MusifyNeuralCore.autoBypassActive
         val targetWet = if (anyActive) 1.0 else 0.0
         val wetStep = 1.0 / (sampleRate * 0.025).coerceAtLeast(1.0)
@@ -300,7 +300,7 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         active = params
         preGain = 10.0.pow(params.preGainDb.toDouble() / 20.0)
         rack.updateParams(params, calibration)
-        if (!params.enabled || (params.spatialMode == SpatialAudioMode.OFF && !rack.isFxActive)) {
+        if (!params.enabled || params.spatialMode == SpatialAudioMode.OFF) {
             wet = 0.0
             rack.reset()
         }
