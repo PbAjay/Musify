@@ -37,6 +37,7 @@ class LocalStorage(context: Context) {
      */
     private val gson: Gson = GsonBuilder()
         .registerTypeAdapter(Song::class.java, InstanceCreator<Song> { blankSong() })
+        .registerTypeAdapter(LibraryBackupPayload::class.java, InstanceCreator<LibraryBackupPayload> { LibraryBackupPayload() })
         .registerTypeAdapter(
             ListeningRecord::class.java,
             InstanceCreator<ListeningRecord> { ListeningRecord(song = blankSong()) }
