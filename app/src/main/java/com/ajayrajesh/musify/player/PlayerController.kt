@@ -55,8 +55,8 @@ class PlayerController(
     @Volatile private var hasReportedEndedForTrack: Boolean = false
     @Volatile private var autoPlayPendingForTrack: String? = null
 
-    /** A play request that arrived before the MediaController finished connecting to the service. */
-    private var pendingAction: (() -> Unit)? = null
+    /** Actions that arrived before MediaController finished connecting to the service. */
+    private val pendingActions = mutableListOf<() -> Unit>()
 
     private val listener = object : Player.Listener {
         override fun onPlayerError(error: PlaybackException) {
@@ -116,24 +116,29 @@ class PlayerController(
     }
 
     fun connect() {
-        if (controllerFuture != null) return
+        if (controller != null || controllerFuture != null) return
         val token = SessionToken(context, ComponentName(context, MusifyPlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
         controllerFuture = future
         future.addListener(
             {
-                runCatching {
-                    val mc = future.get()
-                    controller = mc
-                    mc.addListener(listener)
-                    if (mc.playbackState == Player.STATE_ENDED && !hasReportedEndedForTrack && currentTrackId != null) {
-                        hasReportedEndedForTrack = true
-                        onPlaybackStateChanged(false, true)
-                    }
-                    pendingAction?.let { action ->
-                        pendingAction = null
-                        action()
-                    }
+                val result = runCatching { future.get() }
+                val mc = result.getOrNull()
+                if (mc == null) {
+                    // Reset failed future so subsequent play requests can cleanly reconnect!
+                    controllerFuture = null
+                    return@addListener
+                }
+                controller = mc
+                mc.addListener(listener)
+                if (mc.playbackState == Player.STATE_ENDED && !hasReportedEndedForTrack && currentTrackId != null) {
+                    hasReportedEndedForTrack = true
+                    onPlaybackStateChanged(false, true)
+                }
+                if (pendingActions.isNotEmpty()) {
+                    val queued = pendingActions.toList()
+                    pendingActions.clear()
+                    queued.forEach { action -> runCatching { action() } }
                 }
             },
             ContextCompat.getMainExecutor(context)
@@ -144,11 +149,12 @@ class PlayerController(
         song: Song,
         streamUrl: String,
         artworkSourceUrl: String = song.thumbnailUrl,
-        initialVolume: Float = 1f
+        initialVolume: Float = 1f,
+        startPositionMs: Long = 0L
     ) {
         val mc = controller
         if (mc == null) {
-            pendingAction = { playAudioStream(song, streamUrl, artworkSourceUrl, initialVolume) }
+            pendingActions.clear(); pendingActions.add { playAudioStream(song, streamUrl, artworkSourceUrl, initialVolume, startPositionMs) }
             connect()
             return
         }
@@ -165,7 +171,7 @@ class PlayerController(
 
         mc.volume = initialVolume.coerceIn(0.02f, 1f)
         mc.playWhenReady = true
-        mc.setMediaItem(item, 0L)
+        mc.setMediaItem(item, startPositionMs.coerceAtLeast(0L))
         mc.prepare()
         mc.play()
         isSwitchingTrack = false
@@ -187,7 +193,7 @@ class PlayerController(
     fun replaceCurrentStream(song: Song, streamUrl: String, positionMs: Long, resumePlaying: Boolean) {
         val mc = controller
         if (mc == null) {
-            pendingAction = { replaceCurrentStream(song, streamUrl, positionMs, resumePlaying) }
+            pendingActions.clear(); pendingActions.add { replaceCurrentStream(song, streamUrl, positionMs, resumePlaying) }
             connect()
             return
         }
