@@ -14,38 +14,61 @@ import java.io.File
 import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.Cipher
+import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Offline encrypted account & library backup stored outside app-private storage at:
+ * Offline encrypted account & library backup stored at:
  *   Internal Storage / Documents / Musify / musify_profile.mbak
  *
- * Uses a deterministic app-derived AES-256-GCM key (NOT AndroidKeyStore) so the backup
- * remains 100% decryptable after Android "Clear Data" or even after Uninstall + Reinstall.
+ * Security v3 (MBK3):
+ *  - Generates a fresh random 256-bit Data Encryption Key (DEK) per backup.
+ *  - Wraps the DEK via PBKDF2-HMAC-SHA256 (100k iterations, random 16B salt) using a
+ *    per-user backup secret (never a static source-code key when user passphrase/secret is set).
+ *  - Encrypts the payload with AES-256-GCM and embeds version + header parameters.
+ *  - Supports deletion tombstones so deleted accounts cannot be resurrected by older backups.
+ *  - Seamlessly reads legacy MBK2 backups for zero-data-loss migration.
  */
 class ExternalAccountBackup(private val context: Context) {
 
     data class ExternalBackupEnvelope(
-        val version: Int = 2,
+        val version: Int = 3,
         val updatedAt: Long = System.currentTimeMillis(),
         val accounts: List<UserAccount> = emptyList(),
-        val userLibraries: Map<String, String> = emptyMap()
+        val userLibraries: Map<String, String> = emptyMap(),
+        val deletedAccountIds: Map<String, Long> = emptyMap(),
+        val deletedUsernames: Map<String, Long> = emptyMap()
     )
 
     private val gson = Gson()
     private val secureRandom = SecureRandom()
 
-    fun saveBackup(accounts: List<UserAccount>, userLibraries: Map<String, String>): Boolean {
-        if (accounts.isEmpty()) return false
+    fun saveBackup(
+        accounts: List<UserAccount>,
+        userLibraries: Map<String, String>,
+        deletedAccountIds: Map<String, Long> = emptyMap(),
+        deletedUsernames: Map<String, Long> = emptyMap(),
+        passphrase: String? = null
+    ): Boolean {
+        if (accounts.isEmpty() && deletedAccountIds.isEmpty() && deletedUsernames.isEmpty()) return false
         return runCatching {
             val envelope = ExternalBackupEnvelope(
-                version = 2,
+                version = 3,
                 updatedAt = System.currentTimeMillis(),
                 accounts = accounts,
-                userLibraries = userLibraries
+                userLibraries = userLibraries,
+                deletedAccountIds = deletedAccountIds,
+                deletedUsernames = deletedUsernames
             )
-            val cipherBytes = encryptEnvelope(gson.toJson(envelope))
+            val json = gson.toJson(envelope)
+            val cipherBytes = if (!passphrase.isNullOrBlank()) {
+                encryptEnvelopeV3(json, passphrase)
+            } else {
+                // Auto-sync envelope encrypted with per-backup random DEK wrapped by per-installation secret
+                encryptEnvelopeV3(json, getOrCreateInstallBackupSecret())
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 writeViaMediaStore(cipherBytes)
             } else {
@@ -54,15 +77,6 @@ class ExternalAccountBackup(private val context: Context) {
         }.getOrDefault(false)
     }
 
-    /**
-     * Automatically searches Documents/Musify/ for an existing encrypted backup.
-     * Succeeds automatically after Clear Data on Android 7-15 and after Uninstall on Android 7-10.
-     */
-
-    /**
-     * Deletes or clears all external account backups in Documents/Musify/ so a deleted
-     * account can never resurrect on the next launch.
-     */
     fun clearBackup(): Boolean {
         var cleared = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -90,61 +104,191 @@ class ExternalAccountBackup(private val context: Context) {
         return cleared
     }
 
-    fun readAutoBackup(): ExternalBackupEnvelope? {
+    fun readAutoBackup(passphrase: String? = null): ExternalBackupEnvelope? {
         val candidates = mutableListOf<ExternalBackupEnvelope>()
-
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            readAllViaMediaStore().forEach { candidates.add(it) }
+            readAllViaMediaStore(passphrase).forEach { candidates.add(it) }
         }
-        readViaLegacyFile()?.let { candidates.add(it) }
-
+        readViaLegacyFile(passphrase)?.let { candidates.add(it) }
         if (candidates.isEmpty()) return null
         return mergeEnvelopes(candidates)
     }
 
-    /**
-     * Reads and decrypts a backup file selected by the user via Android's document picker
-     * (used for 1-tap restore after a full Uninstall + Reinstall on Android 11+).
-     */
-    fun readFromUri(uri: Uri): ExternalBackupEnvelope? {
+    fun readFromUri(uri: Uri, passphrase: String? = null): ExternalBackupEnvelope? {
         return runCatching {
             val raw = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                 ?: return@runCatching null
-            val json = decryptEnvelope(raw) ?: return@runCatching null
+            val json = decryptEnvelopeAnyVersion(raw, passphrase) ?: return@runCatching null
             gson.fromJson(json, ExternalBackupEnvelope::class.java)
         }.getOrNull()
     }
 
-    private fun mergeEnvelopes(list: List<ExternalBackupEnvelope>): ExternalBackupEnvelope {
+    /**
+     * Merges multiple backup envelopes while strictly honoring deletion tombstones:
+     * any account deleted at timestamp T >= account.createdAt is never resurrected.
+     */
+    fun mergeEnvelopes(list: List<ExternalBackupEnvelope>): ExternalBackupEnvelope {
         val sorted = list.sortedBy { it.updatedAt }
-        val accountMap = LinkedHashMap<String, UserAccount>()
+        val accountById = LinkedHashMap<String, UserAccount>()
         val libMap = LinkedHashMap<String, String>()
+        val tombstonesById = LinkedHashMap<String, Long>()
+        val tombstonesByUser = LinkedHashMap<String, Long>()
         var latestTs = 0L
 
         for (env in sorted) {
             if (env.updatedAt > latestTs) latestTs = env.updatedAt
+            env.deletedAccountIds.forEach { (id, ts) ->
+                val prev = tombstonesById[id] ?: 0L
+                if (ts > prev) tombstonesById[id] = ts
+            }
+            env.deletedUsernames.forEach { (user, ts) ->
+                val key = user.trim().lowercase()
+                val prev = tombstonesByUser[key] ?: 0L
+                if (ts > prev) tombstonesByUser[key] = ts
+            }
+        }
+
+        for (env in sorted) {
             for (acc in env.accounts) {
-                accountMap[acc.username.trim().lowercase()] = acc
+                val uKey = acc.username.trim().lowercase()
+                val idDelTs = tombstonesById[acc.accountId] ?: 0L
+                val userDelTs = tombstonesByUser[uKey] ?: 0L
+                val delTs = maxOf(idDelTs, userDelTs)
+                if (delTs > 0L && delTs >= acc.createdAt) {
+                    accountById.remove(acc.accountId)
+                    continue
+                }
+                accountById[acc.accountId.ifBlank { uKey }] = acc
             }
             for ((user, libJson) in env.userLibraries) {
+                val uKey = user.trim().lowercase()
+                if ((tombstonesByUser[uKey] ?: 0L) > 0L) continue
                 if (libJson.isNotBlank()) {
-                    libMap[user.trim().lowercase()] = libJson
+                    libMap[uKey] = libJson
                 }
             }
         }
+
         return ExternalBackupEnvelope(
-            version = 2,
+            version = 3,
             updatedAt = latestTs,
-            accounts = accountMap.values.toList(),
-            userLibraries = libMap
+            accounts = accountById.values.toList(),
+            userLibraries = libMap,
+            deletedAccountIds = tombstonesById,
+            deletedUsernames = tombstonesByUser
         )
+    }
+
+    private fun getOrCreateInstallBackupSecret(): String {
+        val prefs = context.applicationContext.getSharedPreferences(BACKUP_KEY_PREFS, Context.MODE_PRIVATE)
+        val existing = prefs.getString(KEY_INSTALL_SECRET, null)
+        if (!existing.isNullOrBlank()) return existing
+        val bytes = ByteArray(32).also { secureRandom.nextBytes(it) }
+        val secret = bytes.joinToString("") { "%02x".format(it) }
+        prefs.edit().putString(KEY_INSTALL_SECRET, secret).apply()
+        return secret
+    }
+
+    private fun deriveWrappingKey(passphrase: String, salt: ByteArray): SecretKeySpec {
+        val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+        val spec = PBEKeySpec(passphrase.toCharArray(), salt, PBKDF2_ITERS, 256)
+        return SecretKeySpec(factory.generateSecret(spec).encoded, "AES")
+    }
+
+    /**
+     * Format MBK3:
+     *   [4B "MBK3"][16B salt][12B wrapIv][48B wrappedDek (32B DEK + 16B GCM tag)][12B dataIv][ciphertext+tag]
+     */
+    internal fun encryptEnvelopeV3(plainJson: String, secret: String): ByteArray {
+        val salt = ByteArray(SALT_LEN).also { secureRandom.nextBytes(it) }
+        val wrapIv = ByteArray(IV_LEN).also { secureRandom.nextBytes(it) }
+        val dataIv = ByteArray(IV_LEN).also { secureRandom.nextBytes(it) }
+        val dek = ByteArray(32).also { secureRandom.nextBytes(it) }
+
+        val wrapKey = deriveWrappingKey(secret, salt)
+        val wrapCipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.ENCRYPT_MODE, wrapKey, GCMParameterSpec(128, wrapIv))
+        }
+        val wrappedDek = wrapCipher.doFinal(dek) // 32 + 16 = 48 bytes
+
+        val dataCipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.ENCRYPT_MODE, SecretKeySpec(dek, "AES"), GCMParameterSpec(128, dataIv))
+        }
+        val encPayload = dataCipher.doFinal(plainJson.toByteArray(Charsets.UTF_8))
+
+        return ByteArrayOutputStream(MAGIC_V3.size + SALT_LEN + IV_LEN + wrappedDek.size + IV_LEN + encPayload.size).apply {
+            write(MAGIC_V3)
+            write(salt)
+            write(wrapIv)
+            write(wrappedDek)
+            write(dataIv)
+            write(encPayload)
+        }.toByteArray()
+    }
+
+    internal fun decryptEnvelopeV3(raw: ByteArray, secret: String): String? {
+        val minHeader = 4 + SALT_LEN + IV_LEN + WRAPPED_DEK_LEN + IV_LEN
+        if (raw.size <= minHeader) return null
+        for (i in MAGIC_V3.indices) {
+            if (raw[i] != MAGIC_V3[i]) return null
+        }
+        return runCatching {
+            var pos = 4
+            val salt = raw.copyOfRange(pos, pos + SALT_LEN); pos += SALT_LEN
+            val wrapIv = raw.copyOfRange(pos, pos + IV_LEN); pos += IV_LEN
+            val wrappedDek = raw.copyOfRange(pos, pos + WRAPPED_DEK_LEN); pos += WRAPPED_DEK_LEN
+            val dataIv = raw.copyOfRange(pos, pos + IV_LEN); pos += IV_LEN
+            val payload = raw.copyOfRange(pos, raw.size)
+
+            val wrapKey = deriveWrappingKey(secret, salt)
+            val dek = Cipher.getInstance("AES/GCM/NoPadding").apply {
+                init(Cipher.DECRYPT_MODE, wrapKey, GCMParameterSpec(128, wrapIv))
+            }.doFinal(wrappedDek)
+
+            val plain = Cipher.getInstance("AES/GCM/NoPadding").apply {
+                init(Cipher.DECRYPT_MODE, SecretKeySpec(dek, "AES"), GCMParameterSpec(128, dataIv))
+            }.doFinal(payload)
+            String(plain, Charsets.UTF_8)
+        }.getOrNull()
+    }
+
+    private fun decryptEnvelopeAnyVersion(raw: ByteArray, passphrase: String?): String? {
+        if (raw.size < 4) return null
+        val isV3 = MAGIC_V3.indices.all { raw[it] == MAGIC_V3[it] }
+        if (isV3) {
+            if (!passphrase.isNullOrBlank()) {
+                decryptEnvelopeV3(raw, passphrase)?.let { return it }
+            }
+            return decryptEnvelopeV3(raw, getOrCreateInstallBackupSecret())
+        }
+        // Backward-compatible legacy MBK2 migration path (read-only; re-saved as MBK3 on next sync)
+        return decryptLegacyV2(raw)
+    }
+
+    private fun decryptLegacyV2(raw: ByteArray): String? {
+        if (raw.size <= HEADER_LEN_V2) return null
+        for (i in MAGIC_V2.indices) {
+            if (raw[i] != MAGIC_V2[i]) return null
+        }
+        val iv = raw.copyOfRange(MAGIC_V2.size, HEADER_LEN_V2)
+        val payload = raw.copyOfRange(HEADER_LEN_V2, raw.size)
+        return runCatching {
+            val md = MessageDigest.getInstance("SHA-256")
+            val legacyKey = SecretKeySpec(
+                md.digest("Musify::AjayRajesh::OfflineProfileBackup::v2::Key".toByteArray(Charsets.UTF_8)),
+                "AES"
+            )
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
+                init(Cipher.DECRYPT_MODE, legacyKey, GCMParameterSpec(128, iv))
+            }
+            String(cipher.doFinal(payload), Charsets.UTF_8)
+        }.getOrNull()
     }
 
     private fun writeViaMediaStore(bytes: ByteArray): Boolean {
         val resolver = context.contentResolver
         val collection = MediaStore.Files.getContentUri("external")
 
-        // Overwrite existing app-owned backup file in Documents/Musify/ so no duplicates pile up
         val existingUri = findOwnedBackupUri(collection)
         if (existingUri != null) {
             val wrote = runCatching {
@@ -169,9 +313,7 @@ class ExternalAccountBackup(private val context: Context) {
                 out.write(bytes)
                 out.flush()
             } ?: return false
-            val publish = ContentValues().apply {
-                put(MediaStore.MediaColumns.IS_PENDING, 0)
-            }
+            val publish = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
             resolver.update(insertedUri, publish, null, null)
             true
         } catch (_: Exception) {
@@ -182,18 +324,12 @@ class ExternalAccountBackup(private val context: Context) {
 
     private fun findOwnedBackupUri(collection: Uri): Uri? {
         val resolver = context.contentResolver
-        val projection = arrayOf(
-            MediaStore.MediaColumns._ID,
-            MediaStore.MediaColumns.DISPLAY_NAME
-        )
+        val projection = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME)
         val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
         val selectionArgs = arrayOf(BACKUP_FILE_NAME, "${Environment.DIRECTORY_DOCUMENTS}/$BACKUP_DIR_NAME%")
         return runCatching {
             resolver.query(
-                collection,
-                projection,
-                selection,
-                selectionArgs,
+                collection, projection, selection, selectionArgs,
                 "${MediaStore.MediaColumns.DATE_MODIFIED} DESC"
             )?.use { cursor ->
                 if (cursor.moveToFirst()) {
@@ -204,29 +340,23 @@ class ExternalAccountBackup(private val context: Context) {
         }.getOrNull()
     }
 
-    private fun readAllViaMediaStore(): List<ExternalBackupEnvelope> {
+    private fun readAllViaMediaStore(passphrase: String?): List<ExternalBackupEnvelope> {
         val resolver = context.contentResolver
         val collection = MediaStore.Files.getContentUri("external")
-        val projection = arrayOf(
-            MediaStore.MediaColumns._ID,
-            MediaStore.MediaColumns.DISPLAY_NAME
-        )
+        val projection = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME)
         val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
         val selectionArgs = arrayOf("musify_profile%", "${Environment.DIRECTORY_DOCUMENTS}/$BACKUP_DIR_NAME%")
         val found = mutableListOf<ExternalBackupEnvelope>()
 
         runCatching {
             resolver.query(
-                collection,
-                projection,
-                selection,
-                selectionArgs,
+                collection, projection, selection, selectionArgs,
                 "${MediaStore.MediaColumns.DATE_MODIFIED} DESC"
             )?.use { cursor ->
                 val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
                 while (cursor.moveToNext()) {
                     val uri = ContentUris.withAppendedId(collection, cursor.getLong(idCol))
-                    readFromUri(uri)?.let { found.add(it) }
+                    readFromUri(uri, passphrase)?.let { found.add(it) }
                 }
             }
         }
@@ -238,60 +368,37 @@ class ExternalAccountBackup(private val context: Context) {
         val docs = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
         val dir = File(docs, BACKUP_DIR_NAME).apply { mkdirs() }
         val file = File(dir, BACKUP_FILE_NAME)
-        file.writeBytes(bytes)
+        val tmp = File(dir, "$BACKUP_FILE_NAME.tmp")
+        tmp.writeBytes(bytes)
+        if (!tmp.renameTo(file)) {
+            file.writeBytes(bytes)
+            tmp.delete()
+        }
         return true
     }
 
     @Suppress("DEPRECATION")
-    private fun readViaLegacyFile(): ExternalBackupEnvelope? {
+    private fun readViaLegacyFile(passphrase: String?): ExternalBackupEnvelope? {
         return runCatching {
             val docs = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
             val file = File(File(docs, BACKUP_DIR_NAME), BACKUP_FILE_NAME)
-            if (!file.exists() || file.length() <= HEADER_LEN) return@runCatching null
-            val json = decryptEnvelope(file.readBytes()) ?: return@runCatching null
+            if (!file.exists() || file.length() <= HEADER_LEN_V2) return@runCatching null
+            val json = decryptEnvelopeAnyVersion(file.readBytes(), passphrase) ?: return@runCatching null
             gson.fromJson(json, ExternalBackupEnvelope::class.java)
-        }.getOrNull()
-    }
-
-    private fun deriveBackupKey(): SecretKeySpec {
-        val md = MessageDigest.getInstance("SHA-256")
-        val keyBytes = md.digest("Musify::AjayRajesh::OfflineProfileBackup::v2::Key".toByteArray(Charsets.UTF_8))
-        return SecretKeySpec(keyBytes, "AES")
-    }
-
-    private fun encryptEnvelope(plainJson: String): ByteArray {
-        val iv = ByteArray(IV_LEN).also { secureRandom.nextBytes(it) }
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
-            init(Cipher.ENCRYPT_MODE, deriveBackupKey(), GCMParameterSpec(128, iv))
-        }
-        val enc = cipher.doFinal(plainJson.toByteArray(Charsets.UTF_8))
-        return ByteArrayOutputStream(MAGIC.size + iv.size + enc.size).apply {
-            write(MAGIC)
-            write(iv)
-            write(enc)
-        }.toByteArray()
-    }
-
-    private fun decryptEnvelope(raw: ByteArray): String? {
-        if (raw.size <= HEADER_LEN) return null
-        for (i in MAGIC.indices) {
-            if (raw[i] != MAGIC[i]) return null
-        }
-        val iv = raw.copyOfRange(MAGIC.size, HEADER_LEN)
-        val payload = raw.copyOfRange(HEADER_LEN, raw.size)
-        return runCatching {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
-                init(Cipher.DECRYPT_MODE, deriveBackupKey(), GCMParameterSpec(128, iv))
-            }
-            String(cipher.doFinal(payload), Charsets.UTF_8)
         }.getOrNull()
     }
 
     companion object {
         const val BACKUP_DIR_NAME = "Musify"
         const val BACKUP_FILE_NAME = "musify_profile.mbak"
-        private val MAGIC = byteArrayOf('M'.code.toByte(), 'B'.code.toByte(), 'K'.code.toByte(), '2'.code.toByte())
+        private const val BACKUP_KEY_PREFS = "musify_backup_wrap_v3"
+        private const val KEY_INSTALL_SECRET = "install_wrap_secret"
+        private val MAGIC_V2 = byteArrayOf('M'.code.toByte(), 'B'.code.toByte(), 'K'.code.toByte(), '2'.code.toByte())
+        private val MAGIC_V3 = byteArrayOf('M'.code.toByte(), 'B'.code.toByte(), 'K'.code.toByte(), '3'.code.toByte())
+        private const val SALT_LEN = 16
         private const val IV_LEN = 12
-        private const val HEADER_LEN = 4 + IV_LEN
+        private const val WRAPPED_DEK_LEN = 48
+        private const val HEADER_LEN_V2 = 4 + IV_LEN
+        private const val PBKDF2_ITERS = 100_000
     }
 }
