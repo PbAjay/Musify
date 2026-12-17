@@ -93,12 +93,12 @@ enum class AudioQuality(
     val targetBitrate: Int,
     val approxMbPerMinute: Float
 ) {
-    AUTO("Automatic", "Wi-Fi: Lossless/FLAC • Mobile: High FLAC/DSP", 160, 1.2f),
+    AUTO("Automatic", "Wi-Fi: Highest Available • Mobile: High Bitrate", 160, 1.2f),
     LOW("Low", "Data Saver • ~1 MB per 3–4 min song", 40, 0.30f),
     NORMAL("Medium", "Balanced stream • lightweight data use", 70, 0.5f),
-    HIGH("High", "Clear, full sound • FLAC preferred", 128, 1.0f),
-    VERY_HIGH("Very High", "High-bitrate stream • FLAC preferred", 160, 1.2f),
-    LOSSLESS_DAC("Lossless", "10000× Dual-AI Peak Restoration • Full 4-Stem Master", 320, 1.5f);
+    HIGH("High", "High bitrate stream • Adaptive DSP", 128, 1.0f),
+    VERY_HIGH("Very High", "Highest available stream • Adaptive DSP", 160, 1.2f),
+    LOSSLESS_DAC("Best Available", "Highest source bitrate + Full Neural Sound Engine", 320, 1.5f);
 
     fun linkedEnhancerLevel(): EnhancerLevel = when (this) {
         LOW -> EnhancerLevel.X1
@@ -113,7 +113,7 @@ enum class SpatialAudioMode(val label: String, val shortBadge: String, val descr
     MUSIFY_AI(
         "Musify AI (Adaptive)",
         "Musify AI",
-        "Studio-transparent 10-band predictive millisecond dynamic EQ (24 ms lookahead)"
+        "Unified PCM analysis, adaptive mastering & dynamic tonal balance"
     ),
     CONCERT_3D(
         "3D Atmos Dome",
@@ -143,11 +143,11 @@ enum class EnhancerLevel(
     val intensity: Float,
     val description: String
 ) {
-    X1("1× • Low", 1, 0.35f, "Light enhancement with subtle clarity & bass"),
-    X10("10× • Medium", 10, 0.70f, "Balanced enhancement for everyday listening"),
-    X100("100× • High", 100, 1.05f, "Stronger bass, crisp highs & wide stereo punch"),
-    X1000("1000× • Very High", 1000, 1.45f, "Studio 1000× Dual-AI clarity, punch & wide stage"),
-    X10000("10000× • Lossless AI", 10000, 1.85f, "Maximum 10000× Dual-AI Restoration + 4-Stem Mastering")
+    X1("Subtle", 1, 0.40f, "Gentle adaptive clarity & headroom control"),
+    X10("Balanced", 10, 0.70f, "Everyday balanced Neural Sound Engine processing"),
+    X100("Detailed", 100, 1.00f, "Full-spectrum adaptive clarity, dynamics & staging"),
+    X1000("Studio Pro", 1000, 1.18f, "High-precision adaptive restoration & transient control"),
+    X10000("Reference", 10000, 1.30f, "Full Neural Sound Engine policy (clip-protected)")
 }
 
 enum class AudioFxPreset(
@@ -294,7 +294,8 @@ data class UpdateInfo(
     val title: String,
     val changelog: String,
     val apkUrl: String,
-    val sizeBytes: Long
+    val sizeBytes: Long,
+    val expectedSha256: String = ""
 )
 
 data class DownloadedTrack(
@@ -312,6 +313,7 @@ data class DownloadedTrack(
 )
 
 data class UserAccount(
+    val accountId: String = UUID.randomUUID().toString(),
     val username: String,
     val displayName: String,
     val dob: String,
