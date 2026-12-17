@@ -1,7 +1,9 @@
+
 package com.ajayrajesh.musify.ui.screens
 
 import com.ajayrajesh.musify.ui.components.SpecularSheenOverlay
 import com.ajayrajesh.musify.ui.components.depth3DSurface
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -121,6 +123,11 @@ fun SearchScreen(
 
     var menuSong by remember { mutableStateOf<Song?>(null) }
     var playlistPickerSong by remember { mutableStateOf<Song?>(null) }
+
+    BackHandler(enabled = query.isNotBlank() || results.isNotEmpty()) {
+        focusManager.clearFocus()
+        vm.updateSearchQuery("")
+    }
 
     val discoverCards = listOf(
         DiscoverHashtag("#mollywood", "Malayalam new movie hit songs 2026", "mal2026", Color(0xFF1E3A8A), Color(0xFF0F172A)),
