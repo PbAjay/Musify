@@ -8,6 +8,7 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.UUID
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
@@ -24,6 +25,8 @@ class UserAccountStore(context: Context) {
     private val secureRandom = SecureRandom()
 
     private val cachedUserLibraries = LinkedHashMap<String, String>()
+    private var failedAttempts: Int = 0
+    private var lockoutUntilMs: Long = 0L
 
     init {
         restoreFromExternalBackupIfNeeded(forceMerge = false)
@@ -39,24 +42,63 @@ class UserAccountStore(context: Context) {
         }
     }
 
-    private fun writeEncryptedPref(key: String, plainValue: String) {
-        val enc = MusifyVaultCrypto.encryptString(plainValue)
+    private fun writeEncryptedPref(key: String, plainValue: String): Boolean {
+        val encResult = MusifyVaultCrypto.encryptStringStrict(plainValue)
+        val enc = encResult.getOrNull() ?: return false
         prefs.edit().putString(key, enc).apply()
+        return true
+    }
+
+    private fun getDeletedAccountIds(): Map<String, Long> {
+        val json = readEncryptedPref(KEY_DELETED_IDS) ?: return emptyMap()
+        return runCatching {
+            val type = object : TypeToken<Map<String, Long>>() {}.type
+            gson.fromJson<Map<String, Long>>(json, type) ?: emptyMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun getDeletedUsernames(): Map<String, Long> {
+        val json = readEncryptedPref(KEY_DELETED_USERS) ?: return emptyMap()
+        return runCatching {
+            val type = object : TypeToken<Map<String, Long>>() {}.type
+            gson.fromJson<Map<String, Long>>(json, type) ?: emptyMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun saveTombstones(ids: Map<String, Long>, users: Map<String, Long>) {
+        writeEncryptedPref(KEY_DELETED_IDS, gson.toJson(ids))
+        writeEncryptedPref(KEY_DELETED_USERS, gson.toJson(users))
     }
 
     fun getAllAccounts(): List<UserAccount> {
         val json = readEncryptedPref(KEY_ACCOUNTS) ?: return emptyList()
         return runCatching {
             val type = object : TypeToken<List<UserAccount>>() {}.type
-            gson.fromJson<List<UserAccount>>(json, type) ?: emptyList()
+            val raw = gson.fromJson<List<UserAccount>>(json, type) ?: emptyList()
+            val delIds = getDeletedAccountIds()
+            val delUsers = getDeletedUsernames()
+            raw.map { acc ->
+                if (acc.accountId.isBlank()) acc.copy(accountId = UUID.nameUUIDFromBytes(acc.username.lowercase().toByteArray()).toString())
+                else acc
+            }.filterNot { acc ->
+                val uKey = acc.username.trim().lowercase()
+                val delTs = maxOf(delIds[acc.accountId] ?: 0L, delUsers[uKey] ?: 0L)
+                delTs > 0L && delTs >= acc.createdAt
+            }
         }.getOrDefault(emptyList())
     }
 
-    private fun saveAllAccounts(list: List<UserAccount>, syncExternal: Boolean = true) {
-        writeEncryptedPref(KEY_ACCOUNTS, gson.toJson(list))
-        if (syncExternal) {
-            externalBackup.saveBackup(list, cachedUserLibraries)
+    private fun saveAllAccounts(list: List<UserAccount>, syncExternal: Boolean = true): Boolean {
+        val saved = writeEncryptedPref(KEY_ACCOUNTS, gson.toJson(list))
+        if (saved && syncExternal) {
+            externalBackup.saveBackup(
+                accounts = list,
+                userLibraries = cachedUserLibraries,
+                deletedAccountIds = getDeletedAccountIds(),
+                deletedUsernames = getDeletedUsernames()
+            )
         }
+        return saved
     }
 
     fun getCurrentUser(): UserAccount? {
@@ -72,32 +114,56 @@ class UserAccountStore(context: Context) {
         return mergeEnvelopeIntoLocal(envelope)
     }
 
-    fun restoreFromBackupUri(uri: Uri): Int {
-        val envelope = externalBackup.readFromUri(uri) ?: return 0
+    fun restoreFromBackupUri(uri: Uri, passphrase: String? = null): Int {
+        val envelope = externalBackup.readFromUri(uri, passphrase) ?: return 0
         val count = mergeEnvelopeIntoLocal(envelope)
         if (count > 0) {
-            externalBackup.saveBackup(getAllAccounts(), cachedUserLibraries)
+            externalBackup.saveBackup(
+                accounts = getAllAccounts(),
+                userLibraries = cachedUserLibraries,
+                deletedAccountIds = getDeletedAccountIds(),
+                deletedUsernames = getDeletedUsernames(),
+                passphrase = passphrase
+            )
         }
         return count
     }
 
     private fun mergeEnvelopeIntoLocal(envelope: ExternalAccountBackup.ExternalBackupEnvelope): Int {
-        if (envelope.accounts.isEmpty()) return 0
+        val delIds = getDeletedAccountIds().toMutableMap()
+        val delUsers = getDeletedUsernames().toMutableMap()
+        envelope.deletedAccountIds.forEach { (id, ts) ->
+            if (ts > (delIds[id] ?: 0L)) delIds[id] = ts
+        }
+        envelope.deletedUsernames.forEach { (u, ts) ->
+            val key = u.trim().lowercase()
+            if (ts > (delUsers[key] ?: 0L)) delUsers[key] = ts
+        }
+        saveTombstones(delIds, delUsers)
+
         val mergedMap = LinkedHashMap<String, UserAccount>()
+        var restored = 0
         for (acc in envelope.accounts) {
-            mergedMap[acc.username.trim().lowercase()] = acc
+            val uKey = acc.username.trim().lowercase()
+            val stableId = acc.accountId.ifBlank { UUID.nameUUIDFromBytes(uKey.toByteArray()).toString() }
+            val delTs = maxOf(delIds[stableId] ?: 0L, delUsers[uKey] ?: 0L)
+            if (delTs > 0L && delTs >= acc.createdAt) continue
+            mergedMap[stableId] = acc.copy(accountId = stableId)
+            restored++
         }
         for (acc in getAllAccounts()) {
-            mergedMap[acc.username.trim().lowercase()] = acc
+            val uKey = acc.username.trim().lowercase()
+            val delTs = maxOf(delIds[acc.accountId] ?: 0L, delUsers[uKey] ?: 0L)
+            if (delTs > 0L && delTs >= acc.createdAt) continue
+            mergedMap[acc.accountId] = acc
         }
         for ((user, libJson) in envelope.userLibraries) {
-            if (libJson.isNotBlank()) {
-                cachedUserLibraries[user.trim().lowercase()] = libJson
-            }
+            val uKey = user.trim().lowercase()
+            if ((delUsers[uKey] ?: 0L) > 0L) continue
+            if (libJson.isNotBlank()) cachedUserLibraries[uKey] = libJson
         }
-        val mergedList = mergedMap.values.toList()
-        saveAllAccounts(mergedList, syncExternal = false)
-        return envelope.accounts.size
+        saveAllAccounts(mergedMap.values.toList(), syncExternal = false)
+        return restored
     }
 
     fun syncUserLibraryBackup(username: String, libraryJson: String) {
@@ -106,7 +172,12 @@ class UserAccountStore(context: Context) {
         cachedUserLibraries[clean] = libraryJson
         val accounts = getAllAccounts()
         if (accounts.isNotEmpty()) {
-            externalBackup.saveBackup(accounts, cachedUserLibraries)
+            externalBackup.saveBackup(
+                accounts = accounts,
+                userLibraries = cachedUserLibraries,
+                deletedAccountIds = getDeletedAccountIds(),
+                deletedUsernames = getDeletedUsernames()
+            )
         }
     }
 
@@ -125,9 +196,7 @@ class UserAccountStore(context: Context) {
         password: String,
         dob: String,
         displayName: String
-    ): Result<UserAccount> {
-        return signUpWithRecoveryCode(username, password, dob, displayName).map { it.account }
-    }
+    ): Result<UserAccount> = signUpWithRecoveryCode(username, password, dob, displayName).map { it.account }
 
     fun signUpWithRecoveryCode(
         username: String,
@@ -140,7 +209,9 @@ class UserAccountStore(context: Context) {
         val cleanName = displayName.trim().ifBlank { username.trim() }
 
         if (cleanUser.length < 3) return Result.failure(IllegalArgumentException("Username must be at least 3 characters"))
-        if (password.length < 4) return Result.failure(IllegalArgumentException("Password must be at least 4 characters"))
+        if (password.length < MIN_PASSWORD_LEN) {
+            return Result.failure(IllegalArgumentException("Password must be at least $MIN_PASSWORD_LEN characters for strong security"))
+        }
         if (cleanDob.length < 6) return Result.failure(IllegalArgumentException("Enter your Date of Birth (DD/MM/YYYY)"))
 
         restoreFromExternalBackupIfNeeded(forceMerge = true)
@@ -152,18 +223,23 @@ class UserAccountStore(context: Context) {
 
         val recoveryCode = generateRecoveryCode()
         val account = UserAccount(
+            accountId = UUID.randomUUID().toString(),
             username = cleanUser,
             displayName = cleanName,
             dob = cleanDob,
             passwordHash = hashSecretPbkdf2(password),
-            recoveryCodeHash = hashSecretPbkdf2(normalizeRecoveryInput(recoveryCode))
+            recoveryCodeHash = hashSecretPbkdf2(normalizeRecoveryInput(recoveryCode)),
+            createdAt = System.currentTimeMillis()
         )
-        saveAllAccounts(existing + account, syncExternal = true)
-        writeEncryptedPref(KEY_ACTIVE_USER, cleanUser)
+        if (!saveAllAccounts(existing + account, syncExternal = true) || !writeEncryptedPref(KEY_ACTIVE_USER, cleanUser)) {
+            return Result.failure(IllegalStateException("Secure Keystore storage failed. Account was not saved in plaintext."))
+        }
         return Result.success(SignUpOutcome(account, recoveryCode))
     }
 
     fun login(username: String, password: String): Result<UserAccount> {
+        checkThrottle()?.let { return Result.failure(IllegalStateException(it)) }
+
         val cleanUser = username.trim().lowercase()
         var accounts = getAllAccounts()
         var account = accounts.firstOrNull { it.username.equals(cleanUser, ignoreCase = true) }
@@ -172,37 +248,39 @@ class UserAccountStore(context: Context) {
             accounts = getAllAccounts()
             account = accounts.firstOrNull { it.username.equals(cleanUser, ignoreCase = true) }
         }
-        if (account == null) {
+        if (account == null || !verifyPassword(cleanUser, password, account.passwordHash)) {
+            recordFailedAttempt()
             return Result.failure(IllegalArgumentException("Invalid username or password."))
         }
 
-        val verified = verifyPassword(cleanUser, password, account.passwordHash)
-        if (!verified) {
-            return Result.failure(IllegalArgumentException("Invalid username or password."))
-        }
-
-        // Transparent security migration: upgrade legacy unsalted SHA-256 hash -> salted PBKDF2-HMAC-SHA256
+        clearFailedAttempts()
         var finalAccount = account
         if (!account.passwordHash.startsWith(PBKDF2_PREFIX)) {
             finalAccount = account.copy(passwordHash = hashSecretPbkdf2(password))
-            val updatedList = accounts.map { if (it.username.equals(cleanUser, ignoreCase = true)) finalAccount else it }
+            val updatedList = accounts.map { if (it.accountId == finalAccount.accountId) finalAccount else it }
             saveAllAccounts(updatedList, syncExternal = true)
         }
-
-        writeEncryptedPref(KEY_ACTIVE_USER, finalAccount.username)
+        if (!writeEncryptedPref(KEY_ACTIVE_USER, finalAccount.username)) {
+            return Result.failure(IllegalStateException("Secure Keystore session write failed."))
+        }
         return Result.success(finalAccount)
     }
 
     /**
-     * Recovers password via Recovery Code (preferred) or Date of Birth (backward-compatible).
-     * Uses uniform non-enumerating errors so attackers cannot probe valid usernames.
+     * Password recovery:
+     *  - For accounts with a Recovery Code (all v1.5.0+ accounts), requires the Recovery Code.
+     *  - Legacy accounts created before recovery codes retain backward-compatible DOB fallback,
+     *    and immediately receive a freshly generated Recovery Code on reset.
      */
-    fun resetPasswordWithDob(username: String, dobOrRecoveryCode: String, newPassword: String): Result<UserAccount> {
+    fun resetPasswordWithDob(username: String, recoveryCodeOrLegacyDob: String, newPassword: String): Result<UserAccount> {
+        checkThrottle()?.let { return Result.failure(IllegalStateException(it)) }
+
         val cleanUser = username.trim().lowercase()
-        val input = dobOrRecoveryCode.trim()
-        if (newPassword.length < 4) {
-            return Result.failure(IllegalArgumentException("New password must be at least 4 characters"))
+        val input = recoveryCodeOrLegacyDob.trim()
+        if (newPassword.length < MIN_PASSWORD_LEN) {
+            return Result.failure(IllegalArgumentException("New password must be at least $MIN_PASSWORD_LEN characters"))
         }
+
         var accounts = getAllAccounts()
         var target = accounts.firstOrNull { it.username.equals(cleanUser, ignoreCase = true) }
         if (target == null) {
@@ -211,21 +289,42 @@ class UserAccountStore(context: Context) {
             target = accounts.firstOrNull { it.username.equals(cleanUser, ignoreCase = true) }
         }
         if (target == null) {
-            return Result.failure(IllegalArgumentException("Verification failed. Check your username and DOB or Recovery Code."))
+            recordFailedAttempt()
+            return Result.failure(IllegalArgumentException("Verification failed. Check your username and Recovery Code."))
         }
 
-        val dobMatched = normalizeDob(target.dob) == normalizeDob(input)
-        val codeMatched = target.recoveryCodeHash.isNotBlank() &&
-            verifyPbkdf2(normalizeRecoveryInput(input), target.recoveryCodeHash)
+        val hasRecoveryCode = target.recoveryCodeHash.isNotBlank()
+        val codeMatched = hasRecoveryCode && verifyPbkdf2(normalizeRecoveryInput(input), target.recoveryCodeHash)
+        // Retire DOB-only reset for accounts that already have a cryptographic recovery code!
+        val legacyDobMatched = !hasRecoveryCode && normalizeDob(target.dob) == normalizeDob(input)
 
-        if (!dobMatched && !codeMatched) {
-            return Result.failure(IllegalArgumentException("Verification failed. Check your username and DOB or Recovery Code."))
+        if (!codeMatched && !legacyDobMatched) {
+            recordFailedAttempt()
+            return Result.failure(
+                IllegalArgumentException(
+                    if (hasRecoveryCode) "Verification failed. Enter the Recovery Code saved when creating this account."
+                    else "Verification failed. Check your username and recovery details."
+                )
+            )
         }
 
-        val updatedAccount = target.copy(passwordHash = hashSecretPbkdf2(newPassword))
-        val updatedList = accounts.map { if (it.username.equals(cleanUser, ignoreCase = true)) updatedAccount else it }
-        saveAllAccounts(updatedList, syncExternal = true)
-        writeEncryptedPref(KEY_ACTIVE_USER, updatedAccount.username)
+        clearFailedAttempts()
+        // Invalidate existing active session before applying password update
+        prefs.edit().remove(KEY_ACTIVE_USER).apply()
+
+        val upgradedRecoveryHash = if (target.recoveryCodeHash.isBlank()) {
+            hashSecretPbkdf2(normalizeRecoveryInput(generateRecoveryCode()))
+        } else {
+            target.recoveryCodeHash
+        }
+        val updatedAccount = target.copy(
+            passwordHash = hashSecretPbkdf2(newPassword),
+            recoveryCodeHash = upgradedRecoveryHash
+        )
+        val updatedList = accounts.map { if (it.accountId == updatedAccount.accountId) updatedAccount else it }
+        if (!saveAllAccounts(updatedList, syncExternal = true) || !writeEncryptedPref(KEY_ACTIVE_USER, updatedAccount.username)) {
+            return Result.failure(IllegalStateException("Secure Keystore update failed. Please try again."))
+        }
         return Result.success(updatedAccount)
     }
 
@@ -244,15 +343,24 @@ class UserAccountStore(context: Context) {
             languages = languages ?: current.languages,
             favoriteArtists = favoriteArtists ?: current.favoriteArtists
         )
-        val all = getAllAccounts().map { if (it.username.equals(current.username, ignoreCase = true)) updated else it }
-        saveAllAccounts(all, syncExternal = true)
-        return updated
+        val all = getAllAccounts().map { if (it.accountId == current.accountId) updated else it }
+        return if (saveAllAccounts(all, syncExternal = true)) updated else null
     }
 
     fun deleteActiveAccount(): Boolean {
         val current = getCurrentUser() ?: return false
         val clean = current.username.trim().lowercase()
-        val remaining = getAllAccounts().filterNot { it.username.equals(clean, ignoreCase = true) }
+        val now = System.currentTimeMillis()
+
+        val delIds = getDeletedAccountIds().toMutableMap()
+        val delUsers = getDeletedUsernames().toMutableMap()
+        delIds[current.accountId] = now
+        delUsers[clean] = now
+        saveTombstones(delIds, delUsers)
+
+        val remaining = getAllAccounts().filterNot {
+            it.accountId == current.accountId || it.username.equals(clean, ignoreCase = true)
+        }
         cachedUserLibraries.remove(clean)
         prefs.edit().remove(KEY_ACTIVE_USER).apply()
         if (remaining.isEmpty()) {
@@ -266,6 +374,28 @@ class UserAccountStore(context: Context) {
 
     fun logout() {
         prefs.edit().remove(KEY_ACTIVE_USER).apply()
+    }
+
+    private fun checkThrottle(): String? {
+        val now = System.currentTimeMillis()
+        if (now < lockoutUntilMs) {
+            val sec = ((lockoutUntilMs - now) / 1000L).coerceAtLeast(1L)
+            return "Too many failed attempts. Try again in ${sec}s."
+        }
+        return null
+    }
+
+    private fun recordFailedAttempt() {
+        failedAttempts++
+        if (failedAttempts >= MAX_FAILED_ATTEMPTS) {
+            lockoutUntilMs = System.currentTimeMillis() + LOCKOUT_DURATION_MS
+            failedAttempts = 0
+        }
+    }
+
+    private fun clearFailedAttempts() {
+        failedAttempts = 0
+        lockoutUntilMs = 0L
     }
 
     private fun generateRecoveryCode(): String {
@@ -291,7 +421,6 @@ class UserAccountStore(context: Context) {
         if (storedHash.startsWith(PBKDF2_PREFIX)) {
             return verifyPbkdf2(password, storedHash)
         }
-        // Backward compatibility with legacy v1.4.5-v1.4.7 SHA-256 accounts
         val legacy = legacySha256(username, password)
         return MessageDigest.isEqual(legacy.toByteArray(Charsets.UTF_8), storedHash.toByteArray(Charsets.UTF_8))
     }
@@ -329,10 +458,15 @@ class UserAccountStore(context: Context) {
         }.getOrNull()
     }
 
-    private companion object {
-        const val KEY_ACCOUNTS = "accounts_json"
-        const val KEY_ACTIVE_USER = "active_username"
-        const val PBKDF2_PREFIX = "pbkdf2_sha256$"
-        const val PBKDF2_ITERATIONS = 120_000
+    companion object {
+        const val MIN_PASSWORD_LEN = 8
+        private const val MAX_FAILED_ATTEMPTS = 5
+        private const val LOCKOUT_DURATION_MS = 60_000L
+        private const val KEY_ACCOUNTS = "accounts_json"
+        private const val KEY_ACTIVE_USER = "active_username"
+        private const val KEY_DELETED_IDS = "deleted_account_ids_v1"
+        private const val KEY_DELETED_USERS = "deleted_usernames_v1"
+        private const val PBKDF2_PREFIX = "pbkdf2_sha256$"
+        private const val PBKDF2_ITERATIONS = 120_000
     }
 }
