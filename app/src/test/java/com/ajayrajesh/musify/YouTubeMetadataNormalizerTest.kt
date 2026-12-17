@@ -14,7 +14,7 @@ class YouTubeMetadataNormalizerTest {
         assertTrue(YouTubeMetadataNormalizer.isUnwantedVideoOrMix(null, "Sweety Video Song | Lucky The Racer Malayalam", durationSec = 261))
         assertTrue(YouTubeMetadataNormalizer.isUnwantedVideoOrMix(null, "Non-Stop 1 Hour LoFi Jukebox Mix", durationSec = 3600))
         assertTrue(YouTubeMetadataNormalizer.isUnwantedVideoOrMix(null, "Full Album Audio Jukebox", durationSec = 1800))
-        assertTrue(YouTubeMetadataNormalizer.isUnwantedVideoOrMix(null, "Valid Title", durationSec = 700)) // > 9 min
+        assertTrue(YouTubeMetadataNormalizer.isUnwantedVideoOrMix(null, "Valid Title", durationSec = 780)) // > 12 min
         assertTrue(YouTubeMetadataNormalizer.isUnwantedVideoOrMix(null, "Short Clip", durationSec = 20)) // < 45 sec
     }
 
