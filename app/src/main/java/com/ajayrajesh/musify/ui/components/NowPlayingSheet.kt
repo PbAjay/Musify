@@ -2,6 +2,7 @@ package com.ajayrajesh.musify.ui.components
 
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -163,6 +164,14 @@ fun NowPlayingSheet(
         animationSpec = tween(durationMillis = 320),
         label = "coverAlpha"
     )
+
+    BackHandler(enabled = true) {
+        when {
+            modal != NowPlayingModal.NONE -> modal = NowPlayingModal.NONE
+            lyricsOnTop -> lyricsOnTop = false
+            else -> onDismiss()
+        }
+    }
 
     Box(
         modifier = Modifier
