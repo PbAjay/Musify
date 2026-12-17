@@ -350,7 +350,17 @@ class TasteEngine {
 
                 // 3. Controlled artist & composer score (logarithmic cap so one artist never dominates)
                 val rawArtistPref = ln(1.0 + (artistRankMap[candArtistLower] ?: 0).toDouble()) * 3.8
-                val rawDirectorPref = ln(1.0 + (directorRankMap[candArtistLower] ?: 0).toDouble()) * 4.2
+                val candidateDirectors = song.tags.mapNotNull { t ->
+                    val lt = t.lowercase()
+                    when {
+                        lt.startsWith("composer:") -> t.substringAfter(":").trim().lowercase()
+                        lt.startsWith("director:") -> t.substringAfter(":").trim().lowercase()
+                        else -> null
+                    }
+                }.filter { it.isNotBlank() }
+                val matchedDirectorHits = candidateDirectors.maxOfOrNull { d -> directorRankMap[d] ?: 0 }
+                    ?: (directorRankMap[candArtistLower] ?: 0)
+                val rawDirectorPref = ln(1.0 + matchedDirectorHits.toDouble()) * 4.2
                 var artistScore = rawArtistPref + rawDirectorPref
 
                 // 4. Cross-artist musical similarity & discovery boost
@@ -759,7 +769,8 @@ class TasteEngine {
 
     fun detectSearchArtistCandidate(
         rawQuery: String,
-        results: List<Song>
+        results: List<Song>,
+        artistStudioNames: Collection<String> = emptyList()
     ): String? {
         val cleaned = rawQuery.trim()
             .replace(
@@ -774,11 +785,15 @@ class TasteEngine {
         val phoneticClean = YouTubeMetadataNormalizer.canonicalizePhonetic(cleaned)
         val tokens = phoneticClean.split(" ").filter { it.length >= 2 }
 
-        // 1. Check Artist Studio / known catalog first via phonetic matching
-        val knownSeed = ONBOARDING_ARTISTS.firstOrNull { seed ->
-            val sp = YouTubeMetadataNormalizer.canonicalizePhonetic(seed.name)
+        // 1. Explicitly check saved Artist Studio collection + known catalog first via phonetic matching
+        val studioPool = (artistStudioNames + ONBOARDING_ARTISTS.map { it.name })
+            .map { it.trim() }
+            .filter { it.length >= 2 }
+            .distinctBy { it.lowercase() }
+        val knownSeed = studioPool.firstOrNull { studioArtist ->
+            val sp = YouTubeMetadataNormalizer.canonicalizePhonetic(studioArtist)
             sp == phoneticClean || sp.contains(phoneticClean) || phoneticClean.contains(sp)
-        }?.name
+        }
 
         // 2. Match against actual returned songs using phonetic equality (handles Adithya == Aditya)
         val matchedArtists = results.flatMap { extractArtists(it.artist) }
@@ -845,8 +860,8 @@ class TasteEngine {
         val d1 = topDirectors.getOrNull(0)?.first ?: topArtists.getOrNull(0)?.first
         val d2 = topDirectors.getOrNull(1)?.first ?: topArtists.getOrNull(1)?.first
 
-        if (e1 != null && g1 != null) add("$e1 $g1 songs mix")
-        if (g1 != null && g2 != null && g1 != g2) add("$g1 $g2 songs mix")
+        if (e1 != null && g1 != null) add("$e1 $g1 songs")
+        if (g1 != null && g2 != null && g1 != g2) add("$g1 $g2 songs")
         if (g1 != null) add("$g1 trending songs 2026")
         if (d1 != null && g1 != null) add("$d1 $g1 songs")
         if (d2 != null && e1 != null) add("$d2 $e1 songs")
@@ -856,7 +871,7 @@ class TasteEngine {
             val lEmo = latestSig.emotions.firstOrNull()
             val lGen = latestSig.typeAndGenre.firstOrNull()
             if (lEmo != null || lGen != null) {
-                add("${lEmo.orEmpty()} ${lGen.orEmpty()} songs playlist".trim())
+                add("${lEmo.orEmpty()} ${lGen.orEmpty()} songs".trim())
             }
         }
 
