@@ -129,7 +129,11 @@ class MusifyDspProcessor : BaseAudioProcessor() {
     }
 
     fun tryInitializeLiteRtModel(context: Context): Boolean {
-        return rack.liteRtRuntime.tryLoadBundledAssetModel(context)
+        val loaded = rack.liteRtRuntime.tryLoadBundledAssetModel(context)
+        if (loaded) {
+            rack.startNeuralSchedulerIfModelReady()
+        }
+        return loaded
     }
 
     fun notifyTrackChanged() {
