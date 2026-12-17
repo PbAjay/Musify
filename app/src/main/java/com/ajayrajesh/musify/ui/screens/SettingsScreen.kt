@@ -1,5 +1,6 @@
 package com.ajayrajesh.musify.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
@@ -61,6 +62,14 @@ fun SettingsScreen(vm: MusifyViewModel, onBack: (() -> Unit)? = null, onSignOut:
     LaunchedEffect(activePage) {
         if (activePage == SettingsPage.DATA_USAGE || activePage == SettingsPage.ROOT) {
             vm.refreshDataUsage()
+        }
+    }
+
+    BackHandler(enabled = activePage != SettingsPage.ROOT || onBack != null) {
+        if (activePage != SettingsPage.ROOT) {
+            activePage = SettingsPage.ROOT
+        } else {
+            onBack?.invoke()
         }
     }
 
@@ -410,26 +419,49 @@ private fun SecurityVaultSettingsPage(vm: MusifyViewModel) {
     }
 
     if (showRestorePassDialog && pendingRestoreBytes != null) {
+        var replaceLibrary by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { showRestorePassDialog = false },
             containerColor = MusifySurface,
             title = { Text("Restore Library Backup", color = Color.White, fontWeight = FontWeight.Bold) },
             text = {
-                OutlinedTextField(
-                    value = restorePassphrase,
-                    onValueChange = { restorePassphrase = it },
-                    label = { Text("Enter Backup Passphrase") },
-                    singleLine = true
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = restorePassphrase,
+                        onValueChange = { restorePassphrase = it },
+                        label = { Text("Enter Backup Passphrase") },
+                        singleLine = true
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = if (replaceLibrary) "Mode: Replace Library" else "Mode: Merge With Existing",
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (replaceLibrary) "Replaces likes & playlists to match backup exactly" else "Combines backup items while honoring deletions",
+                                color = MusifyTextMuted,
+                                fontSize = 11.sp
+                            )
+                        }
+                        Switch(checked = replaceLibrary, onCheckedChange = { replaceLibrary = it })
+                    }
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    pendingRestoreBytes?.let { vm.importEncryptedLibraryBackup(it, restorePassphrase) }
+                    pendingRestoreBytes?.let { vm.importEncryptedLibraryBackup(it, restorePassphrase, replaceExisting = replaceLibrary) }
                     restorePassphrase = ""
                     pendingRestoreBytes = null
                     showRestorePassDialog = false
                 }) {
-                    Text("Restore", color = MusifyEmerald, fontWeight = FontWeight.Bold)
+                    Text(if (replaceLibrary) "Replace" else "Merge", color = MusifyEmerald, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
