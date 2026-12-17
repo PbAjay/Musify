@@ -5,6 +5,8 @@ import android.net.Uri
 import com.ajayrajesh.musify.model.UserAccount
 import com.ajayrajesh.musify.security.MusifyVaultCrypto
 import com.google.gson.Gson
+import com.google.gson.GsonBuilder
+import com.google.gson.InstanceCreator
 import com.google.gson.reflect.TypeToken
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -21,7 +23,20 @@ class UserAccountStore(context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences("musify_accounts_vault", Context.MODE_PRIVATE)
     private val externalBackup = ExternalAccountBackup(context.applicationContext)
-    private val gson = Gson()
+    private val gson: Gson = GsonBuilder()
+        .registerTypeAdapter(
+            UserAccount::class.java,
+            InstanceCreator<UserAccount> {
+                UserAccount(
+                    accountId = "",
+                    username = "",
+                    displayName = "",
+                    dob = "",
+                    passwordHash = ""
+                )
+            }
+        )
+        .create()
     private val secureRandom = SecureRandom()
 
     private val cachedUserLibraries = LinkedHashMap<String, String>()
@@ -29,7 +44,7 @@ class UserAccountStore(context: Context) {
     private var lockoutUntilMs: Long = 0L
 
     init {
-        restoreFromExternalBackupIfNeeded(forceMerge = false)
+        runCatching { restoreFromExternalBackupIfNeeded(forceMerge = false) }
     }
 
     private fun readEncryptedPref(key: String): String? {
@@ -78,8 +93,17 @@ class UserAccountStore(context: Context) {
             val delIds = getDeletedAccountIds()
             val delUsers = getDeletedUsernames()
             raw.map { acc ->
-                if (acc.accountId.isBlank()) acc.copy(accountId = UUID.nameUUIDFromBytes(acc.username.lowercase().toByteArray()).toString())
-                else acc
+                val uKey = acc.username.orEmpty().trim().lowercase()
+                val safeId = acc.accountId.orEmpty().ifBlank {
+                    UUID.nameUUIDFromBytes(uKey.toByteArray()).toString()
+                }
+                acc.copy(
+                    accountId = safeId,
+                    recoveryCodeHash = acc.recoveryCodeHash.orEmpty(),
+                    avatarUri = acc.avatarUri.orEmpty(),
+                    languages = acc.languages ?: emptyList(),
+                    favoriteArtists = acc.favoriteArtists ?: emptyList()
+                )
             }.filterNot { acc ->
                 val uKey = acc.username.trim().lowercase()
                 val delTs = maxOf(delIds[acc.accountId] ?: 0L, delUsers[uKey] ?: 0L)
@@ -132,10 +156,10 @@ class UserAccountStore(context: Context) {
     private fun mergeEnvelopeIntoLocal(envelope: ExternalAccountBackup.ExternalBackupEnvelope): Int {
         val delIds = getDeletedAccountIds().toMutableMap()
         val delUsers = getDeletedUsernames().toMutableMap()
-        envelope.deletedAccountIds.forEach { (id, ts) ->
+        (envelope.deletedAccountIds ?: emptyMap()).forEach { (id, ts) ->
             if (ts > (delIds[id] ?: 0L)) delIds[id] = ts
         }
-        envelope.deletedUsernames.forEach { (u, ts) ->
+        (envelope.deletedUsernames ?: emptyMap()).forEach { (u, ts) ->
             val key = u.trim().lowercase()
             if (ts > (delUsers[key] ?: 0L)) delUsers[key] = ts
         }
@@ -143,12 +167,19 @@ class UserAccountStore(context: Context) {
 
         val mergedMap = LinkedHashMap<String, UserAccount>()
         var restored = 0
-        for (acc in envelope.accounts) {
-            val uKey = acc.username.trim().lowercase()
-            val stableId = acc.accountId.ifBlank { UUID.nameUUIDFromBytes(uKey.toByteArray()).toString() }
+        for (acc in (envelope.accounts ?: emptyList())) {
+            val uKey = acc.username.orEmpty().trim().lowercase()
+            if (uKey.isBlank()) continue
+            val stableId = acc.accountId.orEmpty().ifBlank { UUID.nameUUIDFromBytes(uKey.toByteArray()).toString() }
             val delTs = maxOf(delIds[stableId] ?: 0L, delUsers[uKey] ?: 0L)
             if (delTs > 0L && delTs >= acc.createdAt) continue
-            mergedMap[stableId] = acc.copy(accountId = stableId)
+            mergedMap[stableId] = acc.copy(
+                accountId = stableId,
+                recoveryCodeHash = acc.recoveryCodeHash.orEmpty(),
+                avatarUri = acc.avatarUri.orEmpty(),
+                languages = acc.languages ?: emptyList(),
+                favoriteArtists = acc.favoriteArtists ?: emptyList()
+            )
             restored++
         }
         for (acc in getAllAccounts()) {
