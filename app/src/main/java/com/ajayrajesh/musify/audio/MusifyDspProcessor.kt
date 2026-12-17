@@ -106,6 +106,7 @@ class MusifyDspProcessor : BaseAudioProcessor() {
 
     private val rack = MusifyMasterRack()
     val neuralMaster: MusifyAiRestorationEngine get() = rack.firstAi
+    val liteRtRuntime: com.ajayrajesh.musify.audio.engine.LiteRtAudioModelRuntime get() = rack.liteRtRuntime
     val secondAi: MusifySecondAiHarmonizer get() = rack.secondAi
     private val frame = DoubleArray(2)
     private var preGain: Double = 1.0
