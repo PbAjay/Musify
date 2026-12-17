@@ -10,6 +10,8 @@ import android.os.Environment
 import android.provider.MediaStore
 import com.ajayrajesh.musify.model.UserAccount
 import com.google.gson.Gson
+import com.google.gson.GsonBuilder
+import com.google.gson.InstanceCreator
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
@@ -43,7 +45,24 @@ class ExternalAccountBackup(private val context: Context) {
         val deletedUsernames: Map<String, Long> = emptyMap()
     )
 
-    private val gson = Gson()
+    private val gson: Gson = GsonBuilder()
+        .registerTypeAdapter(
+            UserAccount::class.java,
+            InstanceCreator<UserAccount> {
+                UserAccount(
+                    accountId = "",
+                    username = "",
+                    displayName = "",
+                    dob = "",
+                    passwordHash = ""
+                )
+            }
+        )
+        .registerTypeAdapter(
+            ExternalBackupEnvelope::class.java,
+            InstanceCreator<ExternalBackupEnvelope> { ExternalBackupEnvelope() }
+        )
+        .create()
     private val secureRandom = SecureRandom()
 
     fun saveBackup(
@@ -138,11 +157,11 @@ class ExternalAccountBackup(private val context: Context) {
 
         for (env in sorted) {
             if (env.updatedAt > latestTs) latestTs = env.updatedAt
-            env.deletedAccountIds.forEach { (id, ts) ->
+            (env.deletedAccountIds ?: emptyMap()).forEach { (id, ts) ->
                 val prev = tombstonesById[id] ?: 0L
                 if (ts > prev) tombstonesById[id] = ts
             }
-            env.deletedUsernames.forEach { (user, ts) ->
+            (env.deletedUsernames ?: emptyMap()).forEach { (user, ts) ->
                 val key = user.trim().lowercase()
                 val prev = tombstonesByUser[key] ?: 0L
                 if (ts > prev) tombstonesByUser[key] = ts
@@ -150,21 +169,29 @@ class ExternalAccountBackup(private val context: Context) {
         }
 
         for (env in sorted) {
-            for (acc in env.accounts) {
-                val uKey = acc.username.trim().lowercase()
-                val idDelTs = tombstonesById[acc.accountId] ?: 0L
+            for (acc in (env.accounts ?: emptyList())) {
+                val uKey = acc.username.orEmpty().trim().lowercase()
+                if (uKey.isBlank()) continue
+                val safeId = acc.accountId.orEmpty().ifBlank { uKey }
+                val idDelTs = tombstonesById[safeId] ?: 0L
                 val userDelTs = tombstonesByUser[uKey] ?: 0L
                 val delTs = maxOf(idDelTs, userDelTs)
                 if (delTs > 0L && delTs >= acc.createdAt) {
-                    accountById.remove(acc.accountId)
+                    accountById.remove(safeId)
                     continue
                 }
-                accountById[acc.accountId.ifBlank { uKey }] = acc
+                accountById[safeId] = acc.copy(
+                    accountId = safeId,
+                    recoveryCodeHash = acc.recoveryCodeHash.orEmpty(),
+                    avatarUri = acc.avatarUri.orEmpty(),
+                    languages = acc.languages ?: emptyList(),
+                    favoriteArtists = acc.favoriteArtists ?: emptyList()
+                )
             }
-            for ((user, libJson) in env.userLibraries) {
+            for ((user, libJson) in (env.userLibraries ?: emptyMap())) {
                 val uKey = user.trim().lowercase()
                 if ((tombstonesByUser[uKey] ?: 0L) > 0L) continue
-                if (libJson.isNotBlank()) {
+                if (!libJson.isNullOrBlank()) {
                     libMap[uKey] = libJson
                 }
             }
