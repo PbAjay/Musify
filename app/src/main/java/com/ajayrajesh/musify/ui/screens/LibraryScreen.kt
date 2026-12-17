@@ -1,5 +1,6 @@
 package com.ajayrajesh.musify.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -118,6 +119,15 @@ fun LibraryScreen(
     LaunchedEffect(subView) {
         if (subView == LibrarySubView.LOCAL_DEVICE && localSongs.isEmpty()) {
             vm.scanLocalDeviceMusic()
+        }
+    }
+
+    BackHandler(enabled = showCreateDialog || showImportDialog || openedPlaylist != null || subView != LibrarySubView.ROOT) {
+        when {
+            showCreateDialog -> showCreateDialog = false
+            showImportDialog -> showImportDialog = false
+            openedPlaylist != null -> openedPlaylist = null
+            subView != LibrarySubView.ROOT -> subView = LibrarySubView.ROOT
         }
     }
 
