@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -208,6 +209,25 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
             NavTab("Explore", Icons.Rounded.Explore),
             NavTab("Library", Icons.Rounded.LibraryMusic)
         )
+    }
+
+
+    val canHandleSystemBack = showDevNotifs ||
+        (showNowPlaying && playerState.currentSong != null) ||
+        openedArtistProfile != null ||
+        showListeningStats ||
+        showMiniSettings ||
+        selectedTab != 0
+
+    BackHandler(enabled = canHandleSystemBack) {
+        when {
+            showDevNotifs -> showDevNotifs = false
+            showNowPlaying && playerState.currentSong != null -> showNowPlaying = false
+            openedArtistProfile != null -> vm.closeArtistProfile()
+            showListeningStats -> showListeningStats = false
+            showMiniSettings -> showMiniSettings = false
+            selectedTab != 0 -> selectedTab = 0
+        }
     }
 
     Box(
