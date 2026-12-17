@@ -71,9 +71,10 @@ class LocalStorage(context: Context) {
         return MusifyVaultCrypto.decryptString(raw).takeIf { it.isNotBlank() }
     }
 
-    private fun writeEncrypted(key: String, plainJson: String) {
-        val enc = MusifyVaultCrypto.encryptString(plainJson)
+    private fun writeEncrypted(key: String, plainJson: String): Boolean {
+        val enc = MusifyVaultCrypto.encryptStringStrict(plainJson).getOrNull() ?: return false
         prefs.edit().putString(key, enc).apply()
+        return true
     }
 
     private fun migratePlaintextEntriesIfNeeded() {
@@ -83,8 +84,11 @@ class LocalStorage(context: Context) {
         for (k in keys) {
             val raw = prefs.getString(k, null)
             if (!raw.isNullOrBlank() && !MusifyVaultCrypto.isEncryptedPayload(raw)) {
-                editor.putString(k, MusifyVaultCrypto.encryptString(raw))
-                changed = true
+                val enc = MusifyVaultCrypto.encryptStringStrict(raw).getOrNull()
+                if (enc != null) {
+                    editor.putString(k, enc)
+                    changed = true
+                }
             }
         }
         if (changed) editor.apply()
@@ -173,7 +177,7 @@ class LocalStorage(context: Context) {
 
     fun saveCachedLyrics(songId: String, lyrics: LyricsData) {
         if (songId.isBlank()) return
-        val enc = MusifyVaultCrypto.encryptString(gson.toJson(lyrics))
+        val enc = MusifyVaultCrypto.encryptStringStrict(gson.toJson(lyrics)).getOrNull() ?: return
         lyricsPrefs.edit().putString("lyr_$songId", enc).apply()
     }
 
@@ -243,41 +247,113 @@ class LocalStorage(context: Context) {
             .apply()
     }
 
+    enum class BackupImportStrategy {
+        REPLACE,
+        MERGE
+    }
+
     data class LibraryBackupPayload(
+        val backupId: String = java.util.UUID.randomUUID().toString(),
+        val schemaVersion: Int = 2,
+        val createdAt: Long = System.currentTimeMillis(),
         val likedSongs: List<Song> = emptyList(),
         val playlists: List<Playlist> = emptyList(),
         val history: List<ListeningRecord> = emptyList(),
-        val recentSearches: List<String> = emptyList()
+        val recentSearches: List<String> = emptyList(),
+        val deletedLikedSongIds: Set<String> = emptySet(),
+        val deletedPlaylistIds: Set<String> = emptySet()
     )
+
+    fun recordLikedSongDeletion(songId: String) {
+        if (songId.isBlank()) return
+        val updated = getDeletedLikedSongIds() + songId
+        writeEncrypted(KEY_DELETED_LIKED, gson.toJson(updated))
+    }
+
+    fun recordPlaylistDeletion(playlistId: String) {
+        if (playlistId.isBlank()) return
+        val updated = getDeletedPlaylistIds() + playlistId
+        writeEncrypted(KEY_DELETED_PLAYLISTS, gson.toJson(updated))
+    }
+
+    fun getDeletedLikedSongIds(): Set<String> {
+        val json = readDecrypted(KEY_DELETED_LIKED) ?: return emptySet()
+        return runCatching {
+            val type = object : TypeToken<Set<String>>() {}.type
+            gson.fromJson<Set<String>>(json, type) ?: emptySet()
+        }.getOrDefault(emptySet())
+    }
+
+    fun getDeletedPlaylistIds(): Set<String> {
+        val json = readDecrypted(KEY_DELETED_PLAYLISTS) ?: return emptySet()
+        return runCatching {
+            val type = object : TypeToken<Set<String>>() {}.type
+            gson.fromJson<Set<String>>(json, type) ?: emptySet()
+        }.getOrDefault(emptySet())
+    }
 
     fun exportLibraryBackupJson(): String {
         val payload = LibraryBackupPayload(
+            backupId = java.util.UUID.randomUUID().toString(),
+            schemaVersion = 2,
+            createdAt = System.currentTimeMillis(),
             likedSongs = getLikedSongs(),
             playlists = getPlaylists(),
             history = getHistory(),
-            recentSearches = getRecentSearches()
+            recentSearches = getRecentSearches(),
+            deletedLikedSongIds = getDeletedLikedSongIds(),
+            deletedPlaylistIds = getDeletedPlaylistIds()
         )
         return gson.toJson(payload)
     }
 
-    fun importLibraryBackupJson(plainJson: String): Boolean {
+    fun importLibraryBackupJson(
+        plainJson: String,
+        strategy: BackupImportStrategy = BackupImportStrategy.MERGE
+    ): Boolean {
         return runCatching {
             val payload = gson.fromJson(plainJson, LibraryBackupPayload::class.java) ?: return false
-            if (payload.likedSongs.isNotEmpty()) {
-                val merged = (payload.likedSongs + getLikedSongs()).distinctBy { it.id }
-                saveLikedSongs(merged)
-            }
-            if (payload.playlists.isNotEmpty()) {
-                val merged = (payload.playlists + getPlaylists()).distinctBy { it.id }
-                savePlaylists(merged)
-            }
-            if (payload.history.isNotEmpty()) {
-                val merged = (payload.history + getHistory()).sortedByDescending { it.playedAt }.take(600)
-                saveHistory(merged)
-            }
-            if (payload.recentSearches.isNotEmpty()) {
-                val merged = (payload.recentSearches + getRecentSearches()).distinct().take(15)
-                saveRecentSearches(merged)
+            val incomingDelLikes = payload.deletedLikedSongIds
+            val incomingDelPlaylists = payload.deletedPlaylistIds
+
+            when (strategy) {
+                BackupImportStrategy.REPLACE -> {
+                    // Explicit replacement: honors empty collections & deletions accurately
+                    saveLikedSongs(payload.likedSongs.map { it.withUpgradedArt() })
+                    savePlaylists(payload.playlists.map { pl -> pl.copy(songs = pl.songs.map { it.withUpgradedArt() }) })
+                    saveHistory(payload.history.map { rec -> rec.copy(song = rec.song.withUpgradedArt()) }.take(600))
+                    saveRecentSearches(payload.recentSearches.take(15))
+                    writeEncrypted(KEY_DELETED_LIKED, gson.toJson(incomingDelLikes))
+                    writeEncrypted(KEY_DELETED_PLAYLISTS, gson.toJson(incomingDelPlaylists))
+                }
+                BackupImportStrategy.MERGE -> {
+                    val allDelLikes = getDeletedLikedSongIds() + incomingDelLikes
+                    val allDelPlaylists = getDeletedPlaylistIds() + incomingDelPlaylists
+                    writeEncrypted(KEY_DELETED_LIKED, gson.toJson(allDelLikes))
+                    writeEncrypted(KEY_DELETED_PLAYLISTS, gson.toJson(allDelPlaylists))
+
+                    val mergedLikes = (payload.likedSongs + getLikedSongs())
+                        .distinctBy { it.id }
+                        .filterNot { it.id in allDelLikes }
+                        .map { it.withUpgradedArt() }
+                    saveLikedSongs(mergedLikes)
+
+                    val mergedPlaylists = (payload.playlists + getPlaylists())
+                        .distinctBy { it.id }
+                        .filterNot { it.id in allDelPlaylists }
+                        .map { pl -> pl.copy(songs = pl.songs.map { it.withUpgradedArt() }) }
+                    savePlaylists(mergedPlaylists)
+
+                    val mergedHistory = (payload.history + getHistory())
+                        .sortedByDescending { it.playedAt }
+                        .distinctBy { "${it.song.id}_${it.playedAt}" }
+                        .take(600)
+                        .map { rec -> rec.copy(song = rec.song.withUpgradedArt()) }
+                    saveHistory(mergedHistory)
+
+                    val mergedSearches = (payload.recentSearches + getRecentSearches()).distinct().take(15)
+                    saveRecentSearches(mergedSearches)
+                }
             }
             true
         }.getOrDefault(false)
@@ -293,5 +369,7 @@ class LocalStorage(context: Context) {
         private const val KEY_SEARCHES = "recent_searches"
         private const val KEY_SETTINGS = "user_settings"
         private const val KEY_ONBOARDING = "user_onboarding_v1"
+        private const val KEY_DELETED_LIKED = "deleted_liked_ids_v1"
+        private const val KEY_DELETED_PLAYLISTS = "deleted_playlist_ids_v1"
     }
 }
