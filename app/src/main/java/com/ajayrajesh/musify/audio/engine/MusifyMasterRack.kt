@@ -13,6 +13,9 @@ import com.ajayrajesh.musify.model.SpatialAudioMode
  * - CRYSTAL_VOCAL / CONCERT_3D / DEEP_BASS: Preserves each mode's dedicated Zero-EQ
  *   & selective control stages untouched.
  * - OFF (Studio Quality): Full bypass.
+ *
+ * Live FX (reverb, 8D-128D orbit, speaker flow, lo-fi warmth) run last in every mode via
+ * [liveFx], and also run when the spatial mode is OFF (see [isFxActive]).
  */
 class MusifyMasterRack {
 
@@ -27,9 +30,16 @@ class MusifyMasterRack {
     private val vocalFocus = VocalCenterFocusStage()
     private val spatialDome = SpatialDomeStage()
     private val multibandDynamics = MultibandDynamicsStage()
+    private val liveFx = LiveAudioFxStage()
 
     @Volatile
     private var activeSpatialMode: SpatialAudioMode = SpatialAudioMode.OFF
+
+    @Volatile
+    private var fxActive: Boolean = false
+
+    /** True while any live FX (reverb, 8D orbit, lo-fi warmth) is switched on. */
+    val isFxActive: Boolean get() = fxActive
 
     init {
         firstAi.linkedSecondAi = secondAi
@@ -46,8 +56,12 @@ class MusifyMasterRack {
         transientPunch,
         vocalFocus,
         spatialDome,
-        multibandDynamics
+        multibandDynamics,
+        liveFx
     )
+
+    /** Everything except the FX stage: FX orbit/reverb state must survive spatial-mode switches. */
+    private val modeStages: Array<AudioStage> = stages.filter { it !== liveFx }.toTypedArray()
 
     fun configure(sampleRate: Int) {
         for (stage in stages) {
@@ -60,7 +74,7 @@ class MusifyMasterRack {
         activeSpatialMode = params.spatialMode
         if (prevMode != activeSpatialMode) {
             // Clear stale filter states on mode transitions so no EQ leaks across modes
-            reset()
+            for (stage in modeStages) stage.reset()
         }
 
         val isMusifyAi = params.enabled && params.spatialMode == SpatialAudioMode.MUSIFY_AI
@@ -114,6 +128,17 @@ class MusifyMasterRack {
             releaseMs = params.compReleaseMs,
             makeupDb = if (legacyActive) params.compMakeupDb else 0f
         )
+
+        fxActive = params.enabled &&
+            (params.fxReverbMix > 0.002f || params.fxOrbital8D || params.fxLofiWarmth > 0.002f)
+        liveFx.setFx(
+            reverbMix = if (fxActive) params.fxReverbMix else 0f,
+            orbital8D = fxActive && params.fxOrbital8D,
+            lofiWarmth = if (fxActive) params.fxLofiWarmth else 0f,
+            speakerFlow = params.fxOrbitalSpeakerFlow,
+            orbitRateHz = params.fxOrbitalSpeedHz,
+            spatialDimension = params.fxSpatialDimension
+        )
     }
 
     fun processPreEq(frame: DoubleArray) {
@@ -127,16 +152,18 @@ class MusifyMasterRack {
     }
 
     fun processPostEq(frame: DoubleArray) {
-        if (activeSpatialMode == SpatialAudioMode.MUSIFY_AI) {
-            return
+        if (activeSpatialMode != SpatialAudioMode.MUSIFY_AI) {
+            selectiveEq.processStereo(frame)
+            subBass.processStereo(frame)
+            codecRestorer.processStereo(frame)
+            transientPunch.processStereo(frame)
+            vocalFocus.processStereo(frame)
+            spatialDome.processStereo(frame)
+            multibandDynamics.processStereo(frame)
         }
-        selectiveEq.processStereo(frame)
-        subBass.processStereo(frame)
-        codecRestorer.processStereo(frame)
-        transientPunch.processStereo(frame)
-        vocalFocus.processStereo(frame)
-        spatialDome.processStereo(frame)
-        multibandDynamics.processStereo(frame)
+        if (fxActive) {
+            liveFx.processStereo(frame)
+        }
     }
 
     fun quantize16Bit(sample: Double, isRight: Boolean): Short {
