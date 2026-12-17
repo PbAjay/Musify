@@ -1,12 +1,15 @@
 package com.ajayrajesh.musify.audio
 
+import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import com.ajayrajesh.musify.audio.core.MusifyNeuralCore
+import com.ajayrajesh.musify.audio.engine.HardwareCalibration
 import com.ajayrajesh.musify.audio.engine.MusifyMasterRack
+import com.ajayrajesh.musify.audio.engine.OutputHardwareOptimizer
 import com.ajayrajesh.musify.audio.engine.MusifySecondAiHarmonizer
 import com.ajayrajesh.musify.audio.engine.MusifyAiRestorationEngine
 import com.ajayrajesh.musify.model.AudioQuality
@@ -92,7 +95,8 @@ class DspParams(
 @OptIn(UnstableApi::class)
 class MusifyDspProcessor : BaseAudioProcessor() {
 
-    private val pendingParams = AtomicReference<DspParams?>(null)
+    private val pendingParams = AtomicReference<Pair<DspParams, HardwareCalibration>?>(null)
+    private val pendingTrackReset = java.util.concurrent.atomic.AtomicBoolean(false)
     private var active: DspParams = DspParams.BYPASS
     private var wet: Double = 0.0
 
@@ -120,8 +124,16 @@ class MusifyDspProcessor : BaseAudioProcessor() {
     private var smoothedWetRms: Double = 0.0
     private var abGainMatchLinear: Double = 1.0
 
-    fun setParams(params: DspParams) {
-        pendingParams.set(params)
+    fun setParams(params: DspParams, calibration: HardwareCalibration = OutputHardwareOptimizer.currentCalibration()) {
+        pendingParams.set(params to calibration)
+    }
+
+    fun tryInitializeLiteRtModel(context: Context): Boolean {
+        return rack.liteRtRuntime.tryLoadBundledAssetModel(context)
+    }
+
+    fun notifyTrackChanged() {
+        pendingTrackReset.set(true)
     }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
@@ -139,7 +151,8 @@ class MusifyDspProcessor : BaseAudioProcessor() {
 
         rack.configure(sampleRate)
         MusifyNeuralCore.updateDecodedFormat(sampleRate, channels, floatInput)
-        applyParams(pendingParams.getAndSet(null) ?: active)
+        val pair = pendingParams.getAndSet(null)
+        applyParams(pair?.first ?: active, pair?.second ?: OutputHardwareOptimizer.currentCalibration())
 
         // IMPORTANT: output must stay 16-bit PCM. Media3's DefaultAudioProcessorChain appends
         // SonicAudioProcessor (speed/pitch) and SilenceSkippingAudioProcessor AFTER our processor,
@@ -149,7 +162,8 @@ class MusifyDspProcessor : BaseAudioProcessor() {
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
-        pendingParams.getAndSet(null)?.let { applyParams(it) }
+        if (pendingTrackReset.getAndSet(false)) { rack.reset() }
+        pendingParams.getAndSet(null)?.let { applyParams(it.first, it.second) }
 
         val remaining = inputBuffer.remaining()
         if (remaining <= 0) return
@@ -282,10 +296,10 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         return if (v.isNaN()) 0.0 else v.coerceIn(-1.0, 1.0)
     }
 
-    private fun applyParams(params: DspParams) {
+    private fun applyParams(params: DspParams, calibration: HardwareCalibration = OutputHardwareOptimizer.currentCalibration()) {
         active = params
         preGain = 10.0.pow(params.preGainDb.toDouble() / 20.0)
-        rack.updateParams(params)
+        rack.updateParams(params, calibration)
         if (!params.enabled || (params.spatialMode == SpatialAudioMode.OFF && !rack.isFxActive)) {
             wet = 0.0
             rack.reset()
