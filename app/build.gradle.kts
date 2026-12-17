@@ -12,9 +12,8 @@ android {
         applicationId = "com.ajayrajesh.musify"
         minSdk = 26
         targetSdk = 35
-        versionCode = 32
-        versionName = "1.4.8"
-
+        versionCode = 33
+        versionName = "1.5.0"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -37,8 +36,24 @@ android {
     }
 
     lint {
-        abortOnError = false
+        abortOnError = true
         checkReleaseBuilds = false
+        warningsAsErrors = false
+        disable += setOf(
+            "MissingTranslation",
+            "ExtraTranslation",
+            "UnusedResources",
+            "IconLauncherShape",
+            "IconDipSize",
+            "VectorPath",
+            "GradleDependency",
+            "NewerVersionAvailable",
+            "OldTargetApi"
+        )
+    }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
     }
 
     buildTypes {
@@ -103,8 +118,13 @@ dependencies {
 
     implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.1")
 
+    // Genuine on-device LiteRT runtime (Option A: ready for verified .tflite audio restoration models)
+    implementation("com.google.ai.edge.litert:litert:1.0.1")
+
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+
+    testImplementation("junit:junit:4.13.2")
 }
