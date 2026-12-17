@@ -1617,11 +1617,22 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 return@launch
             }
 
-            val detectedArtist = tasteEngine.detectSearchArtistCandidate(q, results)
+            val artistStudioNames = buildSet {
+                _artistRadios.value.mapNotNull { it.artistName.takeIf { n -> n.isNotBlank() } }.forEach { add(it) }
+                _onboarding.value.favoriteArtists.forEach { add(it) }
+                _currentUser.value?.favoriteArtists?.forEach { add(it) }
+            }
+            val detectedArtist = tasteEngine.detectSearchArtistCandidate(q, results, artistStudioNames)
                 ?: ytRepo.resolveCanonicalArtistName(q)
             if (detectedArtist != null) {
-                val artistTracks = ytRepo.searchArtistTracksStrict(detectedArtist, _settings.value.youtubeApiKey)
+                val primaryTracks = ytRepo.searchArtistTracksStrict(detectedArtist, _settings.value.youtubeApiKey)
                     .ifEmpty { results }
+                // Diversify the AI Artist Mix with similar artists so it feels like a genuine AI radio
+                val similarArtists = ytRepo.fetchSimilarArtists(detectedArtist).take(2)
+                val similarTracks = similarArtists.flatMap { sim ->
+                    ytRepo.searchMusicOnly("$sim top songs", _settings.value.youtubeApiKey).take(4)
+                }
+                val artistTracks = (primaryTracks + similarTracks).distinctBy { it.id }
                 val portraitUrl = ytRepo.fetchArtistPortraitUrl(detectedArtist)
                     ?: _artistImageMap.value[detectedArtist.lowercase()].orEmpty()
                 if (portraitUrl.isNotBlank()) {
@@ -1809,6 +1820,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 val comp = resolved.credits.composer.trim()
                 if (comp.length >= 2 && !comp.equals("Not listed", true) && !comp.equals("Unknown", true)) {
                     add("composer:$comp")
+                    add("director:$comp")
                 }
             }.distinct()
             val enrichedSong = resolved.song.copy(tags = creditTags)
