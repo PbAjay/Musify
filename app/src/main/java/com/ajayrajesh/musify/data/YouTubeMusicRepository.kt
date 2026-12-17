@@ -1189,11 +1189,14 @@ class YouTubeMusicRepository {
         if (YouTubeMetadataNormalizer.isUnwantedVideoOrMix(url = url, title = "track", durationSec = 0L)) return null
         return try {
             val info = StreamInfo.getInfo(ServiceList.YouTube, url)
-            if (YouTubeMetadataNormalizer.isUnwantedVideoOrMix(
+            val desc = runCatching { info.description?.content.orEmpty() }.getOrDefault("")
+            if (!YouTubeMetadataNormalizer.isValidMusicTrack(
                     url = info.url,
                     title = info.name.orEmpty(),
                     channel = info.uploaderName,
-                    durationSec = info.duration
+                    description = desc,
+                    durationSec = info.duration,
+                    fromYouTubeMusicSongs = url.contains("music.youtube.com", ignoreCase = true)
                 )
             ) return null
             val videoId = extractVideoId(info.url) ?: info.id
@@ -1416,7 +1419,7 @@ class YouTubeMusicRepository {
             val title = info.name?.trim().takeUnless { it.isNullOrBlank() } ?: "Imported Playlist"
             val tracks = info.relatedItems
                 .filterIsInstance<StreamInfoItem>()
-                .filter { it.duration in YouTubeMetadataNormalizer.MIN_SONG_DURATION_SEC..YouTubeMetadataNormalizer.MAX_SONG_DURATION_SEC && !YouTubeMetadataNormalizer.isUnwantedVideoOrMix(it.url, it.name.orEmpty(), it.uploaderName, it.duration) }
+                .filter { YouTubeMetadataNormalizer.isValidMusicTrack(url = it.url, title = it.name.orEmpty(), channel = it.uploaderName, durationSec = it.duration, fromYouTubeMusicSongs = clean.contains("music.youtube.com", ignoreCase = true)) }
                 .map { it.toSong(title) }
                 .distinctBy { it.id }
             if (tracks.isEmpty()) null else title to tracks
