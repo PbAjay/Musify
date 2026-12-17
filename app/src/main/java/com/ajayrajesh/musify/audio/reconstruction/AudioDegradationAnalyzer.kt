@@ -116,7 +116,7 @@ class AudioDegradationAnalyzer(
 
         val severity = when {
             effectiveBwHz <= 11_500 || clipRatio > 0.008f -> DegradationSeverity.SEVERE
-            effectiveBwHz <= 14_500 || clipRatio > 0.002f || crest < 2.4f -> DegradationSeverity.MODERATE
+            effectiveBwHz <= 14_500 || clipRatio > 0.002f || (rmsDb > -8.5f && crest < 2.2f) -> DegradationSeverity.MODERATE
             effectiveBwHz <= 17_500 || clipRatio > 0.0005f -> DegradationSeverity.LIGHT
             else -> DegradationSeverity.CLEAN
         }
