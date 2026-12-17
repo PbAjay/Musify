@@ -1,6 +1,7 @@
 package com.ajayrajesh.musify.data
 
 import android.content.Context
+import com.ajayrajesh.musify.audio.reconstruction.ReconstructionQualityLevel
 import com.ajayrajesh.musify.model.AudioQuality
 import com.ajayrajesh.musify.model.DownloadedTrack
 import com.ajayrajesh.musify.model.EnhancerLevel
@@ -232,7 +233,10 @@ class LocalStorage(context: Context) {
                 enhancerLevel = enhancer,
                 crossfadeSeconds = intVal("crossfadeSeconds", 3).coerceIn(0, 10),
                 encryptedVaultDownloads = bool("encryptedVaultDownloads", true),
-                vaultPinHash = str("vaultPinHash", "")
+                vaultPinHash = str("vaultPinHash", ""),
+                reconstructionQuality = runCatching {
+                    ReconstructionQualityLevel.valueOf(str("reconstructionQuality", ""))
+                }.getOrDefault(ReconstructionQualityLevel.BEST_AVAILABLE_LOSSLESS)
             )
         }.getOrDefault(UserSettings())
     }
