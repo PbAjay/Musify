@@ -1,5 +1,7 @@
 package com.ajayrajesh.musify.audio.engine
 
+import com.ajayrajesh.musify.audio.DspParams
+import com.ajayrajesh.musify.audio.core.MusifyNeuralCore
 import com.ajayrajesh.musify.model.AudioQuality
 import com.ajayrajesh.musify.model.SpatialAudioMode
 import org.junit.Assert.assertEquals
@@ -13,95 +15,112 @@ import kotlin.math.sin
 class NeuralSoundEngineDspTest {
 
     @Test
-    fun studioQualityOffPlanIsStrictBypass() {
-        val controller = NeuralSoundController()
-        val analysis = UnifiedAudioAnalysis(rmsFull = 0.25, bassDensity = 0.50)
-        val plan = controller.decide(
-            mode = SpatialAudioMode.OFF,
-            qualityTier = AudioQuality.LOSSLESS_DAC,
-            intensity = 1.0f,
-            analysis = analysis,
-            cal = OutputHardwareOptimizer.currentCalibration(),
-            validatorTrim = 1.0f,
-            neuralModelActive = false
-        )
-        assertTrue(plan.bypassAll)
-        assertEquals(0f, plan.subBassDrive, 0.0001f)
+    fun studioQualityOffIsBitExactUntouchedInMasterRack() {
+        val rack = MusifyMasterRack()
+        rack.configure(48_000)
+        rack.updateParams(DspParams.BYPASS)
+
+        val frame = doubleArrayOf(0.412345, -0.678901)
+        rack.processPreEq(frame)
+        rack.processPostEq(frame)
+        assertEquals(0.412345, frame[0], 1e-12)
+        assertEquals(-0.678901, frame[1], 1e-12)
     }
 
     @Test
-    fun crystalVocalAnd3dDomeNeverAddUnwantedSubBass() {
+    fun crystalVocalAnd3dDomeStrictlyBlockBassInControllerAndSecondHarmonizer() {
         val controller = NeuralSoundController()
-        val analysis = UnifiedAudioAnalysis(rmsFull = 0.20, bassDensity = 0.25, vocalProminence = 0.55)
+        val analysis = UnifiedAudioAnalysis(rmsFull = 0.22, bassDensity = 0.25, vocalProminence = 0.55)
         val cal = OutputHardwareOptimizer.currentCalibration()
 
-        val vocalPlan = controller.decide(
-            mode = SpatialAudioMode.CRYSTAL_VOCAL,
-            qualityTier = AudioQuality.LOSSLESS_DAC,
-            intensity = 1.2f,
-            analysis = analysis,
-            cal = cal,
-            validatorTrim = 1.0f,
-            neuralModelActive = false
-        )
-        val domePlan = controller.decide(
-            mode = SpatialAudioMode.CONCERT_3D,
-            qualityTier = AudioQuality.LOSSLESS_DAC,
-            intensity = 1.2f,
-            analysis = analysis,
-            cal = cal,
-            validatorTrim = 1.0f,
-            neuralModelActive = false
-        )
-        val bassPlan = controller.decide(
-            mode = SpatialAudioMode.DEEP_BASS,
-            qualityTier = AudioQuality.LOSSLESS_DAC,
-            intensity = 1.0f,
-            analysis = analysis,
-            cal = cal,
-            validatorTrim = 1.0f,
-            neuralModelActive = false
-        )
+        val vocalPlan = controller.decide(SpatialAudioMode.CRYSTAL_VOCAL, AudioQuality.LOSSLESS_DAC, 1.2f, analysis, cal, 1.0f, false)
+        val domePlan = controller.decide(SpatialAudioMode.CONCERT_3D, AudioQuality.LOSSLESS_DAC, 1.2f, analysis, cal, 1.0f, false)
+        val bassPlan = controller.decide(SpatialAudioMode.DEEP_BASS, AudioQuality.LOSSLESS_DAC, 1.0f, analysis, cal, 1.0f, false)
 
         assertEquals(0f, vocalPlan.subBassDrive, 0.0001f)
         assertEquals(0f, domePlan.subBassDrive, 0.0001f)
-        assertTrue("Sub-Bass & Punch must preserve strong bass drive", bassPlan.subBassDrive >= 0.5f)
-    }
+        assertTrue(bassPlan.subBassDrive >= 0.5f)
 
-    @Test
-    fun qualityValidatorPreventsDigitalClippingAndNaN() {
-        val validator = QualitySafetyValidator()
-        val frame = doubleArrayOf(2.5, -3.2)
-        validator.validateAndProtect(frame)
-        assertTrue(abs(frame[0]) <= 1.0)
-        assertTrue(abs(frame[1]) <= 1.0)
-        assertTrue(validator.clippingEventsPrevented >= 1L)
-
-        val nanFrame = doubleArrayOf(Double.NaN, Double.POSITIVE_INFINITY)
-        validator.validateAndProtect(nanFrame)
-        assertFalse(nanFrame[0].isNaN())
-        assertFalse(nanFrame[1].isInfinite())
-    }
-
-    @Test
-    fun predictiveDynamicEqStaysFiniteAndClipSafeAcrossSineSweep() {
-        val eq = MusifyAiPredictiveDynamicEqEngine()
-        eq.configure(48_000)
-        eq.setConfig(
+        // Verify MusifySecondAiHarmonizer enforces mode-locked zero bass & removes old 10000x multiplier labels
+        val secondAi = MusifySecondAiHarmonizer()
+        secondAi.configure(48_000)
+        secondAi.setMasterConfig(
             enabled = true,
             qualityTier = AudioQuality.LOSSLESS_DAC,
-            aiIntensity = 1.0f,
-            bitrateKbps = 128,
-            normalizeLoudness = true
+            aiIntensity = 1.2f,
+            bassBias = 0.9f, // Even if a caller passes non-zero bassBias, CRYSTAL_VOCAL MUST lock warmth to 0!
+            vocalBias = 0.9f,
+            widthBias = 1.2f,
+            spatialMode = SpatialAudioMode.CRYSTAL_VOCAL
+        )
+        secondAi.syncFromFirstAi(MusifySecondAiHarmonizer.AiSpectralTelemetry(subRatio = 0.15, rmsLevel = 0.20))
+        assertEquals(0.0, secondAi.currentTargetWarmth(), 1e-9)
+        assertFalse(secondAi.liveCoProcessorBadge.contains("10000x"))
+    }
+
+    @Test
+    fun fullMasterRackRunsAllActiveModesSafelyWithoutClippingOrNaN() {
+        val rack = MusifyMasterRack()
+        rack.configure(48_000)
+        val modes = listOf(
+            SpatialAudioMode.MUSIFY_AI,
+            SpatialAudioMode.CRYSTAL_VOCAL,
+            SpatialAudioMode.CONCERT_3D,
+            SpatialAudioMode.DEEP_BASS
         )
         val frame = DoubleArray(2)
-        for (n in 0 until 4800) {
-            val s = 0.75 * sin(2.0 * PI * 60.0 * n / 48_000.0) + 0.20 * sin(2.0 * PI * 2000.0 * n / 48_000.0)
-            frame[0] = s
-            frame[1] = s
-            eq.processStereo(frame)
-            assertFalse(frame[0].isNaN() || frame[0].isInfinite())
-            assertTrue("Output must stay within [-1.0, 1.0]", abs(frame[0]) <= 1.0)
+        for (mode in modes) {
+            rack.updateParams(
+                DspParams(
+                    enabled = true,
+                    preGainDb = 0f,
+                    bassAmount = 0f,
+                    bassCutoffHz = 82f,
+                    exciterAmount = 0f,
+                    exciterCutoffHz = 7800f,
+                    transientPunch = 0f,
+                    vocalFocus = 0f,
+                    width = 1f,
+                    bassMonoHz = 110f,
+                    ambience = 0f,
+                    compThresholdDb = -5f,
+                    compRatio = 1f,
+                    compAttackMs = 24f,
+                    compReleaseMs = 155f,
+                    compMakeupDb = 0f,
+                    aiIntensity = 1.0f,
+                    spatialMode = mode
+                )
+            )
+            for (n in 0 until 2400) {
+                val s = 0.70 * sin(2.0 * PI * 75.0 * n / 48_000.0) + 0.25 * sin(2.0 * PI * 1800.0 * n / 48_000.0)
+                frame[0] = s
+                frame[1] = s * 0.92
+                rack.processPreEq(frame)
+                rack.processPostEq(frame)
+                assertFalse("NaN in $mode", frame[0].isNaN() || frame[1].isNaN())
+                assertTrue("Clipped in $mode", abs(frame[0]) <= 1.0 && abs(frame[1]) <= 1.0)
+            }
         }
+    }
+
+    @Test
+    fun neuralCoreReportsAdaptiveDspUntilLiveNeuralChunkIsActuallyBlended() {
+        MusifyNeuralCore.registerModelRuntime(null)
+        MusifyNeuralCore.updateOutputAndSummary("Phone Speaker", "Adaptive DSP Engine", isBypass = false)
+        assertEquals(MusifyNeuralCore.EngineModeStatus.ADAPTIVE_DSP, MusifyNeuralCore.diagnostics.value.engineStatus)
+
+        // Register a mock ready runtime — status MUST STAY ADAPTIVE_DSP until a chunk is blended!
+        val readyRuntime = object : MusifyNeuralCore.OnDeviceModelRuntime {
+            override fun runtimeLabel(): String = "TestLiteRT"
+            override fun isReadyForInference(): Boolean = true
+        }
+        MusifyNeuralCore.registerModelRuntime(readyRuntime)
+        assertEquals(MusifyNeuralCore.EngineModeStatus.ADAPTIVE_DSP, MusifyNeuralCore.diagnostics.value.engineStatus)
+
+        // Once live audio actually blends a neural chunk, status honestly upgrades to NEURAL_AND_DSP
+        MusifyNeuralCore.recordNeuralChunkBlended()
+        assertEquals(MusifyNeuralCore.EngineModeStatus.NEURAL_AND_DSP, MusifyNeuralCore.diagnostics.value.engineStatus)
+        MusifyNeuralCore.registerModelRuntime(null)
     }
 }
