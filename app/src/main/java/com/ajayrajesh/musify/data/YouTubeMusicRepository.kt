@@ -97,7 +97,7 @@ class YouTubeMusicRepository {
             val searchInfo = SearchInfo.getInfo(service, qh)
             val items = searchInfo.relatedItems
                 .filterIsInstance<StreamInfoItem>()
-                .filter { it.duration in 30..1200 }
+                .filter { it.duration in 30..1200 && !YouTubeMetadataNormalizer.isMixOrRadio(it.url, it.name.orEmpty(), it.duration) }
                 .map { item -> item.toSong(query) }
             songs.addAll(items)
         } catch (_: Exception) {
@@ -118,7 +118,7 @@ class YouTubeMusicRepository {
                 val searchInfo = SearchInfo.getInfo(service, qh)
                 val items = searchInfo.relatedItems
                     .filterIsInstance<StreamInfoItem>()
-                    .filter { it.duration in 30..1200 }
+                    .filter { it.duration in 30..1200 && !YouTubeMetadataNormalizer.isMixOrRadio(it.url, it.name.orEmpty(), it.duration) }
                     .map { item -> item.toSong(query) }
                 songs.addAll(items)
             } catch (_: Exception) {
@@ -132,7 +132,7 @@ class YouTubeMusicRepository {
                 val searchInfo = SearchInfo.getInfo(service, qh)
                 val items = searchInfo.relatedItems
                     .filterIsInstance<StreamInfoItem>()
-                    .filter { it.duration in 30..1200 }
+                    .filter { it.duration in 30..1200 && !YouTubeMetadataNormalizer.isMixOrRadio(it.url, it.name.orEmpty(), it.duration) }
                     .map { item -> item.toSong(query) }
                 songs.addAll(items)
             } catch (_: Exception) {
@@ -159,7 +159,9 @@ class YouTubeMusicRepository {
                     val videoId = obj.getAsJsonObject("id")?.get("videoId")?.asString ?: return@mapNotNull null
                     val snippet = obj.getAsJsonObject("snippet") ?: return@mapNotNull null
                     val title = snippet.get("title")?.asString ?: "Unknown Track"
-                    val channel = cleanArtistName(snippet.get("channelTitle")?.asString ?: "Unknown Artist")
+                    if (YouTubeMetadataNormalizer.isMixOrRadio(null, title, 0L)) return@mapNotNull null
+                    val meta = YouTubeMetadataNormalizer.normalize(title, snippet.get("channelTitle")?.asString)
+                    val channel = meta.artist
                     val thumbsObj = snippet.getAsJsonObject("thumbnails")
                     val rawThumb = listOf("maxres", "standard", "high")
                         .firstNotNullOfOrNull { k -> thumbsObj?.getAsJsonObject(k)?.get("url")?.asString?.takeIf { it.isNotBlank() } }
@@ -167,8 +169,9 @@ class YouTubeMusicRepository {
                     val thumb = upgradeArtworkUrl(rawThumb, 1200)
                     Song(
                         id = videoId,
-                        title = cleanTrackTitle(title),
+                        title = meta.title,
                         artist = channel,
+                        album = meta.album ?: "Musify",
                         thumbnailUrl = thumb,
                         youtubeUrl = "https://www.youtube.com/watch?v=$videoId",
                         tags = extractTags(title, channel, query)
@@ -532,7 +535,7 @@ class YouTubeMusicRepository {
 
             val related = info.relatedItems
                 .filterIsInstance<StreamInfoItem>()
-                .filter { it.duration in 30..1200 }
+                .filter { it.duration in 30..1200 && !YouTubeMetadataNormalizer.isMixOrRadio(it.url, it.name.orEmpty(), it.duration) }
                 .take(40)
                 .map { it.toSong(song.artist) }
 
@@ -547,8 +550,8 @@ class YouTubeMusicRepository {
             }
 
             val enriched = song.copy(
-                title = song.title.ifBlank { cleanTrackTitle(info.name ?: "Track") },
-                artist = song.artist.ifBlank { cleanArtistName(info.uploaderName ?: "Unknown Artist") },
+                title = song.title.ifBlank { YouTubeMetadataNormalizer.normalize(info.name ?: "Track", info.uploaderName).title },
+                artist = song.artist.ifBlank { YouTubeMetadataNormalizer.normalize(info.name ?: "Track", info.uploaderName).artist },
                 durationSec = if (info.duration > 0) info.duration else song.durationSec,
                 thumbnailUrl = bestThumb
             )
@@ -826,8 +829,8 @@ class YouTubeMusicRepository {
             val videoId = extractVideoId(info.url) ?: info.id
             Song(
                 id = videoId,
-                title = cleanTrackTitle(info.name ?: "Musify Audio"),
-                artist = cleanArtistName(info.uploaderName ?: "Unknown Artist"),
+                title = YouTubeMetadataNormalizer.normalize(info.name ?: "Musify Audio", info.uploaderName).title,
+                artist = YouTubeMetadataNormalizer.normalize(info.name ?: "Musify Audio", info.uploaderName).artist,
                 durationSec = info.duration,
                 thumbnailUrl = pickBestThumbnailUrl(info.thumbnails, videoId),
                 youtubeUrl = info.url,
@@ -974,17 +977,16 @@ class YouTubeMusicRepository {
     private fun StreamInfoItem.toSong(contextQuery: String): Song {
         val videoId = extractVideoId(url) ?: url.hashCode().toString()
         val thumb = pickBestThumbnailUrl(thumbnails, videoId)
-        val cleanArtist = cleanArtistName(uploaderName ?: "Unknown Artist")
-        val cleanTitle = cleanTrackTitle(name ?: "Untitled Track")
+        val meta = YouTubeMetadataNormalizer.normalize(name ?: "Untitled Track", uploaderName)
         return Song(
             id = videoId,
-            title = cleanTitle,
-            artist = cleanArtist,
-            album = "Musify",
+            title = meta.title,
+            artist = meta.artist,
+            album = meta.album ?: "Musify",
             durationSec = duration.coerceAtLeast(0L),
             thumbnailUrl = thumb,
             youtubeUrl = url,
-            tags = extractTags(cleanTitle, cleanArtist, contextQuery)
+            tags = extractTags(meta.title, meta.artist, contextQuery)
         )
     }
 
@@ -1039,7 +1041,7 @@ class YouTubeMusicRepository {
             val title = info.name?.trim().takeUnless { it.isNullOrBlank() } ?: "Imported Playlist"
             val tracks = info.relatedItems
                 .filterIsInstance<StreamInfoItem>()
-                .filter { it.duration in 30..1200 }
+                .filter { it.duration in 30..1200 && !YouTubeMetadataNormalizer.isMixOrRadio(it.url, it.name.orEmpty(), it.duration) }
                 .map { it.toSong(title) }
                 .distinctBy { it.id }
             if (tracks.isEmpty()) null else title to tracks
