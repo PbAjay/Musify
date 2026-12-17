@@ -350,7 +350,7 @@ class TasteEngine {
 
                 // 3. Controlled artist & composer score (logarithmic cap so one artist never dominates)
                 val rawArtistPref = ln(1.0 + (artistRankMap[candArtistLower] ?: 0).toDouble()) * 3.8
-                val candidateDirectors = song.tags.mapNotNull { t ->
+                val candidateDirectors = candidate.tags.mapNotNull { t ->
                     val lt = t.lowercase()
                     when {
                         lt.startsWith("composer:") -> t.substringAfter(":").trim().lowercase()
