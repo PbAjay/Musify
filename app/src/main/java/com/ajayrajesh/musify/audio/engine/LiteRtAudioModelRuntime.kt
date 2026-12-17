@@ -2,6 +2,7 @@ package com.ajayrajesh.musify.audio.engine
 
 import android.content.Context
 import com.ajayrajesh.musify.audio.core.MusifyNeuralCore
+import org.tensorflow.lite.DataType
 import org.tensorflow.lite.Interpreter
 import java.io.File
 import java.io.FileInputStream
@@ -11,14 +12,13 @@ import java.nio.channels.FileChannel
 /**
  * Genuine On-Device LiteRT (TensorFlow Lite) Audio Model Runtime (Option A).
  *
- * - Uses real `org.tensorflow.lite.Interpreter` from `com.google.ai.edge.litert:litert`.
- * - Never executes inference on the real-time audio callback thread; only runs on the
- *   background worker inside [LookaheadAiChunkScheduler].
- * - Honest Model Status: if no verified `.tflite` restoration model is bundled or loaded,
- *   [isModelLoaded] remains `false` and Musify honestly reports "Adaptive DSP Engine".
- *   Once a valid `.tflite` restoration model is added at `assets/models/musify_restorer.tflite`
- *   (or loaded via [loadModelFile]), validates tensor shapes and transitions cleanly to
- *   "Neural + DSP Engine".
+ * - Validates tensor rank, stereo channel dimension, FLOAT32 data type, and matching
+ *   input/output frame contract before accepting any `.tflite` model.
+ * - Executes strictly on the background worker thread inside [LookaheadAiChunkScheduler],
+ *   never blocking the real-time Media3 audio callback.
+ * - Honest status: loading a model does NOT flip Musify to "Neural + DSP Engine" by itself;
+ *   [MusifyNeuralCore] transitions to `NEURAL_AND_DSP` only after live processed chunks are
+ *   verified finite and actually blended into playback.
  */
 class LiteRtAudioModelRuntime :
     MusifyNeuralCore.OnDeviceModelRuntime,
@@ -35,18 +35,22 @@ class LiteRtAudioModelRuntime :
         private set
 
     @Volatile
+    var modelChunkFrames: Int = DEFAULT_CHUNK_FRAMES
+        private set
+
+    @Volatile
     var lastInferenceTimeUs: Long = 0L
         private set
 
+    @Volatile
+    var validatedInferences: Long = 0L
+        private set
+
     override fun runtimeLabel(): String =
-        if (isModelLoaded) "LiteRT Neural ($loadedModelName)" else "Adaptive DSP Engine (LiteRT Ready)"
+        if (isModelLoaded) "LiteRT ($loadedModelName • ${modelChunkFrames}f)" else "Adaptive DSP Engine (LiteRT Ready)"
 
-    override fun isReadyForInference(): Boolean = isModelLoaded && interpreter != null
+    override fun isReadyForInference(): Boolean = isModelLoaded && interpreter != null && expectedChunkFloats > 0
 
-    /**
-     * Attempts to load a verified `.tflite` restoration model from app assets if present.
-     * Returns `false` cleanly (with zero crashes) when no model asset is bundled yet.
-     */
     fun tryLoadBundledAssetModel(context: Context, assetPath: String = DEFAULT_ASSET_MODEL_PATH): Boolean {
         return runCatching {
             val afd = context.assets.openFd(assetPath)
@@ -59,9 +63,6 @@ class LiteRtAudioModelRuntime :
         }.getOrDefault(false)
     }
 
-    /**
-     * Loads a verified external `.tflite` restoration model file (e.g. downloaded model pack).
-     */
     fun loadModelFile(modelFile: File): Boolean {
         if (!modelFile.exists() || modelFile.length() < 1024L) return false
         return runCatching {
@@ -75,30 +76,57 @@ class LiteRtAudioModelRuntime :
     private fun initInterpreter(modelBuffer: MappedByteBuffer, label: String): Boolean {
         close()
         val options = Interpreter.Options().apply {
-            setNumThreads(2) // Safe thermal budget for mid-range devices (Galaxy A06 5G)
+            setNumThreads(2) // Thermal-safe budget for mid-range SoCs (e.g. Dimensity 6300)
         }
         val interp = Interpreter(modelBuffer, options)
         val inTensor = interp.getInputTensor(0)
         val outTensor = interp.getOutputTensor(0)
-        val inCount = inTensor.numElements()
-        val outCount = outTensor.numElements()
-        if (inCount <= 0 || inCount != outCount) {
+
+        // Strict stereo audio-restoration tensor contract verification
+        val contractFrames = validateStereoAudioContract(
+            inShape = inTensor.shape(),
+            outShape = outTensor.shape(),
+            inType = inTensor.dataType(),
+            outType = outTensor.dataType()
+        )
+        if (contractFrames == null) {
             interp.close()
             return false
         }
+
+        val totalFloats = contractFrames * 2
         interpreter = interp
         loadedModelName = label
-        expectedChunkFloats = inCount
-        inputBuffer = FloatArray(inCount)
-        outputBuffer = FloatArray(outCount)
+        modelChunkFrames = contractFrames
+        expectedChunkFloats = totalFloats
+        inputBuffer = FloatArray(totalFloats)
+        outputBuffer = FloatArray(totalFloats)
         isModelLoaded = true
         MusifyNeuralCore.registerModelRuntime(this)
         return true
     }
 
     /**
-     * Executes genuine LiteRT inference on a stereo PCM float chunk (background worker thread ONLY).
+     * Validates that the loaded `.tflite` model accepts and outputs stereo FLOAT32 PCM chunks.
+     * Accepted shapes: `[1, frames, 2]`, `[frames, 2]`, or `[1, 2, frames]` with `frames in 128..8192`.
      */
+    internal fun validateStereoAudioContract(
+        inShape: IntArray,
+        outShape: IntArray,
+        inType: DataType,
+        outType: DataType
+    ): Int? {
+        if (inType != DataType.FLOAT32 || outType != DataType.FLOAT32) return null
+        if (!inShape.contentEquals(outShape)) return null
+        val frames = when {
+            inShape.size == 2 && inShape[1] == 2 -> inShape[0]
+            inShape.size == 3 && inShape[0] == 1 && inShape[2] == 2 -> inShape[1]
+            inShape.size == 3 && inShape[0] == 1 && inShape[1] == 2 -> inShape[2]
+            else -> return null
+        }
+        return if (frames in MIN_CHUNK_FRAMES..MAX_CHUNK_FRAMES) frames else null
+    }
+
     override fun processBlock(interleavedPcm: FloatArray, frameCount: Int, sampleRate: Int) {
         val interp = interpreter ?: return
         if (!isModelLoaded || expectedChunkFloats <= 0) return
@@ -112,17 +140,17 @@ class LiteRtAudioModelRuntime :
 
         runCatching {
             interp.run(inputBuffer, outputBuffer)
-            // Validate finite non-clipping model output before blending back into PCM
             var valid = true
             for (i in 0 until n) {
                 val v = outputBuffer[i]
-                if (v.isNaN() || v.isInfinite()) {
+                if (v.isNaN() || v.isInfinite() || kotlin.math.abs(v) > 2.0f) {
                     valid = false
                     break
                 }
             }
             if (valid) {
                 System.arraycopy(outputBuffer, 0, interleavedPcm, 0, n)
+                validatedInferences++
             }
         }
         lastInferenceTimeUs = (System.nanoTime() - startNs) / 1000L
@@ -134,10 +162,14 @@ class LiteRtAudioModelRuntime :
         interpreter = null
         loadedModelName = ""
         expectedChunkFloats = 0
+        validatedInferences = 0L
         MusifyNeuralCore.registerModelRuntime(null)
     }
 
     companion object {
         const val DEFAULT_ASSET_MODEL_PATH = "models/musify_restorer.tflite"
+        const val DEFAULT_CHUNK_FRAMES = 1024
+        const val MIN_CHUNK_FRAMES = 128
+        const val MAX_CHUNK_FRAMES = 8192
     }
 }
