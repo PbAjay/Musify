@@ -33,6 +33,7 @@ import com.ajayrajesh.musify.BuildConfig
 import com.ajayrajesh.musify.R
 import com.ajayrajesh.musify.audio.MusifyAudioEnhancer
 import com.ajayrajesh.musify.data.DataUsageTracker
+import com.ajayrajesh.musify.audio.reconstruction.ReconstructionQualityLevel
 import com.ajayrajesh.musify.model.AudioQuality
 import com.ajayrajesh.musify.model.EnhancerLevel
 import com.ajayrajesh.musify.model.SpatialAudioMode
@@ -625,6 +626,43 @@ private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(mode.label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         Text(mode.description, color = MusifyTextMuted, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(MusifySurface)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text("Full-Track AI Reconstruction & FLAC Export", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "Controls offline reconstruction intensity, model policy, and verified 24-bit / 44.1 kHz FLAC export. Original files are never overwritten.",
+                color = MusifyTextMuted,
+                fontSize = 12.sp
+            )
+            ReconstructionQualityLevel.entries.forEach { lvl ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { vm.updateSettings(reconstructionQuality = lvl) }
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(
+                        selected = settings.reconstructionQuality == lvl,
+                        onClick = { vm.updateSettings(reconstructionQuality = lvl) },
+                        colors = RadioButtonDefaults.colors(selectedColor = MusifyEmerald)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(lvl.label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(lvl.subtitle, color = MusifyTextMuted, fontSize = 11.sp)
                     }
                 }
             }
