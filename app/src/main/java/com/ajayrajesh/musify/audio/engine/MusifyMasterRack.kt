@@ -44,7 +44,7 @@ class MusifyMasterRack {
     private var activeIntensity: Float = 1.0f
     private var activeNormalize: Boolean = true
     private var activeBitrateKbps: Int = 160
-    private var activeCalibration: HardwareCalibration = OutputHardwareOptimizer.currentCalibration
+    private var activeCalibration: HardwareCalibration = OutputHardwareOptimizer.currentCalibration()
     private var activePlan: EnhancementDecisionPlan = EnhancementDecisionPlan(bypassAll = true)
     private var configuredSampleRate: Int = 48_000
 
