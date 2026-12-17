@@ -170,8 +170,11 @@ class SongAudioDownloader(
                 throw IOException("Downloaded 0 bytes")
             }
 
-            if (probe.totalBytes > 0L && writtenBytes < (probe.totalBytes * 0.90).toLong()) {
+            if (probe.totalBytes > 0L && writtenBytes != probe.totalBytes) {
                 throw IOException("Incomplete download ($writtenBytes / ${probe.totalBytes} bytes)")
+            }
+            if (writtenBytes < 16_384L) {
+                throw IOException("Downloaded audio too small ($writtenBytes bytes)")
             }
 
             val tag = mac.doFinal()
@@ -179,11 +182,32 @@ class SongAudioDownloader(
                 raf.seek(20L)
                 raf.write(tag)
             }
-            if (outFile.exists()) outFile.delete()
-            if (!tempFile.renameTo(outFile)) {
+
+            // Full read-back cryptographic HMAC + audio container verification BEFORE atomic commit
+            if (tempFile.length() != MusifyVaultCrypto.AUDIO_HEADER_SIZE + writtenBytes) {
+                throw IOException("Encrypted container size mismatch (${tempFile.length()} bytes)")
+            }
+            if (!MusifyVaultCrypto.verifyVaultAudioFileIntegrity(context, tempFile)) {
+                throw IOException("Downloaded audio failed cryptographic & container integrity check")
+            }
+
+            // Atomic replacement so a failed commit never destroys a previously valid download
+            val backupPrev = File(vaultDir, "$opaqueName.prev")
+            if (backupPrev.exists()) backupPrev.delete()
+            val hadExisting = outFile.exists()
+            if (hadExisting) {
+                outFile.renameTo(backupPrev)
+            }
+            val committed = tempFile.renameTo(outFile) || runCatching {
                 tempFile.copyTo(outFile, overwrite = true)
                 tempFile.delete()
+                true
+            }.getOrDefault(false)
+            if (!committed) {
+                if (hadExisting && backupPrev.exists()) backupPrev.renameTo(outFile)
+                throw IOException("Failed to atomically commit verified offline audio")
             }
+            if (backupPrev.exists()) backupPrev.delete()
 
             onProgress(1f)
             Result.success(
