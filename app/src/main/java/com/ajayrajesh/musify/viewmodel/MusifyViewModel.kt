@@ -8,6 +8,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ajayrajesh.musify.ai.TasteEngine
 import com.ajayrajesh.musify.audio.MusifyAudioEnhancer
+import com.ajayrajesh.musify.audio.reconstruction.ReconstructionStatus
+import com.ajayrajesh.musify.audio.reconstruction.ReconstructionQualityLevel
+import com.ajayrajesh.musify.audio.reconstruction.ReconstructionJobState
+import com.ajayrajesh.musify.audio.reconstruction.ReconstructionJobManager
 import com.ajayrajesh.musify.audio.core.MusifyNeuralCore
 import com.ajayrajesh.musify.data.DataUsageTracker
 import com.ajayrajesh.musify.data.LocalMusicScanner
@@ -74,6 +78,10 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private val appUpdater = AppUpdater(application)
     private val dataTracker = DataUsageTracker(application)
     private val songDownloader = SongAudioDownloader(application, ytRepo)
+    private val reconstructionManager = ReconstructionJobManager(application, MusifyAudioEnhancer.processor.liteRtRuntime)
+    private val _reconstructionState = MutableStateFlow(ReconstructionJobState())
+    val reconstructionState: StateFlow<ReconstructionJobState> = _reconstructionState.asStateFlow()
+    private var reconstructionJob: Job? = null
     private val localScanner = LocalMusicScanner(application)
     private val accountStore = UserAccountStore(application)
     private val devNotifRepo = DevNotificationRepository(application)
@@ -2259,6 +2267,76 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+
+    fun startTrackReconstruction(
+        song: Song,
+        level: ReconstructionQualityLevel = _settings.value.reconstructionQuality
+    ) {
+        if (_reconstructionState.value.status == ReconstructionStatus.RUNNING) {
+            _snackbarMessage.value = "Another track reconstruction is already running..."
+            return
+        }
+        val offlineItem = _downloadedTracks.value.firstOrNull { it.song.id == song.id }
+        val localSource = when {
+            song.localUri.isNotBlank() -> song.localUri
+            offlineItem != null && songDownloader.isPlayableLocally(offlineItem.mediaStoreUri) -> offlineItem.mediaStoreUri
+            else -> ""
+        }
+        if (localSource.isBlank()) {
+            _snackbarMessage.value = "Download '${song.title}' first (or pick a local file) to run full-track 24-bit FLAC reconstruction."
+            return
+        }
+
+        reconstructionJob?.cancel()
+        reconstructionJob = viewModelScope.launch {
+            _snackbarMessage.value = "Reconstructing '${song.title}' (${level.label})..."
+            val result = reconstructionManager.reconstructTrackToFlac(
+                song = song,
+                sourceUriOrPath = localSource,
+                level = level,
+                onState = { st -> _reconstructionState.value = st }
+            )
+            result.onSuccess { done ->
+                val sizeStr = DataUsageTracker.formatBytes(done.outputFileSizeBytes)
+                val md5Ok = done.flacVerification?.bitExactMatch == true
+                _snackbarMessage.value = if (md5Ok) {
+                    "Verified 24-bit/44.1 kHz FLAC ready ($sizeStr) • Original file untouched"
+                } else {
+                    "Reconstruction finished with warnings"
+                }
+            }.onFailure { err ->
+                _snackbarMessage.value = "Reconstruction failed: ${err.message ?: "Error"}"
+            }
+        }
+    }
+
+    fun cancelTrackReconstruction() {
+        if (reconstructionJob?.isActive == true) {
+            reconstructionJob?.cancel()
+            _snackbarMessage.value = "Reconstruction cancelled"
+        }
+    }
+
+    fun dismissReconstructionReport() {
+        if (_reconstructionState.value.status != ReconstructionStatus.RUNNING) {
+            _reconstructionState.value = ReconstructionJobState()
+        }
+    }
+
+    fun playReconstructedFlac(song: Song, flacFilePath: String) {
+        val file = File(flacFilePath)
+        if (!file.exists()) {
+            _snackbarMessage.value = "Reconstructed FLAC file not found"
+            return
+        }
+        val reconSong = song.copy(
+            id = "${song.id}_flac24",
+            title = "${song.title} (24-bit/44.1kHz FLAC)",
+            localUri = Uri.fromFile(file).toString()
+        )
+        playSong(reconSong, listOf(reconSong), contextLabel = "Reconstructed 24-bit FLAC")
+    }
+
     fun deleteDownloadedTrack(songId: String) {
         val target = _downloadedTracks.value.firstOrNull { it.song.id == songId } ?: return
         songDownloader.deleteDownloadedFile(target.mediaStoreUri)
@@ -2315,7 +2393,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         enhancerLevel: EnhancerLevel = _settings.value.enhancerLevel,
         crossfadeSeconds: Int = _settings.value.crossfadeSeconds,
         encryptedVaultDownloads: Boolean = _settings.value.encryptedVaultDownloads,
-        vaultPinHash: String = _settings.value.vaultPinHash
+        vaultPinHash: String = _settings.value.vaultPinHash,
+        reconstructionQuality: ReconstructionQualityLevel = _settings.value.reconstructionQuality
     ) {
         val qualityBefore = getActiveStreamQuality()
         val aiChanged = personalAiEnabled != _settings.value.personalAiEnabled
@@ -2338,7 +2417,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             enhancerLevel = enhancerLevel,
             crossfadeSeconds = crossfadeSeconds.coerceIn(0, 10),
             encryptedVaultDownloads = encryptedVaultDownloads,
-            vaultPinHash = vaultPinHash
+            vaultPinHash = vaultPinHash,
+            reconstructionQuality = reconstructionQuality
         )
         _settings.value = updated
         storage.saveSettings(updated)
