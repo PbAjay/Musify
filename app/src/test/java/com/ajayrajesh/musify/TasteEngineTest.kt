@@ -53,7 +53,7 @@ class TasteEngineTest {
         // First upcoming track must NOT repeat Anirudh back-to-back when other artists exist
         assertTrue(ranked.first().artist != "Anirudh Ravichander")
         // Verify composer tag is recognized by TasteEngine.analyze()
-        val profile = engine.analyze(history, emptyList())
+        val profile = engine.analyze(history, emptyList(), emptyList())
         assertNotNull(profile.topDirectors.firstOrNull { it.first.contains("Anirudh", ignoreCase = true) })
     }
 }
