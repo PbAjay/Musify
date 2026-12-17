@@ -258,9 +258,13 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     @Volatile private var lastPlayedStreamUrl: String? = null
     @Volatile private var isCurrentTrackOffline: Boolean = false
 
+    /** Songs skipped in a row because they could not be streamed; reset as soon as something plays. */
+    private var consecutiveUnplayableSkips: Int = 0
+
     private val playerController = PlayerController(
         context = application,
         onPlaybackStateChanged = { isPlaying, ended ->
+            if (isPlaying) consecutiveUnplayableSkips = 0
             _playerState.update { state ->
                 state.copy(
                     isPlaying = isPlaying,
@@ -293,6 +297,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         if (song.localUri.isNotBlank() || isCurrentTrackOffline) {
             _playerState.update { it.copy(isLoadingStream = false, isPlaying = false) }
             _snackbarMessage.value = "Could not play offline file for '${song.title}'. Please re-download it."
+            skipAfterUnplayable(song)
             return
         }
         if (lastErrorRetryTrackId != song.id) {
@@ -330,11 +335,33 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 if (playRequestSeq.get() == reqToken && _playerState.value.currentSong?.id == song.id) {
                     _playerState.update { it.copy(isLoadingStream = false, isPlaying = false) }
                     _snackbarMessage.value = "Couldn't stream '${song.title}' right now. Try another track."
+                    skipAfterUnplayable(song)
                 }
             }
         } else {
             _playerState.update { it.copy(isLoadingStream = false, isPlaying = false) }
             _snackbarMessage.value = "Couldn't stream '${song.title}' right now."
+            skipAfterUnplayable(song)
+        }
+    }
+
+    /**
+     * Keeps background playback alive: a track that cannot be streamed (expired URL, removed
+     * video, unplayable mix item) is skipped instead of leaving the player stopped.
+     * Capped so a fully broken queue or no network cannot skip forever.
+     */
+    private fun skipAfterUnplayable(song: Song) {
+        if (consecutiveUnplayableSkips >= 6) {
+            consecutiveUnplayableSkips = 0
+            return
+        }
+        consecutiveUnplayableSkips++
+        viewModelScope.launch {
+            delay(400L)
+            val state = _playerState.value
+            if (state.currentSong?.id == song.id && !state.isPlaying) {
+                skipNext()
+            }
         }
     }
 
