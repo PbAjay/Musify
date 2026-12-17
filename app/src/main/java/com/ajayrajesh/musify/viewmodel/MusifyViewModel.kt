@@ -294,6 +294,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private fun handlePlayerError(message: String) {
         val song = _playerState.value.currentSong ?: return
         val reqToken = playRequestSeq.get()
+        val resumePositionMs = playerController.currentPositionMs().coerceAtLeast(0L)
         if (song.localUri.isNotBlank() || isCurrentTrackOffline) {
             _playerState.update { it.copy(isLoadingStream = false, isPlaying = false) }
             _snackbarMessage.value = "Could not play offline file for '${song.title}'. Please re-download it."
@@ -324,7 +325,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                     if (resolved != null) {
                         lastPlayedStreamUrl = resolved.streamUrl
                         MusifyNeuralCore.updateSourceFormat(resolved.credits.audioCodec, resolved.credits.bitrateKbps, isOfflineVault = false)
-                        playerController.playAudioStream(resolved.song, resolved.streamUrl, song.thumbnailUrl, initialVolume = 1f)
+                        playerController.playAudioStream(resolved.song, resolved.streamUrl, song.thumbnailUrl, initialVolume = 1f, startPositionMs = resumePositionMs)
                         playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
                         return@launch
                     }
@@ -357,11 +358,113 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         }
         consecutiveUnplayableSkips++
         viewModelScope.launch {
-            delay(400L)
+            delay(350L)
             val state = _playerState.value
             if (state.currentSong?.id == song.id && !state.isPlaying) {
-                skipNext()
+                playNextSafely(isAutoCrossfade = false)
             }
+        }
+    }
+
+    /**
+     * Guarantees uninterrupted playback: if the queue has a next track, plays it immediately;
+     * if at the end of the queue (or queue only has 1 song), fetches fresh YouTube Music tracks
+     * asynchronously and seamlessly starts the next playable song.
+     */
+    private fun playNextSafely(isAutoCrossfade: Boolean = false) {
+        val state = _playerState.value
+        val queue = state.queue
+        val anchor = state.currentSong ?: return
+
+        val hasNextInQueue = (state.shuffleEnabled && queue.size > 1) ||
+            (state.currentIndex + 1 < queue.size) ||
+            (state.repeatMode == RepeatModeState.ALL && queue.size > 1)
+
+        if (hasNextInQueue) {
+            skipNext(isAutoCrossfade = isAutoCrossfade)
+            return
+        }
+
+        if (!_settings.value.autoQueueRecommendations || anchor.localUri.isNotBlank()) return
+
+        viewModelScope.launch {
+            val fresh = fetchFreshNextBatch(anchor, queue)
+            if (fresh.isEmpty()) return@launch
+            val merged = (_playerState.value.queue + fresh).distinctBy { it.id }
+            baseUnrankedQueue = (baseUnrankedQueue + fresh).distinctBy { it.id }
+            _playerState.update { it.copy(queue = merged) }
+            val currentIdx = merged.indexOfFirst { it.id == anchor.id }.coerceAtLeast(0)
+            val nextTrack = merged.getOrNull(currentIdx + 1) ?: return@launch
+            playSong(
+                song = nextTrack,
+                queueContext = merged,
+                contextLabel = _playerState.value.playingFromContext,
+                lockToPlaylist = isQueueLockedToPlaylist,
+                isAutoCrossfade = isAutoCrossfade
+            )
+        }
+    }
+
+    private suspend fun fetchFreshNextBatch(anchorSong: Song, currentQueue: List<Song>): List<Song> {
+        val existingIds = currentQueue.mapTo(mutableSetOf()) { it.id }
+        val freshTracks = mutableListOf<Song>()
+
+        // 1. Official YouTube Music Up-Next radio for the playing track (pure audio songs, zero videos!)
+        val ytmUpNext = ytRepo.fetchYouTubeMusicUpNext(anchorSong.id, anchorSong.artist)
+        for (s in ytmUpNext) {
+            if (s.id !in existingIds && freshTracks.none { it.id == s.id }) {
+                freshTracks.add(s)
+                existingIds.add(s.id)
+            }
+        }
+
+        // 2. If AI Upcoming is ON and not locked to a single artist radio, diversify with similar artists & TasteEngine
+        val lockedArtist = lockedArtistRadioName
+        if (!lockedArtist.isNullOrBlank()) {
+            val strictFound = ytRepo.searchArtistTracksStrict(lockedArtist, _settings.value.youtubeApiKey)
+            for (s in strictFound) {
+                if (s.id !in existingIds && freshTracks.none { it.id == s.id }) {
+                    freshTracks.add(s)
+                    existingIds.add(s.id)
+                }
+            }
+        } else {
+            val queries = mutableListOf<String>()
+            val baseArtist = anchorSong.artist.substringBefore(",").substringBefore("&").trim()
+            if (baseArtist.length >= 2 && !baseArtist.equals("Unknown Artist", true) && !baseArtist.equals("Musify Artist", true)) {
+                val similar = ytRepo.fetchSimilarArtists(baseArtist).take(2)
+                similar.forEach { sim -> queries.add("$sim top songs") }
+            }
+            _tasteProfile.value.recommendedQueries.take(3).forEach { q ->
+                queries.add(q.replace(Regex("\b(mix|playlist)\b", RegexOption.IGNORE_CASE), "").trim())
+            }
+            if (queries.isEmpty()) {
+                val lang = _onboarding.value.favoriteStyles.firstOrNull() ?: "Malayalam"
+                queries.add("$lang trending hit songs")
+            }
+
+            for (q in queries.filter { it.isNotBlank() }.distinct().take(3)) {
+                if (freshTracks.size >= 24) break
+                val found = ytRepo.searchMusicOnly(q, _settings.value.youtubeApiKey)
+                for (s in found) {
+                    if (s.id !in existingIds && freshTracks.none { it.id == s.id }) {
+                        freshTracks.add(s)
+                        existingIds.add(s.id)
+                    }
+                }
+            }
+        }
+
+        return if (_aiUpcomingMode.value && _settings.value.personalAiEnabled) {
+            tasteEngine.rankUpcomingCandidates(
+                candidates = freshTracks,
+                currentSong = _playerState.value.currentSong ?: anchorSong,
+                history = _history.value,
+                likedSongs = _likedSongs.value,
+                onboarding = _onboarding.value
+            )
+        } else {
+            freshTracks
         }
     }
 
@@ -373,7 +476,6 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         MusifyAudioEnhancer.setStreamQuality(initQ)
         MusifyAudioEnhancer.setMode(application, _settings.value.spatialAudioMode)
         MusifyAudioEnhancer.setNormalizeVolume(_settings.value.normalizeVolume)
-        MusifyAudioEnhancer.setLiveFx(_audioFx.value)
         recomputeTasteProfile()
         loadPersonalizedHome()
         startBackgroundTickers()
@@ -590,8 +692,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
 
 
     fun exportEncryptedLibraryBackup(passphrase: String) {
-        if (passphrase.length < 4) {
-            _snackbarMessage.value = "Use a passphrase of at least 4 characters"
+        if (passphrase.length < 8) {
+            _snackbarMessage.value = "Use a strong passphrase of at least 8 characters"
             return
         }
         viewModelScope.launch {
@@ -625,12 +727,21 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun importEncryptedLibraryBackup(bytes: ByteArray, passphrase: String) {
+    fun importEncryptedLibraryBackup(
+        bytes: ByteArray,
+        passphrase: String,
+        replaceExisting: Boolean = false
+    ) {
         viewModelScope.launch {
+            val strategy = if (replaceExisting) {
+                LocalStorage.BackupImportStrategy.REPLACE
+            } else {
+                LocalStorage.BackupImportStrategy.MERGE
+            }
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
                     val plain = MusifyVaultCrypto.decryptBackupWithPassphrase(bytes, passphrase)
-                    storage.importLibraryBackupJson(plain)
+                    storage.importLibraryBackupJson(plain, strategy)
                 }.getOrDefault(false)
             }
             if (ok) {
@@ -661,7 +772,6 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         )
         _audioFx.value = next
         playerController.setPlaybackSpeedAndPitch(next.speed, next.pitch)
-        MusifyAudioEnhancer.setLiveFx(next)
         _snackbarMessage.value = "FX Studio: ${preset.label}"
     }
 
@@ -688,7 +798,6 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         )
         _audioFx.value = next
         playerController.setPlaybackSpeedAndPitch(next.speed, next.pitch)
-        MusifyAudioEnhancer.setLiveFx(next)
     }
 
     // Artist Profile Page
@@ -1090,60 +1199,45 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         if (isExpandingQueue || !_settings.value.autoQueueRecommendations || anchorSong.localUri.isNotBlank()) return
         val state = _playerState.value
         val remaining = (currentQueue.size - 1 - state.currentIndex).coerceAtLeast(0)
-        if (remaining >= 12) return
+        // When AI Upcoming is ON and current upcoming tracks are dominated by one artist, expand proactively!
+        val tail = currentQueue.drop(state.currentIndex + 1)
+        val uniqueTailArtists = tail.take(8)
+            .map { it.artist.substringBefore(",").trim().lowercase() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .size
+        val needsDiversityRefresh = _aiUpcomingMode.value && _settings.value.personalAiEnabled &&
+            lockedArtistRadioName.isNullOrBlank() && !isQueueLockedToPlaylist &&
+            tail.size >= 3 && uniqueTailArtists <= 2
+
+        if (remaining >= 12 && !needsDiversityRefresh) return
 
         isExpandingQueue = true
         queueExpandJob?.cancel()
         queueExpandJob = viewModelScope.launch {
             try {
-                val existingIds = _playerState.value.queue.mapTo(mutableSetOf()) { it.id }
-                val lockedArtist = lockedArtistRadioName
-                val freshTracks = mutableListOf<Song>()
-
-                if (!lockedArtist.isNullOrBlank()) {
-                    val strictFound = ytRepo.searchArtistTracksStrict(lockedArtist, _settings.value.youtubeApiKey)
-                    for (s in strictFound) {
-                        if (s.id !in existingIds && freshTracks.none { it.id == s.id }) {
-                            freshTracks.add(s)
-                            existingIds.add(s.id)
-                        }
-                    }
-                } else {
-                    val queries = buildList {
-                        _tasteProfile.value.recommendedQueries.take(4).forEach { add(it) }
-                        val artist = anchorSong.artist.substringBefore(",").substringBefore("&").trim()
-                        if (artist.isNotBlank()) add("$artist similar songs mix")
-                        add("Top Hit Songs Playlist Mix")
-                    }.distinct()
-
-                    for (q in queries) {
-                        val found = ytRepo.searchMusicOnly(q, _settings.value.youtubeApiKey)
-                        for (s in found) {
-                            if (s.id !in existingIds && freshTracks.none { it.id == s.id }) {
-                                freshTracks.add(s)
-                                existingIds.add(s.id)
-                            }
-                        }
-                        if (freshTracks.size >= 30) break
-                    }
-                }
-
-                if (freshTracks.isNotEmpty()) {
-                    val orderedAddition = if (_aiUpcomingMode.value && _settings.value.personalAiEnabled) {
-                        tasteEngine.rankUpcomingCandidates(
-                            candidates = freshTracks,
-                            currentSong = _playerState.value.currentSong ?: anchorSong,
-                            history = _history.value,
-                            likedSongs = _likedSongs.value,
-                            onboarding = _onboarding.value
-                        )
-                    } else {
-                        freshTracks
-                    }
-                    baseUnrankedQueue = (baseUnrankedQueue + freshTracks).distinctBy { it.id }
+                val freshBatch = fetchFreshNextBatch(anchorSong, _playerState.value.queue)
+                if (freshBatch.isNotEmpty()) {
+                    baseUnrankedQueue = (baseUnrankedQueue + freshBatch).distinctBy { it.id }
                     _playerState.update { st ->
-                        val merged = (st.queue + orderedAddition).distinctBy { it.id }
-                        st.copy(queue = merged)
+                        val cur = st.currentSong ?: anchorSong
+                        val idx = st.queue.indexOfFirst { it.id == cur.id }.coerceAtLeast(0)
+                        val head = st.queue.take(idx + 1)
+                        val existingTail = st.queue.drop(idx + 1)
+                        val combinedTail = (existingTail + freshBatch).distinctBy { it.id }
+                            .filterNot { it.id == cur.id }
+                        val finalTail = if (_aiUpcomingMode.value && _settings.value.personalAiEnabled) {
+                            tasteEngine.rankUpcomingCandidates(
+                                candidates = combinedTail,
+                                currentSong = cur,
+                                history = _history.value,
+                                likedSongs = _likedSongs.value,
+                                onboarding = _onboarding.value
+                            )
+                        } else {
+                            combinedTail
+                        }
+                        st.copy(queue = head + finalTail, currentIndex = idx)
                     }
                 }
             } finally {
@@ -1288,6 +1382,9 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
 
         _playerState.update {
             it.copy(queue = playedOrCurrent + reorderedUpcoming)
+        }
+        if (nextMode) {
+            ensureEndlessQueue(current, playedOrCurrent + reorderedUpcoming)
         }
         _snackbarMessage.value = if (nextMode) {
             "AI Taste Queue ON • Ranked for your personal taste"
@@ -1521,6 +1618,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             }
 
             val detectedArtist = tasteEngine.detectSearchArtistCandidate(q, results)
+                ?: ytRepo.resolveCanonicalArtistName(q)
             if (detectedArtist != null) {
                 val artistTracks = ytRepo.searchArtistTracksStrict(detectedArtist, _settings.value.youtubeApiKey)
                     .ifEmpty { results }
@@ -1690,16 +1788,32 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             // 3. Online HTTPS Stream
             isCurrentTrackOffline = false
             val quality = getActiveStreamQuality()
-            val resolved = ytRepo.extractAudioStream(song, quality)
+            var resolved = ytRepo.extractAudioStream(song, quality)
+            if (playRequestSeq.get() != reqToken) return@launch
+            if (resolved == null) {
+                // Unified recovery: automatically try fresh mirror rescue before skipping!
+                resolved = ytRepo.extractFreshAudioStream(song, quality, excludeUrl = null, forceMirrorRescue = true)
+            }
             if (playRequestSeq.get() != reqToken) return@launch
             if (resolved == null) {
                 _playerState.update { it.copy(isLoadingStream = false, isPlaying = false) }
-                _snackbarMessage.value = "Track '${song.title}' is unavailable right now."
+                _snackbarMessage.value = "Skipping unavailable track '${song.title}'..."
+                skipAfterUnplayable(song)
                 return@launch
             }
             lastPlayedStreamUrl = resolved.streamUrl
 
-            MusifyAudioEnhancer.adaptToTrack(getApplication(), resolved.song, resolved.credits.bitrateKbps)
+            // Attach structured composer/director metadata into song.tags so TasteEngine learns directors accurately
+            val creditTags = buildList {
+                addAll(resolved.song.tags)
+                val comp = resolved.credits.composer.trim()
+                if (comp.length >= 2 && !comp.equals("Not listed", true) && !comp.equals("Unknown", true)) {
+                    add("composer:$comp")
+                }
+            }.distinct()
+            val enrichedSong = resolved.song.copy(tags = creditTags)
+
+            MusifyAudioEnhancer.adaptToTrack(getApplication(), enrichedSong, resolved.credits.bitrateKbps)
             MusifyNeuralCore.updateSourceFormat(resolved.credits.audioCodec, resolved.credits.bitrateKbps, isOfflineVault = false)
 
             val shouldAutoQueue = _settings.value.autoQueueRecommendations
@@ -1727,10 +1841,10 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             }
 
             _playerState.update { state ->
-                val updatedQueue = finalQueue.map { if (it.id == resolved.song.id) resolved.song else it }
-                val updatedIdx = updatedQueue.indexOfFirst { it.id == resolved.song.id }.coerceAtLeast(0)
+                val updatedQueue = finalQueue.map { if (it.id == enrichedSong.id) enrichedSong else it }
+                val updatedIdx = updatedQueue.indexOfFirst { it.id == enrichedSong.id }.coerceAtLeast(0)
                 state.copy(
-                    currentSong = resolved.song,
+                    currentSong = enrichedSong,
                     queue = updatedQueue,
                     currentIndex = updatedIdx,
                     currentCredits = resolved.credits,
@@ -1751,9 +1865,9 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
           } catch (e: CancellationException) {
               throw e
           } catch (e: Exception) {
-              // Never let a bad track take the whole app down.
               _playerState.update { it.copy(isLoadingStream = false, isPlaying = false) }
-              _snackbarMessage.value = "Couldn't load '${song.title}'. Check your internet connection."
+              _snackbarMessage.value = "Skipping '${song.title}' — trying next track..."
+              skipAfterUnplayable(song)
           }
         }
     }
@@ -1819,7 +1933,10 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             }
             state.currentIndex + 1 < queue.size -> state.currentIndex + 1
             state.repeatMode == RepeatModeState.ALL -> 0
-            else -> return
+            else -> {
+                playNextSafely(isAutoCrossfade = isAutoCrossfade)
+                return
+            }
         }
         playSong(
             song = queue[nextIndex],
@@ -1987,6 +2104,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     fun toggleLike(song: Song) {
         val current = _likedSongs.value
         val exists = current.any { it.id == song.id }
+        if (exists) storage.recordLikedSongDeletion(song.id)
         val updated = if (exists) current.filterNot { it.id == song.id } else listOf(song) + current
         _likedSongs.value = updated
         storage.saveLikedSongs(updated)
@@ -2011,6 +2129,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun deletePlaylist(playlistId: String) {
+        storage.recordPlaylistDeletion(playlistId)
         val updated = _playlists.value.filterNot { it.id == playlistId }
         _playlists.value = updated
         storage.savePlaylists(updated)
