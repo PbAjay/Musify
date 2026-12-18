@@ -73,6 +73,11 @@ object OutputFormatNegotiator {
         rejectedFloatDeviceTypes.add(androidDeviceType)
     }
 
+    fun markHighResRejected(androidDeviceType: Int) {
+        rejected24BitDeviceTypes.add(androidDeviceType)
+        rejectedFloatDeviceTypes.add(androidDeviceType)
+    }
+
     fun resetRejectionCache() {
         rejected24BitDeviceTypes.clear()
         rejectedFloatDeviceTypes.clear()
@@ -146,7 +151,15 @@ object OutputFormatNegotiator {
         var usedFallback = false
 
         if (losslessMode) {
-            val canTry24 = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            // Only attempt 24-bit packed PCM on wired / USB DAC routes; phone speakers and
+            // Bluetooth HALs frequently reject ENCODING_PCM_24BIT_PACKED at AudioTrack creation
+            // even when getMinBufferSize > 0, so they negotiate 32-bit Float -> 16-bit Int safely.
+            val routeSupportsPacked24 = cal.type == OutputHardwareType.USB_DAC_HEADSET ||
+                cal.type == OutputHardwareType.WIRED_EARPHONES ||
+                (cal.type == OutputHardwareType.OVER_EAR_HEADPHONES && !isBt)
+
+            val canTry24 = routeSupportsPacked24 &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 !rejected24BitDeviceTypes.contains(devType) &&
                 supports24BitPackedApi31(deviceEncodings, targetRate, chMask)
 
