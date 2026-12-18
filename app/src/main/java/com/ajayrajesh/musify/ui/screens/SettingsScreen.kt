@@ -555,6 +555,15 @@ private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
     val settings by vm.settings.collectAsState()
     val playerState by vm.playerState.collectAsState()
     val outputDevice by MusifyAudioEnhancer.activeOutputLabel.collectAsState()
+    val installedModel by vm.installedModelInfo.collectAsState()
+    val verifiedRemote by vm.verifiedRemoteServer.collectAsState()
+    var remoteUrlInput by remember(settings.remoteNeuralServerUrl) { mutableStateOf(settings.remoteNeuralServerUrl) }
+    var remoteTokenInput by remember(settings.remoteNeuralApiToken) { mutableStateOf(settings.remoteNeuralApiToken) }
+    val modelFilePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) vm.importNeuralModelFromUri(uri)
+    }
 
     Column(
         modifier = Modifier
@@ -663,6 +672,81 @@ private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(lvl.label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         Text(lvl.subtitle, color = MusifyTextMuted, fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(MusifySurface)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text("Neural Restoration Model & Server", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text(
+                text = when {
+                    installedModel != null -> "On-Device LiteRT [${installedModel!!.verificationStage.label}]: ${installedModel!!.modelName} (${installedModel!!.chunkFrames}f • SHA-256 ${installedModel!!.sha256.take(12)}…)"
+                    verifiedRemote != null -> "Remote Neural Server Verified: ${verifiedRemote!!.modelName} v${verifiedRemote!!.modelVersion} (${verifiedRemote!!.supportedSampleRates.joinToString("/")} Hz)"
+                    else -> "No trained neural model loaded — running honest Adaptive DSP fallback. Import a verified stereo FLOAT32 .tflite model or connect a self-hosted restoration server."
+                },
+                color = if (installedModel != null || verifiedRemote != null) MusifyEmerald else MusifyTextMuted,
+                fontSize = 12.sp,
+                lineHeight = 17.sp
+            )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = { modelFilePicker.launch(arrayOf("*/*")) },
+                    colors = ButtonDefaults.buttonColors(containerColor = MusifyAccent),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(if (installedModel != null) "Replace .tflite" else "Import .tflite Model", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+                if (installedModel != null) {
+                    OutlinedButton(
+                        onClick = { vm.removeImportedNeuralModel() },
+                        modifier = Modifier.weight(0.7f)
+                    ) {
+                        Text("Remove", color = MusifyMagenta, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                }
+            }
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+            OutlinedTextField(
+                value = remoteUrlInput,
+                onValueChange = { remoteUrlInput = it },
+                label = { Text("Optional Remote Neural Server (https://…)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = remoteTokenInput,
+                onValueChange = { remoteTokenInput = it },
+                label = { Text("Server API Bearer Token (optional)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = { vm.saveAndVerifyRemoteNeuralServer(remoteUrlInput, remoteTokenInput) },
+                    colors = ButtonDefaults.buttonColors(containerColor = MusifyEmerald),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Verify & Save Server", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+                if (settings.remoteNeuralServerUrl.isNotBlank()) {
+                    OutlinedButton(
+                        onClick = {
+                            remoteUrlInput = ""
+                            remoteTokenInput = ""
+                            vm.saveAndVerifyRemoteNeuralServer("", "")
+                        },
+                        modifier = Modifier.weight(0.6f)
+                    ) {
+                        Text("Clear", color = MusifyTextMuted, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                 }
             }
