@@ -317,6 +317,51 @@ object OutputHardwareOptimizer {
         return OutputHardwareType.PHONE_DUAL_SPEAKER
     }
 
+
+    /**
+     * Source-adaptive hardware tuning: treats all 8 profiles as starting points rather than
+     * permanent blind EQ boosts. For example, TWS earbuds dial back bassScale on tracks
+     * that already carry heavy low-end energy, and reduce exciter/width/ambience when bright or wide.
+     */
+    fun adaptCalibrationToAnalysis(
+        base: HardwareCalibration,
+        analysis: UnifiedAudioAnalysis
+    ): HardwareCalibration {
+        val bassFactor = when {
+            analysis.bassDensity >= 0.48 -> 0.58f
+            analysis.bassDensity >= 0.36 -> 0.78f
+            analysis.isQuietPassage -> 0.72f
+            else -> 1.0f
+        }
+        val exciterFactor = when {
+            analysis.sibilanceRatio > 0.22 -> 0.52f
+            analysis.highFreqAirRatio > 0.32 -> 0.65f
+            analysis.isQuietPassage -> 0.65f
+            else -> 1.0f
+        }
+        val widthFactor = when {
+            analysis.stereoCorrelation < 0.20 || analysis.sideEnergyRatio > 0.50 -> 0.55f
+            base.type == OutputHardwareType.PHONE_SINGLE_SPEAKER -> 0.60f
+            base.type == OutputHardwareType.HOME_THEATER -> 0.85f
+            else -> 1.0f
+        }
+        val ambienceFactor = when {
+            base.type == OutputHardwareType.HOME_THEATER ||
+                base.type == OutputHardwareType.PHONE_SINGLE_SPEAKER -> 0.0f
+            analysis.sideEnergyRatio > 0.48 || analysis.isQuietPassage -> 0.45f
+            else -> 1.0f
+        }
+        val transientFactor = if (analysis.isQuietPassage) 0.68f else 1.0f
+
+        return base.copy(
+            bassScale = (base.bassScale * bassFactor).coerceIn(0.35f, 1.25f),
+            exciterScale = (base.exciterScale * exciterFactor).coerceIn(0.35f, 1.25f),
+            widthScale = (base.widthScale * widthFactor).coerceIn(0.35f, 1.30f),
+            ambienceScale = (base.ambienceScale * ambienceFactor).coerceIn(0.0f, 1.15f),
+            transientScale = (base.transientScale * transientFactor).coerceIn(0.50f, 1.25f)
+        )
+    }
+
     private fun matchesAny(text: String, keywords: List<String>): Boolean {
         if (text.isBlank()) return false
         return keywords.any { containsKeyword(text, it) }
