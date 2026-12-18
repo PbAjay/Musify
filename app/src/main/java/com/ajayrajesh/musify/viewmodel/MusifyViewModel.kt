@@ -333,12 +333,15 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             message.contains("AudioSink", ignoreCase = true) ||
             message.contains("AudioTrack", ignoreCase = true) ||
             message.contains("UnhandledAudioFormat", ignoreCase = true)
-        if (isAudioSinkFailure && MusifyAudioEnhancer.forceFallbackTo16BitPcm()) {
+        if (isAudioSinkFailure) {
+            val didDowngrade = MusifyAudioEnhancer.forceFallbackTo16BitPcm()
             val replayUrl = lastPlayedStreamUrl?.takeIf { it.isNotBlank() }
-            if (replayUrl != null) {
+            if (replayUrl != null && (didDowngrade || errorRetryCountForTrack == 0)) {
+                errorRetryCountForTrack = 1
+                lastErrorRetryTrackId = song.id
                 playerController.replaceCurrentStream(song, replayUrl, resumePositionMs, true)
                 playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
-                _snackbarMessage.value = "Switched live output to 16-bit PCM for hardware compatibility."
+                _snackbarMessage.value = "Switched live output to 16-bit PCM for smooth playback."
                 return
             }
         }
@@ -1157,11 +1160,15 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                     }
 
                     _playerState.update {
-                        it.copy(
-                            positionMs = pos,
-                            durationMs = dur,
-                            isPlaying = playingNow
-                        )
+                        if (it.isLoadingStream) {
+                            it.copy(durationMs = if (dur > 0L) dur else it.durationMs)
+                        } else {
+                            it.copy(
+                                positionMs = pos,
+                                durationMs = dur,
+                                isPlaying = playingNow
+                            )
+                        }
                     }
                 } else {
                     lastTickSampleMs = now
@@ -1846,9 +1853,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         activeLosslessSourceTrackId = null
         activeGenuineServerFlacTrackId = null
         if (!isAutoCrossfade) {
-            // Immediately pause old track so clicking another song never bleeds old audio or races state
-            playerController.pause()
-            playerController.setVolume(1f)
+            // Immediately stop & clear old MediaItem so tapping Play while loading can NEVER resume the old song!
+            playerController.prepareForTrackSwitch(song.id)
         }
         isQueueLockedToPlaylist = lockToPlaylist
         if (!contextLabel.endsWith("Radio") && !contextLabel.endsWith("Mix")) {
@@ -2078,18 +2084,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 isOfflineVault = false,
                 sampleRateHz = inferredRate
             )
-            if (isLosslessSelected) {
-                val srcIsFlac = resolved.containerExt.equals("flac", ignoreCase = true) ||
-                    resolved.credits.audioCodec.contains("FLAC", ignoreCase = true)
-                launchLosslessFlacUpgrade(
-                    song = enrichedSong,
-                    streamUrl = resolved.streamUrl,
-                    sourceCodec = resolved.credits.audioCodec,
-                    sourceBitrateKbps = resolved.credits.bitrateKbps,
-                    sourceIsGenuineFlac = srcIsFlac,
-                    reqToken = reqToken
-                )
-            }
+
 
             val shouldAutoQueue = _settings.value.autoQueueRecommendations
             val mergedRaw = if (shouldAutoQueue && newQueue.size < 16 && resolved.relatedSongs.isNotEmpty()) {
@@ -2135,6 +2130,18 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
             triggerFadeInIfCrossfadeEnabled(isAutoCrossfade = isAutoCrossfade, trackId = resolved.song.id)
             fetchLyricsForSong(resolved.song)
+            if (isLosslessSelected) {
+                val srcIsFlac = resolved.containerExt.equals("flac", ignoreCase = true) ||
+                    resolved.credits.audioCodec.contains("FLAC", ignoreCase = true)
+                launchLosslessFlacUpgrade(
+                    song = enrichedSong,
+                    streamUrl = resolved.streamUrl,
+                    sourceCodec = resolved.credits.audioCodec,
+                    sourceBitrateKbps = resolved.credits.bitrateKbps,
+                    sourceIsGenuineFlac = srcIsFlac,
+                    reqToken = reqToken
+                )
+            }
             schedulePrefetchNext()
             ensureEndlessQueue(resolved.song, finalQueue)
           } catch (e: CancellationException) {
@@ -2172,6 +2179,21 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun togglePlayPause() {
+        val state = _playerState.value
+        val song = state.currentSong ?: return
+        // Ignore taps while the requested song is still resolving/buffering
+        if (state.isLoadingStream && playJob?.isActive == true) return
+
+        val loadedId = playerController.currentMediaId()
+        if (loadedId != song.id || playerController.isIdleOrEnded()) {
+            playSong(
+                song = song,
+                queueContext = state.queue,
+                contextLabel = state.playingFromContext,
+                lockToPlaylist = isQueueLockedToPlaylist
+            )
+            return
+        }
         playerController.togglePlayPause()
     }
 
@@ -2665,6 +2687,22 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             statusLabel = "Background full-track 24-bit / 44.1 kHz FLAC build starting..."
         )
         losslessUpgradeJob = viewModelScope.launch {
+            // Wait until live playback is stably playing (> 1.5s) so background FLAC fetching
+            // NEVER competes with ExoPlayer's initial buffering or triggers YouTube 403/throttling!
+            var waited = 0
+            while (waited < 40) {
+                delay(250L)
+                waited++
+                if (playRequestSeq.get() != reqToken || activeTrackId != song.id || !LosslessFlacCacheManager.isEligibleForLosslessFlac(getActiveStreamQuality())) {
+                    return@launch
+                }
+                if (playerController.isPlaying() && playerController.currentPositionMs() >= 1_500L) {
+                    break
+                }
+            }
+            if (!playerController.isPlaying() || playRequestSeq.get() != reqToken || activeTrackId != song.id) {
+                return@launch
+            }
             val res = losslessFlacCache.buildAndCacheLosslessFlac(
                 song = song,
                 streamUrl = streamUrl,
@@ -2696,7 +2734,12 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 val current = _playerState.value.currentSong ?: return@launch
                 if (current.id != song.id) return@launch
                 val posMs = playerController.currentPositionMs().coerceAtLeast(0L)
+                val durMs = playerController.durationMs()
                 val wasPlaying = playerController.isPlaying()
+                if (!wasPlaying || (durMs > 15_000L && posMs >= durMs - 8_000L)) {
+                    // Keep cached for instant Lossless playback on next play without interrupting pause/outro
+                    return@launch
+                }
                 val flacUri = Uri.fromFile(flacFile).toString()
                 val flacSong = current.copy(localUri = flacUri)
                 val sizeStr = DataUsageTracker.formatBytes(flacFile.length())
