@@ -99,7 +99,7 @@ enum class AudioQuality(
     NORMAL("Medium", "Balanced stream • lightweight data use", 70, 0.5f),
     HIGH("High", "High bitrate stream • Adaptive DSP", 128, 1.0f),
     VERY_HIGH("Very High", "Highest available stream • Adaptive DSP", 160, 1.2f),
-    LOSSLESS_DAC("Best Available", "Highest source bitrate + Full Neural Sound Engine", 320, 1.5f);
+    LOSSLESS_DAC("Lossless", "24-bit / 44.1 kHz FLAC pipeline • Highest source + Neural/DSP", 320, 10.5f);
 
     fun linkedEnhancerLevel(): EnhancerLevel = when (this) {
         LOW -> EnhancerLevel.X1
