@@ -2,8 +2,12 @@ package com.ajayrajesh.musify.audio
 
 import android.content.Context
 import android.media.audiofx.LoudnessEnhancer
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
 import com.ajayrajesh.musify.audio.core.MusifyNeuralCore
 import com.ajayrajesh.musify.audio.engine.HardwareCalibration
+import com.ajayrajesh.musify.audio.engine.OutputFormatNegotiator
 import com.ajayrajesh.musify.audio.engine.OutputHardwareOptimizer
 import com.ajayrajesh.musify.audio.engine.OutputHardwareType
 import com.ajayrajesh.musify.model.AudioQuality
@@ -15,14 +19,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Public facade for the unified Musify Neural Sound Engine (v1.5.0).
- *
- * - Decisions are driven by real-time PCM analysis inside [MusifyMasterRack], never by
- *   guessing genre from song titles.
- * - Studio Quality (`SpatialAudioMode.OFF`) is a 100% untouched digital bypass.
- * - Reports honest engine mode ("Adaptive DSP Engine" until a verified LiteRT `.tflite`
- *   restoration model is loaded, then "Neural + DSP Engine").
+ * Public facade for the Musify High-Resolution Live Audio & Neural Sound Engine (v1.5.0+37).
  */
+@OptIn(UnstableApi::class)
 object MusifyAudioEnhancer {
 
     val processor = MusifyDspProcessor()
@@ -46,16 +45,23 @@ object MusifyAudioEnhancer {
     fun attachToSession(context: Context, audioSessionId: Int) {
         val appCtx = context.applicationContext
         appContext = appCtx
+        processor.setAppContext(appCtx)
 
         if (!checkedBundledModel) {
             checkedBundledModel = true
-            // Option A: load real LiteRT restoration model ONLY if a verified .tflite asset is bundled
             processor.tryInitializeLiteRtModel(appCtx)
         }
 
         OutputHardwareOptimizer.startMonitoring(appCtx) { cal ->
             hardwareCalibration = cal
             _activeOutputLabel.value = cal.type.displayLabel
+            val negotiated = OutputFormatNegotiator.negotiate(
+                context = appCtx,
+                sourceSampleRateHz = MusifyNeuralCore.diagnostics.value.decodedSampleRateHz,
+                channels = MusifyNeuralCore.diagnostics.value.decodedChannels,
+                losslessMode = activeQuality == AudioQuality.LOSSLESS_DAC
+            )
+            MusifyNeuralCore.updateNegotiatedOutput(negotiated)
             pushDsp()
         }
 
@@ -81,9 +87,40 @@ object MusifyAudioEnhancer {
         pushDsp()
     }
 
+    /**
+     * Records the confirmed AudioTrack format reported by Media3's AnalyticsListener.
+     */
+    fun onAudioTrackConfirmed(encoding: Int, sampleRateHz: Int, channels: Int) {
+        MusifyNeuralCore.updateConfirmedAudioTrack(encoding, sampleRateHz, channels)
+    }
+
+    /**
+     * Called by MusifyPlaybackService if Android's AudioTrack rejects 24-bit packed or float PCM.
+     * Remembers the rejected device type, negotiates the next fallback encoding, and returns `true`
+     * if playback should reload with the fallback format.
+     */
+    fun onAudioSinkErrorFallback(): Boolean {
+        val prevEncoding = processor.currentOutputEncoding()
+        val cur = OutputFormatNegotiator.currentNegotiated()
+        when (prevEncoding) {
+            C.ENCODING_PCM_24BIT -> OutputFormatNegotiator.mark24BitRejected(cur.androidDeviceType)
+            C.ENCODING_PCM_FLOAT -> OutputFormatNegotiator.markFloatRejected(cur.androidDeviceType)
+            else -> return false
+        }
+        val next = OutputFormatNegotiator.negotiate(
+            context = appContext,
+            sourceSampleRateHz = cur.sourceSampleRateHz,
+            channels = cur.channels,
+            losslessMode = activeQuality == AudioQuality.LOSSLESS_DAC
+        )
+        MusifyNeuralCore.updateNegotiatedOutput(next)
+        return next.encoding != prevEncoding
+    }
+
     fun setMode(context: Context, mode: SpatialAudioMode) {
         val appCtx = context.applicationContext
         appContext = appCtx
+        processor.setAppContext(appCtx)
         activeMode = mode
         hardwareCalibration = OutputHardwareOptimizer.detectAndCalibrate(appCtx)
         _activeOutputLabel.value = hardwareCalibration.type.displayLabel
@@ -97,8 +134,19 @@ object MusifyAudioEnhancer {
 
     fun setStreamQuality(quality: AudioQuality) {
         activeQuality = quality
+        appContext?.let { ctx ->
+            val negotiated = OutputFormatNegotiator.negotiate(
+                context = ctx,
+                sourceSampleRateHz = MusifyNeuralCore.diagnostics.value.decodedSampleRateHz,
+                channels = MusifyNeuralCore.diagnostics.value.decodedChannels,
+                losslessMode = quality == AudioQuality.LOSSLESS_DAC
+            )
+            MusifyNeuralCore.updateNegotiatedOutput(negotiated)
+        }
         pushDsp()
     }
+
+    fun isLosslessQualityActive(): Boolean = activeQuality == AudioQuality.LOSSLESS_DAC
 
     fun setNormalizeVolume(enabled: Boolean) {
         normalizeVolume = enabled
@@ -108,10 +156,10 @@ object MusifyAudioEnhancer {
     fun adaptToTrack(context: Context, song: Song?, bitrateKbps: Int = 0) {
         val appCtx = context.applicationContext
         appContext = appCtx
+        processor.setAppContext(appCtx)
         if (bitrateKbps > 0) lastBitrateKbps = bitrateKbps
         hardwareCalibration = OutputHardwareOptimizer.detectAndCalibrate(appCtx)
         _activeOutputLabel.value = hardwareCalibration.type.displayLabel
-        // Reset per-track analysis baseline cleanly on new song so previous track state never leaks
         processor.notifyTrackChanged()
         pushDsp()
     }
@@ -145,7 +193,6 @@ object MusifyAudioEnhancer {
     }
 
     private fun applyLoudness() {
-        // Studio Quality (OFF) guarantees 100% untouched audio — Android LoudnessEnhancer disabled too!
         val on = normalizeVolume && activeMode != SpatialAudioMode.OFF
         runCatching {
             loudnessEnhancer?.setTargetGain(if (on) 120 else 0)
@@ -159,7 +206,7 @@ object MusifyAudioEnhancer {
 
         if (activeMode == SpatialAudioMode.OFF) {
             processor.setParams(DspParams.BYPASS, cal)
-            chainSummary = "Studio Quality • Original Track Audio"
+            chainSummary = "Studio Quality • Direct Pass-Through"
             MusifyNeuralCore.updateOutputAndSummary(cal.type.displayLabel, chainSummary, isBypass = true)
             return
         }
