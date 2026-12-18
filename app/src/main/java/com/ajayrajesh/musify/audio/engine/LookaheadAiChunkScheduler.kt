@@ -12,16 +12,17 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Timeline-Aware Asynchronous Lookahead Chunk Scheduler.
+ * Timeline-Aware Asynchronous Lookahead Chunk Scheduler with Ownership-Safe Buffer Pool.
  *
- * Guarantees the real-time audio callback NEVER blocks waiting for neural inference:
- *  - Every chunk carries a monotonic [sequenceId] and [playbackEpoch] (incremented on seek/track switch).
- *  - Bounded queues prevent memory growth.
- *  - Stale chunks from previous seeks/tracks or missed deadlines are discarded immediately,
- *    letting real-time 64-bit DSP handle the frame seamlessly with zero glitches.
+ * Guarantees the real-time audio callback NEVER blocks waiting for neural inference AND
+ * never overwrites a buffer that the background worker is still reading or writing:
+ *  - [offerUpcomingChunkCopy] acquires a dedicated buffer from [freePool], copies PCM into it,
+ *    and transfers ownership to [inputQueue].
+ *  - Worker processes the owned buffer and moves it to [outputQueue] (or back to [freePool] if stale).
+ *  - Consumer blends [pollEnhancedChunk] and returns ownership via [recycleChunk].
  */
 class LookaheadAiChunkScheduler(
-    private val chunkFrames: Int = 2048
+    private val defaultChunkFrames: Int = 1024
 ) {
     data class ChunkTicket(
         val sequenceId: Long,
@@ -32,10 +33,14 @@ class LookaheadAiChunkScheduler(
     private val workerScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val inputQueue = ArrayBlockingQueue<ChunkTicket>(MAX_QUEUED_CHUNKS)
     private val outputQueue = ArrayBlockingQueue<ChunkTicket>(MAX_QUEUED_CHUNKS)
+    private val freePool = ArrayBlockingQueue<FloatArray>(BUFFER_POOL_SIZE)
     private val running = AtomicBoolean(false)
     private val currentEpoch = AtomicLong(0L)
     private val nextSequence = AtomicLong(0L)
     private var workerJob: Job? = null
+
+    @Volatile
+    private var expectedFloatSize: Int = defaultChunkFrames * 2
 
     @Volatile
     var enhancedChunksCompleted: Long = 0L
@@ -45,35 +50,72 @@ class LookaheadAiChunkScheduler(
     var droppedLateChunks: Long = 0L
         private set
 
-    fun start(sampleRate: Int, processor: MusifyAiRestorationEngine.ExternalNeuralRestorer) {
+    @Volatile
+    var inferenceErrors: Long = 0L
+        private set
+
+    init {
+        refillPool(defaultChunkFrames * 2)
+    }
+
+    private fun refillPool(floatSize: Int) {
+        expectedFloatSize = floatSize.coerceAtLeast(256)
+        freePool.clear()
+        for (i in 0 until BUFFER_POOL_SIZE) {
+            freePool.offer(FloatArray(expectedFloatSize))
+        }
+    }
+
+    fun start(
+        sampleRate: Int,
+        processor: MusifyAiRestorationEngine.ExternalNeuralRestorer,
+        chunkFloatSize: Int = expectedFloatSize
+    ) {
         stop()
         if (processor is LiteRtAudioModelRuntime && !processor.isReadyForInference()) {
-            return // Do not spin a worker thread when no neural model is loaded
+            return
         }
+        refillPool(chunkFloatSize)
         running.set(true)
         workerJob = workerScope.launch {
             while (isActive && running.get()) {
                 val ticket = inputQueue.poll()
                 if (ticket == null) {
-                    delay(4L)
+                    delay(3L)
                     continue
                 }
                 if (ticket.epoch != currentEpoch.get()) {
                     droppedLateChunks++
+                    recycleChunk(ticket.pcm)
                     continue
                 }
-                runCatching {
+                val ok = runCatching {
                     processor.processBlock(ticket.pcm, ticket.pcm.size / 2, sampleRate)
-                    if (ticket.epoch == currentEpoch.get()) {
-                        enhancedChunksCompleted++
-                        if (!outputQueue.offer(ticket)) {
-                            outputQueue.poll()
+                    true
+                }.getOrDefault(false)
+
+                if (!ok) {
+                    inferenceErrors++
+                    recycleChunk(ticket.pcm)
+                    continue
+                }
+
+                if (ticket.epoch == currentEpoch.get()) {
+                    enhancedChunksCompleted++
+                    if (!outputQueue.offer(ticket)) {
+                        val dropped = outputQueue.poll()
+                        if (dropped != null) {
                             droppedLateChunks++
-                            outputQueue.offer(ticket)
+                            recycleChunk(dropped.pcm)
                         }
-                    } else {
-                        droppedLateChunks++
+                        if (!outputQueue.offer(ticket)) {
+                            droppedLateChunks++
+                            recycleChunk(ticket.pcm)
+                        }
                     }
+                } else {
+                    droppedLateChunks++
+                    recycleChunk(ticket.pcm)
                 }
             }
         }
@@ -82,28 +124,62 @@ class LookaheadAiChunkScheduler(
     /** Invalidates any queued chunks immediately on track change, seek, or mode switch. */
     fun flushTimeline() {
         currentEpoch.incrementAndGet()
-        inputQueue.clear()
-        outputQueue.clear()
+        while (true) {
+            val t = inputQueue.poll() ?: break
+            recycleChunk(t.pcm)
+        }
+        while (true) {
+            val t = outputQueue.poll() ?: break
+            recycleChunk(t.pcm)
+        }
     }
 
-    fun offerUpcomingChunk(interleavedStereo: FloatArray): Boolean {
-        if (!running.get()) return false
+    /**
+     * Transfers a copy of [interleavedStereo] into an exclusively owned pool buffer.
+     * Returns `false` without blocking if queues/pool are saturated.
+     */
+    fun offerUpcomingChunkCopy(interleavedStereo: FloatArray): Boolean {
+        if (!running.get() || interleavedStereo.size != expectedFloatSize) return false
+        val owned = freePool.poll() ?: run {
+            droppedLateChunks++
+            return false
+        }
+        System.arraycopy(interleavedStereo, 0, owned, 0, expectedFloatSize)
         val ticket = ChunkTicket(
             sequenceId = nextSequence.incrementAndGet(),
             epoch = currentEpoch.get(),
-            pcm = interleavedStereo
+            pcm = owned
         )
-        return inputQueue.offer(ticket)
+        val queued = inputQueue.offer(ticket)
+        if (!queued) {
+            recycleChunk(owned)
+            droppedLateChunks++
+        }
+        return queued
     }
 
+    /** Backward-compatible overload that copies into the owned pool safely. */
+    fun offerUpcomingChunk(interleavedStereo: FloatArray): Boolean =
+        offerUpcomingChunkCopy(interleavedStereo)
+
+    /** Returns an enhanced chunk owned by the caller; call [recycleChunk] once finished. */
     fun pollEnhancedChunk(): FloatArray? {
         val epoch = currentEpoch.get()
         while (true) {
             val ticket = outputQueue.poll() ?: return null
             if (ticket.epoch == epoch) return ticket.pcm
             droppedLateChunks++
+            recycleChunk(ticket.pcm)
         }
     }
+
+    fun recycleChunk(buffer: FloatArray?) {
+        if (buffer != null && buffer.size == expectedFloatSize) {
+            freePool.offer(buffer)
+        }
+    }
+
+    fun freePoolSize(): Int = freePool.size
 
     fun isRunning(): Boolean = running.get()
 
@@ -112,11 +188,11 @@ class LookaheadAiChunkScheduler(
         currentEpoch.incrementAndGet()
         workerJob?.cancel()
         workerJob = null
-        inputQueue.clear()
-        outputQueue.clear()
+        flushTimeline()
     }
 
-    private companion object {
+    companion object {
         const val MAX_QUEUED_CHUNKS = 6
+        const val BUFFER_POOL_SIZE = MAX_QUEUED_CHUNKS + 4 // Guaranteed >= queue depth + active reader/writer
     }
 }
