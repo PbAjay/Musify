@@ -1253,8 +1253,9 @@ class YouTubeMusicRepository {
             }
             AudioQuality.LOSSLESS_DAC -> {
                 streams.firstOrNull { isFlac(it) }
-                    ?: streams.filterNot { isOpus(it) }.maxByOrNull { it.bitrateKbps }
-                    ?: streams.maxByOrNull { it.bitrateKbps }
+                    ?: streams.maxWithOrNull(
+                        compareBy<CandidateStream> { it.bitrateKbps }.thenBy { if (isOpus(it)) 1 else 0 }
+                    )
             }
         }
     }
