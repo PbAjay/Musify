@@ -900,7 +900,7 @@ class TasteEngine {
 
         for (t in song.tags) {
             val clean = t.trim().lowercase()
-            if (clean.isNotBlank()) typeGenre.add(clean)
+            if (clean.isNotBlank() && !clean.contains(":")) typeGenre.add(clean)
         }
 
         val haystack = "${song.title} ${song.artist} ${song.album}".lowercase()
