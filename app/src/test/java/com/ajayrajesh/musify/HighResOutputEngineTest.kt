@@ -38,8 +38,8 @@ class HighResOutputEngineTest {
             ambienceScale = 1.05f
         )
 
-        val neutralAnalysis = UnifiedAudioAnalysis(bassDensity = 0.20, highFreqAirRatio = 0.16, sideEnergyRatio = 0.28, stereoCorrelation = 0.75)
-        val bassHeavyBrightWide = UnifiedAudioAnalysis(bassDensity = 0.56, highFreqAirRatio = 0.40, sibilanceRatio = 0.28, sideEnergyRatio = 0.58, stereoCorrelation = 0.12)
+        val neutralAnalysis = UnifiedAudioAnalysis(bassDensity = 0.20, highFreqAirRatio = 0.16, sideEnergyRatio = 0.28, stereoCorrelation = 0.75, isQuietPassage = false)
+        val bassHeavyBrightWide = UnifiedAudioAnalysis(bassDensity = 0.56, highFreqAirRatio = 0.40, sibilanceRatio = 0.28, sideEnergyRatio = 0.58, stereoCorrelation = 0.12, isQuietPassage = false)
 
         val calNeutral = OutputHardwareOptimizer.adaptCalibrationToAnalysis(twsBase, neutralAnalysis)
         val calHeavy = OutputHardwareOptimizer.adaptCalibrationToAnalysis(twsBase, bassHeavyBrightWide)
