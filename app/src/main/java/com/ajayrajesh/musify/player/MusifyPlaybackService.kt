@@ -3,6 +3,7 @@ package com.ajayrajesh.musify.player
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioFormat
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -12,6 +13,7 @@ import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.UnstableApi
@@ -19,8 +21,10 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink.AudioProcessorChain
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
@@ -57,16 +61,32 @@ class MusifyPlaybackService : MediaSessionService() {
             .setUsage(C.USAGE_MEDIA)
             .build()
 
+        val hiResProcessorChain = object : AudioProcessorChain {
+            override fun getAudioProcessors(): Array<AudioProcessor> =
+                arrayOf(MusifyAudioEnhancer.processor)
+
+            override fun applyPlaybackParameters(playbackParameters: PlaybackParameters): PlaybackParameters =
+                playbackParameters
+
+            override fun applySkipSilenceEnabled(skipSilenceEnabled: Boolean): Boolean = false
+
+            override fun getMediaDuration(playoutDuration: Long): Long = playoutDuration
+
+            override fun getSkippedOutputFrameCount(): Long = 0L
+        }
+
         val hiResRenderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
                 context: Context,
                 enableFloatOutput: Boolean,
                 enableAudioTrackPlaybackParams: Boolean
             ): AudioSink {
+                // Omits SonicAudioProcessor so packed 24-bit / 32-bit float PCM can pass cleanly
+                // in Lossless mode; speed/pitch uses native AudioTrack PlaybackParams.
                 return DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(false)
-                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf<AudioProcessor>(MusifyAudioEnhancer.processor))
+                    .setEnableFloatOutput(true)
+                    .setEnableAudioTrackPlaybackParams(true)
+                    .setAudioProcessorChain(hiResProcessorChain)
                     .build()
             }
         }
@@ -89,6 +109,30 @@ class MusifyPlaybackService : MediaSessionService() {
         if (rawPlayer.audioSessionId != 0) {
             MusifyAudioEnhancer.attachToSession(this, rawPlayer.audioSessionId)
         }
+
+        rawPlayer.addAnalyticsListener(object : AnalyticsListener {
+            override fun onAudioTrackInitialized(
+                eventTime: AnalyticsListener.EventTime,
+                audioTrackConfig: AudioSink.AudioTrackConfig
+            ) {
+                val channels = if (audioTrackConfig.channelConfig == AudioFormat.CHANNEL_OUT_MONO) 1 else 2
+                MusifyAudioEnhancer.onAudioTrackConfirmed(
+                    encoding = audioTrackConfig.encoding,
+                    sampleRateHz = audioTrackConfig.sampleRate,
+                    channels = channels
+                )
+            }
+
+            override fun onAudioSinkError(
+                eventTime: AnalyticsListener.EventTime,
+                audioSinkError: Exception
+            ) {
+                val downgraded = MusifyAudioEnhancer.onAudioSinkErrorFallback()
+                if (downgraded) {
+                    mainHandler.post { MusifyPlaybackBridge.onAudioSinkFallbackReload?.invoke() }
+                }
+            }
+        })
 
         rawPlayer.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
