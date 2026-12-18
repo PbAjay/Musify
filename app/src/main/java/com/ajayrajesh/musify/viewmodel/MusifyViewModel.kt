@@ -11,6 +11,9 @@ import com.ajayrajesh.musify.audio.MusifyAudioEnhancer
 import com.ajayrajesh.musify.audio.reconstruction.ReconstructionStatus
 import com.ajayrajesh.musify.audio.reconstruction.ReconstructionQualityLevel
 import com.ajayrajesh.musify.audio.reconstruction.ReconstructionJobState
+import com.ajayrajesh.musify.audio.reconstruction.LosslessFlacCacheManager
+import com.ajayrajesh.musify.audio.source.GenuineFlacServerSource
+import com.ajayrajesh.musify.audio.source.SubsonicFlacClient
 import com.ajayrajesh.musify.audio.reconstruction.ReconstructionJobManager
 import com.ajayrajesh.musify.audio.reconstruction.RemoteServerInfo
 import com.ajayrajesh.musify.audio.reconstruction.RemoteNeuralRestorationBackend
@@ -88,6 +91,16 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private val _verifiedRemoteServer = MutableStateFlow<RemoteServerInfo?>(null)
     val verifiedRemoteServer: StateFlow<RemoteServerInfo?> = _verifiedRemoteServer.asStateFlow()
     private val reconstructionManager = ReconstructionJobManager(application, MusifyAudioEnhancer.processor.liteRtRuntime)
+    private val losslessFlacCache = LosslessFlacCacheManager(application, reconstructionManager)
+    private val _losslessCacheBytes = MutableStateFlow(losslessFlacCache.totalCacheBytes())
+    val losslessCacheBytes: StateFlow<Long> = _losslessCacheBytes.asStateFlow()
+    private val _losslessCacheCount = MutableStateFlow(losslessFlacCache.cachedFileCount())
+    val losslessCacheCount: StateFlow<Int> = _losslessCacheCount.asStateFlow()
+    private var losslessUpgradeJob: Job? = null
+    private val genuineFlacSource = GenuineFlacServerSource(application)
+    val flacServerStatus: StateFlow<GenuineFlacServerSource.Status> = genuineFlacSource.status
+    @Volatile private var activeGenuineServerFlacTrackId: String? = null
+    @Volatile private var activeLosslessSourceTrackId: String? = null
     private val _reconstructionState = MutableStateFlow(ReconstructionJobState())
     val reconstructionState: StateFlow<ReconstructionJobState> = _reconstructionState.asStateFlow()
     private var reconstructionJob: Job? = null
@@ -312,6 +325,46 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         val song = _playerState.value.currentSong ?: return
         val reqToken = playRequestSeq.get()
         val resumePositionMs = playerController.currentPositionMs().coerceAtLeast(0L)
+        val isCachedLosslessFlac = activeLosslessSourceTrackId == song.id ||
+            losslessFlacCache.isLosslessCacheUri(song.localUri) ||
+            losslessFlacCache.isLosslessCacheUri(lastPlayedStreamUrl.orEmpty())
+        val isGenuineServerFlac = activeGenuineServerFlacTrackId == song.id
+        if (isCachedLosslessFlac || isGenuineServerFlac) {
+            if (isGenuineServerFlac) {
+                // Server FLAC failed (offline / moved / bad file): never retry it this session, fall back to live.
+                genuineFlacSource.markPlaybackFailed(song.id)
+                activeGenuineServerFlacTrackId = null
+            } else {
+                // Delete corrupted cached FLAC and recover smoothly to live streaming at the same position!
+                losslessFlacCache.deleteCachedFlac(song.id)
+                refreshLosslessCacheStats()
+                activeLosslessSourceTrackId = null
+            }
+            isCurrentTrackOffline = false
+            val streamSong = song.copy(localUri = "")
+            MusifyNeuralCore.updateFlacPipelineStatus(
+                losslessModeActive = LosslessFlacCacheManager.isEligibleForLosslessFlac(getActiveStreamQuality()),
+                flacContainerActive = false,
+                statusLabel = "Cached FLAC failed — recovering live stream..."
+            )
+            playJob?.cancel()
+            playJob = viewModelScope.launch {
+                val resolved = ytRepo.extractFreshAudioStream(streamSong, getActiveStreamQuality(), excludeUrl = null, forceMirrorRescue = true)
+                if (playRequestSeq.get() != reqToken || activeTrackId != song.id) return@launch
+                if (resolved != null) {
+                    lastPlayedStreamUrl = resolved.streamUrl
+                    MusifyNeuralCore.updateSourceFormat(resolved.credits.audioCodec, resolved.credits.bitrateKbps, isOfflineVault = false)
+                    playerController.playAudioStream(resolved.song, resolved.streamUrl, song.thumbnailUrl, initialVolume = 1f, startPositionMs = resumePositionMs)
+                    playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
+                    _playerState.update { it.copy(currentSong = streamSong, currentCredits = resolved.credits) }
+                    _snackbarMessage.value = "Recovered playback via live stream after FLAC error."
+                } else {
+                    _playerState.update { it.copy(isLoadingStream = false, isPlaying = false) }
+                    skipAfterUnplayable(streamSong)
+                }
+            }
+            return
+        }
         if (song.localUri.isNotBlank() || isCurrentTrackOffline) {
             _playerState.update { it.copy(isLoadingStream = false, isPlaying = false) }
             _snackbarMessage.value = "Could not play offline file for '${song.title}'. Please re-download it."
@@ -1031,6 +1084,17 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             _playerState.value.currentSong?.let { toggleLike(it) }
         }
         MusifyPlaybackBridge.onToggleShuffle = { toggleShuffle() }
+        MusifyPlaybackBridge.onAudioSinkFallbackReload = { reloadCurrentTrackForSinkFallback() }
+    }
+
+    private fun reloadCurrentTrackForSinkFallback() {
+        val song = _playerState.value.currentSong ?: return
+        val url = lastPlayedStreamUrl?.takeIf { it.isNotBlank() } ?: return
+        val posMs = playerController.currentPositionMs().coerceAtLeast(0L)
+        val wasPlaying = playerController.isPlaying()
+        playerController.replaceCurrentStream(song, url, posMs, wasPlaying)
+        playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
+        _snackbarMessage.value = "Output route rejected high-res PCM; switched to fallback format."
     }
 
     private fun startBackgroundTickers() {
@@ -1176,18 +1240,70 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun applyQualityToCurrentTrack() {
         val song = _playerState.value.currentSong ?: return
-        if (_playerState.value.isLoadingStream || song.localUri.isNotBlank()) return
+        val isFromLosslessCache = activeLosslessSourceTrackId == song.id ||
+            losslessFlacCache.isLosslessCacheUri(song.localUri) ||
+            losslessFlacCache.isLosslessCacheUri(lastPlayedStreamUrl.orEmpty())
+        val isExternalLocal = song.localUri.isNotBlank() && !isFromLosslessCache
         val quality = getActiveStreamQuality()
+        val switchingToLossless = LosslessFlacCacheManager.isEligibleForLosslessFlac(quality)
+
+        // Always cancel obsolete background Lossless jobs when switching quality!
+        losslessUpgradeJob?.cancel()
+        losslessUpgradeJob = null
+        if (!switchingToLossless) {
+            cancelLosslessFlacPipeline("")
+        }
+        if (isExternalLocal) return
+
+        val reqToken = playRequestSeq.incrementAndGet()
+        val streamSong = song.copy(localUri = "")
+        val pos = playerController.currentPositionMs().coerceAtLeast(0L)
+        val wasPlaying = playerController.isPlaying()
+
         viewModelScope.launch {
-            val resolved = ytRepo.extractAudioStream(song, quality) ?: return@launch
-            if (_playerState.value.currentSong?.id != song.id) return@launch
-            val pos = playerController.currentPositionMs()
-            val wasPlaying = playerController.isPlaying()
+            if (switchingToLossless && genuineFlacSource.isConfigured()) {
+                val serverMatch = genuineFlacSource.findFor(streamSong)
+                if (playRequestSeq.get() != reqToken || activeTrackId != song.id) return@launch
+                if (serverMatch != null) {
+                    applyGenuineServerFlacState(streamSong, serverMatch)
+                    playerController.replaceCurrentStream(streamSong, serverMatch.streamUrl, pos, wasPlaying)
+                    playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
+                    return@launch
+                }
+            }
+            val resolved = ytRepo.extractAudioStream(streamSong, quality) ?: return@launch
+            if (playRequestSeq.get() != reqToken || activeTrackId != song.id) return@launch
+            activeLosslessSourceTrackId = null
+            activeGenuineServerFlacTrackId = null
+            isCurrentTrackOffline = false
+            lastPlayedStreamUrl = resolved.streamUrl
+            val inferredRate = if (resolved.credits.audioCodec.contains("Opus", ignoreCase = true)) 48_000 else 44_100
+            MusifyAudioEnhancer.adaptToTrack(getApplication(), resolved.song, resolved.credits.bitrateKbps)
+            MusifyNeuralCore.updateSourceFormat(
+                codec = resolved.credits.audioCodec,
+                bitrateKbps = resolved.credits.bitrateKbps,
+                isOfflineVault = false,
+                sampleRateHz = inferredRate
+            )
+            _playerState.update { it.copy(currentSong = streamSong, currentCredits = resolved.credits) }
             playerController.replaceCurrentStream(resolved.song, resolved.streamUrl, pos, wasPlaying)
             playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
-            MusifyAudioEnhancer.adaptToTrack(getApplication(), resolved.song, resolved.credits.bitrateKbps)
-            _playerState.update { it.copy(currentCredits = resolved.credits) }
-            _snackbarMessage.value = "Quality: ${resolved.credits.audioCodec} • ${resolved.credits.bitrateKbps} kbps"
+
+            if (switchingToLossless) {
+                val srcIsFlac = resolved.containerExt.equals("flac", ignoreCase = true) ||
+                    resolved.credits.audioCodec.contains("FLAC", ignoreCase = true)
+                _snackbarMessage.value = "Lossless mode active: preparing verified 24-bit / 44.1 kHz FLAC..."
+                launchLosslessFlacUpgrade(
+                    song = resolved.song,
+                    streamUrl = resolved.streamUrl,
+                    sourceCodec = resolved.credits.audioCodec,
+                    sourceBitrateKbps = resolved.credits.bitrateKbps,
+                    sourceIsGenuineFlac = srcIsFlac,
+                    reqToken = reqToken
+                )
+            } else {
+                _snackbarMessage.value = "Quality: ${resolved.credits.audioCodec} • ${resolved.credits.bitrateKbps} kbps"
+            }
         }
     }
 
@@ -1686,6 +1802,10 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         errorRetryCountForTrack = 0
         fadeInJob?.cancel()
         crossfadeOutJob?.cancel()
+        losslessUpgradeJob?.cancel()
+        losslessUpgradeJob = null
+        activeLosslessSourceTrackId = null
+        activeGenuineServerFlacTrackId = null
         if (!isAutoCrossfade) {
             // Immediately pause old track so clicking another song never bleeds old audio or races state
             playerController.pause()
@@ -1738,16 +1858,30 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             if (song.localUri.isNotBlank()) {
                 isCurrentTrackOffline = true
                 lastPlayedStreamUrl = song.localUri
+                val isFlacFile = song.localUri.endsWith(".flac", ignoreCase = true) ||
+                    song.title.contains("FLAC", ignoreCase = true)
+                val localCodec = if (isFlacFile) "FLAC • 24-bit / 44.1 kHz" else "Local Audio"
+                val localBitrate = if (isFlacFile) 2116 else 320
                 val localCredits = TrackCredits(
                     title = song.title,
                     artist = song.artist,
-                    label = "On This Device",
-                    audioCodec = "Local Audio • 24-bit DSP",
-                    bitrateKbps = 320
+                    label = if (isFlacFile) "Verified Local FLAC" else "On This Device",
+                    audioCodec = localCodec,
+                    bitrateKbps = localBitrate
                 )
                 if (playRequestSeq.get() != reqToken) return@launch
-                MusifyAudioEnhancer.adaptToTrack(getApplication(), song, 320)
-                MusifyNeuralCore.updateSourceFormat("Local Audio", 320, isOfflineVault = true)
+                MusifyAudioEnhancer.adaptToTrack(getApplication(), song, localBitrate)
+                MusifyNeuralCore.updateSourceFormat(
+                    codec = localCodec,
+                    bitrateKbps = localBitrate,
+                    isOfflineVault = true,
+                    sampleRateHz = if (isFlacFile) 44_100 else 0
+                )
+                MusifyNeuralCore.updateFlacPipelineStatus(
+                    losslessModeActive = isFlacFile || LosslessFlacCacheManager.isEligibleForLosslessFlac(getActiveStreamQuality()),
+                    flacContainerActive = isFlacFile,
+                    statusLabel = if (isFlacFile) "Cached 24-bit / 44.1 kHz FLAC Playing" else ""
+                )
                 _playerState.update { state ->
                     state.copy(
                         currentSong = song,
@@ -1807,9 +1941,66 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 return@launch
             }
 
-            // 3. Online HTTPS Stream
+            // 3. Online HTTPS Stream (or verified cached 24-bit / 44.1 kHz FLAC when Lossless is selected)
             isCurrentTrackOffline = false
             val quality = getActiveStreamQuality()
+            val isLosslessSelected = LosslessFlacCacheManager.isEligibleForLosslessFlac(quality)
+            if (isLosslessSelected) {
+                val serverMatch = if (genuineFlacSource.isConfigured()) genuineFlacSource.findFor(song) else null
+                if (playRequestSeq.get() != reqToken || activeTrackId != song.id) return@launch
+                if (serverMatch != null) {
+                    applyGenuineServerFlacState(song, serverMatch)
+                    trackWallStartMs = System.currentTimeMillis()
+                    lastTickSampleMs = trackWallStartMs
+                    val startVol = if (isAutoCrossfade && _settings.value.crossfadeSeconds > 0) 0.05f else 1f
+                    playerController.playAudioStream(song, serverMatch.streamUrl, song.thumbnailUrl, initialVolume = startVol)
+                    playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
+                    triggerFadeInIfCrossfadeEnabled(isAutoCrossfade = isAutoCrossfade, trackId = song.id)
+                    fetchLyricsForSong(song)
+                    return@launch
+                }
+                val cachedFlac = withContext(Dispatchers.IO) { losslessFlacCache.getVerifiedFlacFile(song.id) }
+                if (playRequestSeq.get() != reqToken || activeTrackId != song.id) return@launch
+                if (cachedFlac != null) {
+                    val flacUri = Uri.fromFile(cachedFlac).toString()
+                    val sizeStr = DataUsageTracker.formatBytes(cachedFlac.length())
+                    activeLosslessSourceTrackId = song.id
+                    lastPlayedStreamUrl = flacUri
+                    val flacSong = song.copy(localUri = flacUri)
+                    val flacCredits = TrackCredits(
+                        title = song.title,
+                        artist = song.artist,
+                        label = "Cached Lossless FLAC ($sizeStr)",
+                        audioCodec = "FLAC • 24-bit / 44.1 kHz",
+                        bitrateKbps = 2116
+                    )
+                    if (playRequestSeq.get() != reqToken || activeTrackId != song.id) return@launch
+                    MusifyAudioEnhancer.adaptToTrack(getApplication(), flacSong, 2116)
+                    MusifyNeuralCore.updateSourceFormat("FLAC • 24-bit / 44.1 kHz", 2116, isOfflineVault = true, sampleRateHz = 44_100)
+                    MusifyNeuralCore.updateFlacPipelineStatus(
+                        losslessModeActive = true,
+                        flacContainerActive = true,
+                        statusLabel = "Cached 24-bit / 44.1 kHz FLAC Playing ($sizeStr)"
+                    )
+                    _playerState.update { state ->
+                        state.copy(
+                            currentSong = song,
+                            currentCredits = flacCredits,
+                            durationMs = song.durationSec * 1000L
+                        )
+                    }
+                    trackWallStartMs = System.currentTimeMillis()
+                    lastTickSampleMs = trackWallStartMs
+                    val startVol = if (isAutoCrossfade && _settings.value.crossfadeSeconds > 0) 0.05f else 1f
+                    playerController.playAudioStream(flacSong, flacUri, song.thumbnailUrl, initialVolume = startVol)
+                    playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
+                    triggerFadeInIfCrossfadeEnabled(isAutoCrossfade = isAutoCrossfade, trackId = song.id)
+                    fetchLyricsForSong(song)
+                    return@launch
+                }
+            } else {
+                cancelLosslessFlacPipeline("")
+            }
             var resolved = ytRepo.extractAudioStream(song, quality)
             if (playRequestSeq.get() != reqToken) return@launch
             if (resolved == null) {
@@ -1836,8 +2027,26 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             }.distinct()
             val enrichedSong = resolved.song.copy(tags = creditTags)
 
+            val inferredRate = if (resolved.credits.audioCodec.contains("Opus", ignoreCase = true)) 48_000 else 44_100
             MusifyAudioEnhancer.adaptToTrack(getApplication(), enrichedSong, resolved.credits.bitrateKbps)
-            MusifyNeuralCore.updateSourceFormat(resolved.credits.audioCodec, resolved.credits.bitrateKbps, isOfflineVault = false)
+            MusifyNeuralCore.updateSourceFormat(
+                codec = resolved.credits.audioCodec,
+                bitrateKbps = resolved.credits.bitrateKbps,
+                isOfflineVault = false,
+                sampleRateHz = inferredRate
+            )
+            if (isLosslessSelected) {
+                val srcIsFlac = resolved.containerExt.equals("flac", ignoreCase = true) ||
+                    resolved.credits.audioCodec.contains("FLAC", ignoreCase = true)
+                launchLosslessFlacUpgrade(
+                    song = enrichedSong,
+                    streamUrl = resolved.streamUrl,
+                    sourceCodec = resolved.credits.audioCodec,
+                    sourceBitrateKbps = resolved.credits.bitrateKbps,
+                    sourceIsGenuineFlac = srcIsFlac,
+                    reqToken = reqToken
+                )
+            }
 
             val shouldAutoQueue = _settings.value.autoQueueRecommendations
             val mergedRaw = if (shouldAutoQueue && newQueue.size < 16 && resolved.relatedSongs.isNotEmpty()) {
@@ -2317,6 +2526,176 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+
+    fun clearLosslessFlacCache() {
+        losslessUpgradeJob?.cancel()
+        losslessUpgradeJob = null
+        viewModelScope.launch(Dispatchers.IO) {
+            val freed = losslessFlacCache.clearCache()
+            refreshLosslessCacheStats()
+            _snackbarMessage.value = "Cleared Lossless FLAC cache (${DataUsageTracker.formatBytes(freed)})"
+        }
+    }
+
+    private fun refreshLosslessCacheStats() {
+        _losslessCacheBytes.value = losslessFlacCache.totalCacheBytes()
+        _losslessCacheCount.value = losslessFlacCache.cachedFileCount()
+    }
+
+    /** Updates UI/diagnostic state for a genuine FLAC file streamed from the user's server. Reports only what the server says. */
+    private fun applyGenuineServerFlacState(song: Song, m: SubsonicFlacClient.Match) {
+        val fmt = m.describeFormat()
+        val kbps = when {
+            m.bitRateKbps > 0 -> m.bitRateKbps
+            m.sizeBytes > 0L && m.durationSec > 0 -> (m.sizeBytes * 8L / m.durationSec / 1000L).toInt()
+            else -> 0
+        }
+        activeGenuineServerFlacTrackId = song.id
+        activeLosslessSourceTrackId = null
+        isCurrentTrackOffline = false
+        lastPlayedStreamUrl = m.streamUrl
+        MusifyAudioEnhancer.adaptToTrack(getApplication(), song, kbps)
+        MusifyNeuralCore.updateSourceFormat(fmt, kbps, isOfflineVault = false, sampleRateHz = m.samplingRateHz)
+        MusifyNeuralCore.updateFlacPipelineStatus(
+            losslessModeActive = true,
+            flacContainerActive = true,
+            statusLabel = "Genuine FLAC streaming from your server • $fmt"
+        )
+        _playerState.update { st ->
+            st.copy(
+                currentSong = song,
+                currentCredits = TrackCredits(
+                    title = song.title,
+                    artist = song.artist,
+                    label = "Genuine FLAC (your server)",
+                    audioCodec = fmt,
+                    bitrateKbps = kbps
+                ),
+                durationMs = song.durationSec * 1000L
+            )
+        }
+    }
+
+    fun saveFlacServer(url: String, user: String, password: String) {
+        viewModelScope.launch {
+            _snackbarMessage.value = "Verifying FLAC server..."
+            val err = genuineFlacSource.saveAndVerify(url, user, password)
+            _snackbarMessage.value = if (err == null) {
+                "FLAC server connected. Lossless will prefer genuine FLAC files from it."
+            } else {
+                "FLAC server not saved: $err"
+            }
+        }
+    }
+
+    fun clearFlacServer() {
+        genuineFlacSource.clear()
+        _snackbarMessage.value = "FLAC server removed"
+    }
+
+    private fun cancelLosslessFlacPipeline(statusNote: String = "") {
+        losslessUpgradeJob?.cancel()
+        losslessUpgradeJob = null
+        MusifyNeuralCore.updateFlacPipelineStatus(
+            losslessModeActive = false,
+            flacContainerActive = false,
+            statusLabel = statusNote
+        )
+    }
+
+    private fun launchLosslessFlacUpgrade(
+        song: Song,
+        streamUrl: String,
+        sourceCodec: String,
+        sourceBitrateKbps: Int,
+        sourceIsGenuineFlac: Boolean,
+        reqToken: Long
+    ) {
+        if (!LosslessFlacCacheManager.isEligibleForLosslessFlac(getActiveStreamQuality())) {
+            cancelLosslessFlacPipeline("")
+            return
+        }
+        losslessUpgradeJob?.cancel()
+        MusifyNeuralCore.updateFlacPipelineStatus(
+            losslessModeActive = true,
+            flacContainerActive = false,
+            statusLabel = "Background full-track 24-bit / 44.1 kHz FLAC build starting..."
+        )
+        losslessUpgradeJob = viewModelScope.launch {
+            val res = losslessFlacCache.buildAndCacheLosslessFlac(
+                song = song,
+                streamUrl = streamUrl,
+                sourceIsGenuineFlac = sourceIsGenuineFlac,
+                remoteEndpointUrl = _settings.value.remoteNeuralServerUrl,
+                remoteApiToken = _settings.value.remoteNeuralApiToken,
+                onProgress = { stage, prog ->
+                    if (playRequestSeq.get() == reqToken &&
+                        activeTrackId == song.id &&
+                        LosslessFlacCacheManager.isEligibleForLosslessFlac(getActiveStreamQuality())
+                    ) {
+                        val pct = (prog * 100f).toInt().coerceIn(0, 100)
+                        MusifyNeuralCore.updateFlacPipelineStatus(
+                            losslessModeActive = true,
+                            flacContainerActive = false,
+                            statusLabel = "$stage ($pct%)"
+                        )
+                    }
+                }
+            )
+            res.onSuccess { flacFile ->
+                refreshLosslessCacheStats()
+                if (playRequestSeq.get() != reqToken ||
+                    activeTrackId != song.id ||
+                    !LosslessFlacCacheManager.isEligibleForLosslessFlac(getActiveStreamQuality())
+                ) {
+                    return@launch
+                }
+                val current = _playerState.value.currentSong ?: return@launch
+                if (current.id != song.id) return@launch
+                val posMs = playerController.currentPositionMs().coerceAtLeast(0L)
+                val wasPlaying = playerController.isPlaying()
+                val flacUri = Uri.fromFile(flacFile).toString()
+                val flacSong = current.copy(localUri = flacUri)
+                val sizeStr = DataUsageTracker.formatBytes(flacFile.length())
+
+                activeLosslessSourceTrackId = song.id
+                lastPlayedStreamUrl = flacUri
+                MusifyAudioEnhancer.adaptToTrack(getApplication(), flacSong, 2116)
+                MusifyNeuralCore.updateSourceFormat(
+                    codec = if (sourceIsGenuineFlac) "FLAC (native source)" else "$sourceCodec (origin • reconstructed PCM in FLAC)",
+                    bitrateKbps = sourceBitrateKbps,
+                    isOfflineVault = true,
+                    sampleRateHz = 44_100
+                )
+                MusifyNeuralCore.updateFlacPipelineStatus(
+                    losslessModeActive = true,
+                    flacContainerActive = true,
+                    statusLabel = "Cached 24-bit / 44.1 kHz FLAC Playing ($sizeStr)"
+                )
+                _playerState.update { st ->
+                    st.copy(
+                        currentCredits = (st.currentCredits ?: TrackCredits(title = song.title, artist = song.artist)).copy(
+                            audioCodec = "FLAC • 24-bit / 44.1 kHz",
+                            bitrateKbps = 2116,
+                            label = if (sourceIsGenuineFlac) "Native FLAC ($sizeStr)" else "Reconstructed FLAC (from $sourceCodec ${sourceBitrateKbps}k)"
+                        )
+                    )
+                }
+                playerController.replaceCurrentStream(flacSong, flacUri, posMs, wasPlaying)
+                playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
+                _snackbarMessage.value = "Switched to verified 24-bit / 44.1 kHz FLAC ($sizeStr)"
+            }.onFailure { err ->
+                if (playRequestSeq.get() == reqToken && activeTrackId == song.id) {
+                    MusifyNeuralCore.updateFlacPipelineStatus(
+                        losslessModeActive = true,
+                        flacContainerActive = false,
+                        statusLabel = "Live High-Res PCM (${err.message ?: "FLAC cache skipped"})"
+                    )
+                }
+            }
+        }
+    }
+
     fun startTrackReconstruction(
         song: Song,
         level: ReconstructionQualityLevel = _settings.value.reconstructionQuality
@@ -2506,10 +2885,13 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         super.onCleared()
+        losslessUpgradeJob?.cancel()
+        reconstructionJob?.cancel()
         MusifyPlaybackBridge.onSkipNext = null
         MusifyPlaybackBridge.onSkipPrevious = null
         MusifyPlaybackBridge.onToggleLikeCurrent = null
         MusifyPlaybackBridge.onToggleShuffle = null
+        MusifyPlaybackBridge.onAudioSinkFallbackReload = null
         playerController.release()
     }
 }
