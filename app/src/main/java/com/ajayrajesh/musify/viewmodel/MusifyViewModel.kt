@@ -12,6 +12,10 @@ import com.ajayrajesh.musify.audio.reconstruction.ReconstructionStatus
 import com.ajayrajesh.musify.audio.reconstruction.ReconstructionQualityLevel
 import com.ajayrajesh.musify.audio.reconstruction.ReconstructionJobState
 import com.ajayrajesh.musify.audio.reconstruction.ReconstructionJobManager
+import com.ajayrajesh.musify.audio.reconstruction.RemoteServerInfo
+import com.ajayrajesh.musify.audio.reconstruction.RemoteNeuralRestorationBackend
+import com.ajayrajesh.musify.audio.reconstruction.InstalledModelInfo
+import com.ajayrajesh.musify.audio.reconstruction.AudioModelManager
 import com.ajayrajesh.musify.audio.core.MusifyNeuralCore
 import com.ajayrajesh.musify.data.DataUsageTracker
 import com.ajayrajesh.musify.data.LocalMusicScanner
@@ -78,6 +82,11 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private val appUpdater = AppUpdater(application)
     private val dataTracker = DataUsageTracker(application)
     private val songDownloader = SongAudioDownloader(application, ytRepo)
+    private val audioModelManager = AudioModelManager(application, MusifyAudioEnhancer.processor.liteRtRuntime)
+    private val _installedModelInfo = MutableStateFlow<InstalledModelInfo?>(null)
+    val installedModelInfo: StateFlow<InstalledModelInfo?> = _installedModelInfo.asStateFlow()
+    private val _verifiedRemoteServer = MutableStateFlow<RemoteServerInfo?>(null)
+    val verifiedRemoteServer: StateFlow<RemoteServerInfo?> = _verifiedRemoteServer.asStateFlow()
     private val reconstructionManager = ReconstructionJobManager(application, MusifyAudioEnhancer.processor.liteRtRuntime)
     private val _reconstructionState = MutableStateFlow(ReconstructionJobState())
     val reconstructionState: StateFlow<ReconstructionJobState> = _reconstructionState.asStateFlow()
@@ -489,6 +498,9 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         startBackgroundTickers()
         checkForAppUpdates(silent = true)
         refreshDevNotifications()
+        viewModelScope.launch(Dispatchers.IO) {
+            _installedModelInfo.value = audioModelManager.initializeSavedOrBundledModel()
+        }
     }
 
     fun isVaultHardwareEncrypted(): Boolean =
@@ -2259,6 +2271,52 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     }
 
 
+
+    fun importNeuralModelFromUri(uri: Uri) {
+        viewModelScope.launch {
+            _snackbarMessage.value = "Validating .tflite restoration model..."
+            val res = withContext(Dispatchers.IO) { audioModelManager.importModelFromUri(uri) }
+            res.onSuccess { info ->
+                _installedModelInfo.value = info
+                _snackbarMessage.value = "Verified LiteRT model loaded: ${info.modelName} (${info.chunkFrames}f)"
+            }.onFailure { err ->
+                _snackbarMessage.value = err.message ?: "Invalid .tflite model"
+            }
+        }
+    }
+
+    fun removeImportedNeuralModel() {
+        viewModelScope.launch(Dispatchers.IO) {
+            audioModelManager.removeInstalledModel()
+            _installedModelInfo.value = null
+            _snackbarMessage.value = "Neural model removed • Adaptive DSP fallback active"
+        }
+    }
+
+    fun saveAndVerifyRemoteNeuralServer(url: String, apiToken: String = _settings.value.remoteNeuralApiToken) {
+        val clean = url.trim().trimEnd('/')
+        val cleanToken = apiToken.trim()
+        updateSettings(remoteNeuralServerUrl = clean, remoteNeuralApiToken = cleanToken)
+        if (clean.isBlank()) {
+            _verifiedRemoteServer.value = null
+            _snackbarMessage.value = "Remote neural server cleared"
+            return
+        }
+        viewModelScope.launch {
+            _snackbarMessage.value = "Verifying remote neural server handshake..."
+            val res = withContext(Dispatchers.IO) {
+                RemoteNeuralRestorationBackend(clean, apiToken = cleanToken).verifyHandshake()
+            }
+            res.onSuccess { info ->
+                _verifiedRemoteServer.value = info
+                _snackbarMessage.value = "Verified remote model: ${info.modelName} v${info.modelVersion}"
+            }.onFailure { err ->
+                _verifiedRemoteServer.value = null
+                _snackbarMessage.value = "Server verification failed: ${err.message ?: "Unreachable"}"
+            }
+        }
+    }
+
     fun startTrackReconstruction(
         song: Song,
         level: ReconstructionQualityLevel = _settings.value.reconstructionQuality
@@ -2285,6 +2343,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 song = song,
                 sourceUriOrPath = localSource,
                 level = level,
+                remoteEndpointUrl = _settings.value.remoteNeuralServerUrl,
+                remoteApiToken = _settings.value.remoteNeuralApiToken,
                 onState = { st -> _reconstructionState.value = st }
             )
             result.onSuccess { done ->
@@ -2385,7 +2445,9 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         crossfadeSeconds: Int = _settings.value.crossfadeSeconds,
         encryptedVaultDownloads: Boolean = _settings.value.encryptedVaultDownloads,
         vaultPinHash: String = _settings.value.vaultPinHash,
-        reconstructionQuality: ReconstructionQualityLevel = _settings.value.reconstructionQuality
+        reconstructionQuality: ReconstructionQualityLevel = _settings.value.reconstructionQuality,
+        remoteNeuralServerUrl: String = _settings.value.remoteNeuralServerUrl,
+        remoteNeuralApiToken: String = _settings.value.remoteNeuralApiToken
     ) {
         val qualityBefore = getActiveStreamQuality()
         val aiChanged = personalAiEnabled != _settings.value.personalAiEnabled
@@ -2409,7 +2471,9 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             crossfadeSeconds = crossfadeSeconds.coerceIn(0, 10),
             encryptedVaultDownloads = encryptedVaultDownloads,
             vaultPinHash = vaultPinHash,
-            reconstructionQuality = reconstructionQuality
+            reconstructionQuality = reconstructionQuality,
+            remoteNeuralServerUrl = remoteNeuralServerUrl.trim(),
+            remoteNeuralApiToken = remoteNeuralApiToken.trim()
         )
         _settings.value = updated
         storage.saveSettings(updated)
