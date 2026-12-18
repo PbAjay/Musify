@@ -1276,21 +1276,12 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
 
     fun startUpdateDownload() {
         val info = _availableUpdate.value ?: return
-        if (_isDownloadingUpdate.value) return
-
-        viewModelScope.launch {
-            _isDownloadingUpdate.value = true
-            _updateDownloadProgress.value = 0f
-            val res = appUpdater.downloadAndInstallApk(info.apkUrl) { progress ->
-                _updateDownloadProgress.value = progress
-            }
-            _isDownloadingUpdate.value = false
-            res.onSuccess {
-                _availableUpdate.value = null
-                _snackbarMessage.value = "Update downloaded! Tap Install to finish."
-            }.onFailure { err ->
-                _snackbarMessage.value = "Update failed: ${err.message ?: "Check connection"}"
-            }
+        val res = appUpdater.openReleasePageInBrowser(info.apkUrl)
+        res.onSuccess {
+            _availableUpdate.value = null
+            _snackbarMessage.value = "Opening latest Musify release in browser..."
+        }.onFailure { err ->
+            _snackbarMessage.value = "Could not open release page: ${err.message ?: "Error"}"
         }
     }
 
