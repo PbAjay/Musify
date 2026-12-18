@@ -67,6 +67,8 @@ import coil.size.Precision
 import coil.size.Size
 import com.ajayrajesh.musify.audio.MusifyAudioEnhancer
 import com.ajayrajesh.musify.audio.core.MusifyNeuralCore
+import com.ajayrajesh.musify.audio.reconstruction.ReconstructionQualityLevel
+import com.ajayrajesh.musify.audio.reconstruction.ReconstructionStatus
 import com.ajayrajesh.musify.model.AudioFxPreset
 import com.ajayrajesh.musify.model.LyricLine
 import com.ajayrajesh.musify.model.LyricsData
@@ -87,7 +89,7 @@ import kotlin.math.sin
 import kotlin.math.tanh
 
 private enum class NowPlayingModal {
-    NONE, MENU, QUEUE, CREDITS, TIMER, PLAYLIST_PICKER, DAC_DSP, DOWNLOAD_QUALITY
+    NONE, MENU, QUEUE, CREDITS, TIMER, PLAYLIST_PICKER, DAC_DSP, DOWNLOAD_QUALITY, RECONSTRUCT_FLAC
 }
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
@@ -107,6 +109,8 @@ fun NowPlayingSheet(
     val aiUpcomingMode by vm.aiUpcomingMode.collectAsState()
     val liveOutputLabel by MusifyAudioEnhancer.activeOutputLabel.collectAsState()
     val neuralDiag by MusifyNeuralCore.diagnostics.collectAsState()
+    val downloadedTracks by vm.downloadedTracks.collectAsState()
+    val reconstructionState by vm.reconstructionState.collectAsState()
 
     val track = state.currentSong ?: return
     val isSaved = savedSongs.any { it.id == track.id }
@@ -483,6 +487,14 @@ IconButton(onClick = { vm.toggleAiUpcomingMode() }) {
                 HorizontalDivider(color = Color.White.copy(0.1f))
                 Spacer(Modifier.height(6.dp))
                 SheetActionRow(Icons.Rounded.Download, "Download audio", "Save for offline listening") { modal = NowPlayingModal.DOWNLOAD_QUALITY }
+                val hasOfflineOrLocal = track.localUri.isNotBlank() || downloadedTracks.any { it.song.id == track.id }
+                if (hasOfflineOrLocal) {
+                    SheetActionRow(
+                        Icons.Rounded.AutoFixHigh,
+                        "Reconstruct to 24-bit / 44.1 kHz FLAC",
+                        "Non-destructive verified FLAC export"
+                    ) { modal = NowPlayingModal.RECONSTRUCT_FLAC }
+                }
                 SheetActionRow(Icons.Rounded.Person, "Go to artist", track.artist) {
                     modal = NowPlayingModal.NONE
                     onDismiss()
@@ -628,6 +640,109 @@ IconButton(onClick = { vm.toggleAiUpcomingMode() }) {
             onDismiss = { modal = NowPlayingModal.NONE }
         )
     }
+
+    if (modal == NowPlayingModal.RECONSTRUCT_FLAC) {
+        AlertDialog(
+            onDismissRequest = { modal = NowPlayingModal.NONE },
+            containerColor = MusifySurface,
+            title = { Text("AI Audio Reconstruction", color = Color.White, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        "Export a separate verified 24-bit / 44.1 kHz FLAC for '${track.title}'. Original file is untouched.",
+                        color = MusifyTextMuted,
+                        fontSize = 12.sp
+                    )
+                    ReconstructionQualityLevel.entries.forEach { lvl ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MusifySurfaceElevated)
+                                .clickable {
+                                    modal = NowPlayingModal.NONE
+                                    vm.startTrackReconstruction(track, lvl)
+                                }
+                                .padding(12.dp)
+                        ) {
+                            Text(lvl.label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text(lvl.subtitle, color = MusifyTextMuted, fontSize = 11.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { modal = NowPlayingModal.NONE }) {
+                    Text("Cancel", color = MusifyTextMuted)
+                }
+            }
+        )
+    }
+
+    if (reconstructionState.status != ReconstructionStatus.IDLE && reconstructionState.songId == track.id) {
+        val st = reconstructionState
+        AlertDialog(
+            onDismissRequest = { if (st.status != ReconstructionStatus.RUNNING) vm.dismissReconstructionReport() },
+            containerColor = MusifySurface,
+            title = {
+                Text(
+                    when (st.status) {
+                        ReconstructionStatus.RUNNING -> "Reconstructing Audio..."
+                        ReconstructionStatus.COMPLETED -> "24-bit / 44.1 kHz FLAC Ready"
+                        ReconstructionStatus.FAILED -> "Reconstruction Failed"
+                        else -> "Cancelled"
+                    },
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${st.level.label} • ${st.stageLabel}", color = MusifyTextMuted, fontSize = 12.sp)
+                    if (st.status == ReconstructionStatus.RUNNING) {
+                        LinearProgressIndicator(
+                            progress = { st.progress },
+                            color = MusifyEmerald,
+                            trackColor = Color.White.copy(alpha = 0.14f),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    st.validationReport?.let { valRep ->
+                        Text("Engine: ${valRep.honestBackendUsed}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    st.flacVerification?.let { fv ->
+                        Text(
+                            "FLAC Check: ${fv.bitsPerSample}-bit / ${fv.sampleRateHz} Hz • MD5: ${if (fv.bitExactMatch) "VERIFIED" else "FAILED"}",
+                            color = if (fv.bitExactMatch) MusifyEmerald else MusifyMagenta,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    st.errorMessage?.let { Text(it, color = MusifyMagenta, fontSize = 12.sp) }
+                }
+            },
+            confirmButton = {
+                when (st.status) {
+                    ReconstructionStatus.RUNNING -> TextButton(onClick = { vm.cancelTrackReconstruction() }) {
+                        Text("Cancel", color = MusifyMagenta, fontWeight = FontWeight.Bold)
+                    }
+                    ReconstructionStatus.COMPLETED -> TextButton(onClick = {
+                        if (st.outputFlacPath.isNotBlank()) vm.playReconstructedFlac(track, st.outputFlacPath)
+                        vm.dismissReconstructionReport()
+                    }) {
+                        Text("Play Reconstructed FLAC", color = MusifyEmerald, fontWeight = FontWeight.Bold)
+                    }
+                    else -> TextButton(onClick = { vm.dismissReconstructionReport() }) {
+                        Text("Close", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        )
+    }
+
 
     if (modal == NowPlayingModal.PLAYLIST_PICKER) {
         AlertDialog(
