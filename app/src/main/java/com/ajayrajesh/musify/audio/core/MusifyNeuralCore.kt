@@ -1,7 +1,9 @@
 package com.ajayrajesh.musify.audio.core
 
 import com.ajayrajesh.musify.audio.engine.NegotiatedOutputFormat
+import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,6 +19,7 @@ import kotlinx.coroutines.flow.update
  *  4. Output Hardware Profile (one of the 8 adaptive profiles)
  *  5. Lossless 24-bit / 44.1 kHz FLAC background cache status (Lossless Streaming Quality only)
  */
+@OptIn(UnstableApi::class)
 object MusifyNeuralCore {
 
     enum class EngineModeStatus(val label: String) {
