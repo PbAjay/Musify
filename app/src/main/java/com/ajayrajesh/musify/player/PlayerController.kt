@@ -66,7 +66,7 @@ class PlayerController(
             autoPlayPendingForTrack = null
             autoPlayWatchdogJob?.cancel()
             onBufferingChanged(false)
-            val detail = (error.cause?.message ?: error.message ?: error.errorCodeName)
+            val detail = "${error.errorCodeName}: ${error.cause?.message ?: error.message.orEmpty()}"
             onStreamError(detail)
         }
 
