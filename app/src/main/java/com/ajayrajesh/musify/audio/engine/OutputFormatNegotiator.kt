@@ -151,34 +151,41 @@ object OutputFormatNegotiator {
         var usedFallback = false
 
         if (losslessMode) {
-            // Only attempt 24-bit packed PCM on wired / USB DAC routes; phone speakers and
-            // Bluetooth HALs frequently reject ENCODING_PCM_24BIT_PACKED at AudioTrack creation
-            // even when getMinBufferSize > 0, so they negotiate 32-bit Float -> 16-bit Int safely.
-            val routeSupportsPacked24 = cal.type == OutputHardwareType.USB_DAC_HEADSET ||
+            // High-res PCM (24-bit Packed / 32-bit Float) is negotiated strictly on wired & USB DAC
+            // routes. Bluetooth A2DP/BLE and built-in phone speakers use rock-solid 16-bit Int PCM
+            // to avoid HAL AudioTrack stalls at 0:00 (internal DSP still runs at 64-bit float).
+            val isWiredOrUsbRoute = cal.type == OutputHardwareType.USB_DAC_HEADSET ||
                 cal.type == OutputHardwareType.WIRED_EARPHONES ||
                 (cal.type == OutputHardwareType.OVER_EAR_HEADPHONES && !isBt)
 
-            val canTry24 = routeSupportsPacked24 &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                !rejected24BitDeviceTypes.contains(devType) &&
-                supports24BitPackedApi31(deviceEncodings, targetRate, chMask)
+            if (isWiredOrUsbRoute) {
+                val canTry24 = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    !rejected24BitDeviceTypes.contains(devType) &&
+                    supports24BitPackedApi31(deviceEncodings, targetRate, chMask)
 
-            if (canTry24) {
-                chosenEnc = C.ENCODING_PCM_24BIT
-                bitLabel = "24-bit"
-                encLabel = if (isBt) "24-bit Packed PCM (BT may re-encode)" else "24-bit Packed PCM"
-            } else {
-                val canTryFloat = !rejectedFloatDeviceTypes.contains(devType) &&
-                    (deviceEncodings.isEmpty() || deviceEncodings.contains(AudioFormat.ENCODING_PCM_FLOAT)) &&
-                    safeMinBufferPositive(targetRate, chMask, AudioFormat.ENCODING_PCM_FLOAT)
-                if (canTryFloat) {
-                    chosenEnc = C.ENCODING_PCM_FLOAT
-                    bitLabel = "32-bit Float"
-                    encLabel = if (isBt) "32-bit Float PCM (BT may re-encode)" else "32-bit Float PCM"
-                    usedFallback = true
+                if (canTry24) {
+                    chosenEnc = C.ENCODING_PCM_24BIT
+                    bitLabel = "24-bit"
+                    encLabel = "24-bit Packed PCM"
                 } else {
-                    usedFallback = true
+                    val canTryFloat = !rejectedFloatDeviceTypes.contains(devType) &&
+                        (deviceEncodings.isEmpty() || deviceEncodings.contains(AudioFormat.ENCODING_PCM_FLOAT)) &&
+                        safeMinBufferPositive(targetRate, chMask, AudioFormat.ENCODING_PCM_FLOAT)
+                    if (canTryFloat) {
+                        chosenEnc = C.ENCODING_PCM_FLOAT
+                        bitLabel = "32-bit Float"
+                        encLabel = "32-bit Float PCM"
+                        usedFallback = true
+                    } else {
+                        usedFallback = true
+                    }
                 }
+            } else {
+                // Bluetooth / Speaker: stay on 16-bit Int PCM for 100% glitch-free AudioTrack playback
+                chosenEnc = C.ENCODING_PCM_16BIT
+                bitLabel = "16-bit"
+                encLabel = if (isBt) "16-bit Int PCM (BT Audio)" else "16-bit Int PCM"
+                usedFallback = true
             }
         }
 
