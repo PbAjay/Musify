@@ -212,7 +212,8 @@ object MusifyAudioEnhancer {
     }
 
     private fun applyLoudness() {
-        val on = normalizeVolume && activeMode != SpatialAudioMode.OFF
+        val is16BitSink = processor.currentOutputEncoding() == C.ENCODING_PCM_16BIT
+        val on = normalizeVolume && activeMode != SpatialAudioMode.OFF && is16BitSink
         runCatching {
             loudnessEnhancer?.setTargetGain(if (on) 120 else 0)
             loudnessEnhancer?.enabled = on
