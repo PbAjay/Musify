@@ -5,6 +5,7 @@ object MusifyPlaybackBridge {
     @Volatile var onSkipPrevious: (() -> Unit)? = null
     @Volatile var onToggleLikeCurrent: (() -> Unit)? = null
     @Volatile var onToggleShuffle: (() -> Unit)? = null
+    @Volatile var onAudioSinkFallbackReload: (() -> Unit)? = null
 
     @Volatile var isCurrentSongLiked: Boolean = false
     @Volatile var isShuffleEnabled: Boolean = false
