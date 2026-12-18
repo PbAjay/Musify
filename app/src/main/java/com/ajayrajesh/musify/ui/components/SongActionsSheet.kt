@@ -193,8 +193,9 @@ fun SongThreeDotSheets(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
                             .clickable {
-                                reconPickerSong = song
+                                reconTargetSong = song
                                 onDismiss()
+                                vm.startTrackReconstruction(song, ReconstructionQualityLevel.BEST_AVAILABLE_LOSSLESS)
                             }
                             .padding(vertical = 11.dp, horizontal = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -214,7 +215,7 @@ fun SongThreeDotSheets(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "Choose Low → Best Available • Non-destructive verified FLAC export",
+                                text = "Lossless mode • Non-destructive verified 24-bit FLAC export",
                                 color = MusifyTextMuted,
                                 fontSize = 11.sp
                             )
