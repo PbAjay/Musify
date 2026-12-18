@@ -502,7 +502,7 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
                 text = {
                     Column {
                         Text(
-                            text = "Direct GitHub APK$sizeMb",
+                            text = "GitHub Release$sizeMb",
                             color = MusifyVioletGlow,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 13.sp
@@ -514,13 +514,7 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
                             fontSize = 13.sp,
                             lineHeight = 19.sp
                         )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = "Note: If Android Play Protect shows a warning on direct APK install, tap 'More details → Install anyway'.",
-                            color = MusifyTextMuted,
-                            fontSize = 11.sp,
-                            lineHeight = 15.sp
-                        )
+
                         if (isDownloadingUpdate) {
                             Spacer(Modifier.height(14.dp))
                             LinearProgressIndicator(
@@ -544,7 +538,7 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
                         enabled = !isDownloadingUpdate,
                         colors = ButtonDefaults.buttonColors(containerColor = MusifyAccent)
                     ) {
-                        Text(if (isDownloadingUpdate) "Downloading..." else "Update Now", fontWeight = FontWeight.Bold)
+                        Text("Open Release", fontWeight = FontWeight.Bold)
                     }
                 },
                 dismissButton = {
