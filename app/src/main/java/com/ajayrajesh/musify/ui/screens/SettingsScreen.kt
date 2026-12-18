@@ -35,7 +35,6 @@ import com.ajayrajesh.musify.BuildConfig
 import com.ajayrajesh.musify.R
 import com.ajayrajesh.musify.audio.MusifyAudioEnhancer
 import com.ajayrajesh.musify.data.DataUsageTracker
-import com.ajayrajesh.musify.audio.reconstruction.ReconstructionQualityLevel
 import com.ajayrajesh.musify.model.AudioQuality
 import com.ajayrajesh.musify.model.EnhancerLevel
 import com.ajayrajesh.musify.model.SpatialAudioMode
@@ -627,7 +626,11 @@ private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text("OUTPUT QUALITY", color = MusifyEmerald, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    text = if (diag.flacContainerActive) "24-bit / 44.1 kHz FLAC (Cached)" else "${diag.outputBitDepthLabel} / $outRateKhz kHz",
+                    text = when {
+                        diag.flacContainerActive && diag.flacStatusLabel.contains("your server", ignoreCase = true) -> diag.sourceCodec
+                        diag.flacContainerActive -> "24-bit / 44.1 kHz FLAC (Lossless)"
+                        else -> "${diag.outputBitDepthLabel} / $outRateKhz kHz"
+                    },
                     color = Color.White,
                     fontSize = 19.sp,
                     fontWeight = FontWeight.ExtraBold
@@ -742,41 +745,7 @@ private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
         }
 
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(MusifySurface)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text("Full-Track AI Reconstruction & FLAC Export", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            Text(
-                "Controls offline reconstruction intensity, model policy, and verified 24-bit / 44.1 kHz FLAC export. Original files are never overwritten.",
-                color = MusifyTextMuted,
-                fontSize = 12.sp
-            )
-            ReconstructionQualityLevel.entries.forEach { lvl ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { vm.updateSettings(reconstructionQuality = lvl) }
-                        .padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    RadioButton(
-                        selected = settings.reconstructionQuality == lvl,
-                        onClick = { vm.updateSettings(reconstructionQuality = lvl) },
-                        colors = RadioButtonDefaults.colors(selectedColor = MusifyEmerald)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(lvl.label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Text(lvl.subtitle, color = MusifyTextMuted, fontSize = 11.sp)
-                    }
-                }
-            }
-        }
+
 
 
         Column(
@@ -787,12 +756,12 @@ private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("Neural Restoration Model & Server", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text("Advanced: Neural AI Model & Remote Server (Optional)", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             Text(
                 text = when {
                     installedModel != null -> "On-Device LiteRT [${installedModel!!.verificationStage.label}]: ${installedModel!!.modelName} (${installedModel!!.chunkFrames}f • SHA-256 ${installedModel!!.sha256.take(12)}…)"
                     verifiedRemote != null -> "Remote Neural Server Verified: ${verifiedRemote!!.modelName} v${verifiedRemote!!.modelVersion} (${verifiedRemote!!.supportedSampleRates.joinToString("/")} Hz)"
-                    else -> "No trained neural model loaded — running honest Adaptive DSP fallback. Import a verified stereo FLOAT32 .tflite model or connect a self-hosted restoration server."
+                    else -> "Optional: Leave blank to use Musify’s built-in Adaptive DSP + 24-bit FLAC engine. Connect a self-hosted PC/Colab Apollo server (server/musify_neural_server.py in repo) or import a verified .tflite model for neural restoration."
                 },
                 color = if (installedModel != null || verifiedRemote != null) MusifyEmerald else MusifyTextMuted,
                 fontSize = 12.sp,
