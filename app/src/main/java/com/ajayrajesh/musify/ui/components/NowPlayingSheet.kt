@@ -492,8 +492,11 @@ IconButton(onClick = { vm.toggleAiUpcomingMode() }) {
                     SheetActionRow(
                         Icons.Rounded.AutoFixHigh,
                         "Reconstruct to 24-bit / 44.1 kHz FLAC",
-                        "Non-destructive verified FLAC export"
-                    ) { modal = NowPlayingModal.RECONSTRUCT_FLAC }
+                        "Lossless mode • Non-destructive verified FLAC export"
+                    ) {
+                        modal = NowPlayingModal.NONE
+                        vm.startTrackReconstruction(track, ReconstructionQualityLevel.BEST_AVAILABLE_LOSSLESS)
+                    }
                 }
                 SheetActionRow(Icons.Rounded.Person, "Go to artist", track.artist) {
                     modal = NowPlayingModal.NONE
