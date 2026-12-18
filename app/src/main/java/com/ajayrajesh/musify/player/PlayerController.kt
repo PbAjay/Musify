@@ -87,7 +87,6 @@ class PlayerController(
                 onBufferingChanged(true)
             } else if (playbackState == Player.STATE_READY) {
                 onBufferingChanged(false)
-                // Guarantee automatic start on track switch even if MediaController IPC lagged by 1 frame
                 if (mc != null && autoPlayPendingForTrack != null) {
                     autoPlayPendingForTrack = null
                     autoPlayWatchdogJob?.cancel()
@@ -109,9 +108,9 @@ class PlayerController(
             if (isRealTrackEnd) {
                 hasReportedEndedForTrack = true
             }
-            val effectivePlaying = mc?.isPlaying == true ||
-                (playbackState == Player.STATE_BUFFERING && (mc?.playWhenReady == true || autoPlayPendingForTrack != null))
-            onPlaybackStateChanged(effectivePlaying, isRealTrackEnd)
+            // Report genuine mc.isPlaying only — never fake true during STATE_BUFFERING
+            // (which previously cleared the loading spinner and flickered Play <-> Pause at 0:00).
+            onPlaybackStateChanged(mc?.isPlaying == true, isRealTrackEnd)
         }
     }
 
@@ -288,14 +287,51 @@ class PlayerController(
         null
     }
 
+    /**
+     * Immediately halts and evicts the previous MediaItem when switching to [newTrackId] so
+     * tapping Play while the new track resolves can NEVER resume the previous song.
+     */
+    fun prepareForTrackSwitch(newTrackId: String) {
+        artworkJob?.cancel()
+        autoPlayWatchdogJob?.cancel()
+        isSwitchingTrack = true
+        currentTrackId = newTrackId
+        hasReportedEndedForTrack = false
+        autoPlayPendingForTrack = newTrackId
+        controller?.let { mc ->
+            runCatching {
+                mc.pause()
+                mc.stop()
+                mc.clearMediaItems()
+                mc.volume = 1f
+            }
+        }
+        isSwitchingTrack = false
+    }
+
+    fun currentMediaId(): String? = controller?.currentMediaItem?.mediaId
+
+    fun isIdleOrEnded(): Boolean {
+        val mc = controller ?: return true
+        return mc.mediaItemCount == 0 ||
+            mc.playbackState == Player.STATE_IDLE ||
+            mc.playbackState == Player.STATE_ENDED
+    }
+
     fun togglePlayPause() {
         val mc = controller ?: return
-        if (mc.isPlaying || (mc.playbackState == Player.STATE_BUFFERING && mc.playWhenReady)) {
+        if (mc.isPlaying) {
             autoPlayPendingForTrack = null
             mc.pause()
         } else {
+            if (mc.mediaItemCount == 0) return
             mc.volume = 1f
             mc.playWhenReady = true
+            if (mc.playbackState == Player.STATE_IDLE) {
+                mc.prepare()
+            } else if (mc.playbackState == Player.STATE_ENDED) {
+                mc.seekTo(0L)
+            }
             mc.play()
         }
     }
@@ -325,8 +361,7 @@ class PlayerController(
     }
 
     fun isPlaying(): Boolean {
-        val mc = controller ?: return false
-        return mc.isPlaying || (mc.playbackState == Player.STATE_BUFFERING && mc.playWhenReady)
+        return controller?.isPlaying == true
     }
 
     fun setPlaybackSpeedAndPitch(speed: Float, pitch: Float) {
