@@ -485,10 +485,17 @@ fun SongThreeDotSheets(
                     st.validationReport?.let { valRep ->
                         Text("Engine Used: ${valRep.honestBackendUsed}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                         Text(
-                            "Loudness Δ ${String.format(Locale.US, "%+.1f", valRep.loudnessDeltaDb)} dB • HF Δ ${String.format(Locale.US, "%+.1f", valRep.highFreqDeltaDb)} dB • Clips: ${valRep.clippingSamplesDetected}",
+                            "Signal Quality: Loudness Δ ${String.format(Locale.US, "%+.1f", valRep.loudnessDeltaDb)} dB • HF Δ ${String.format(Locale.US, "%+.1f", valRep.highFreqDeltaDb)} dB • Clips: ${valRep.clippingSamplesDetected}",
                             color = MusifyTextMuted,
                             fontSize = 11.sp
                         )
+                        valRep.finalRenderedValidation?.let { fr ->
+                            Text(
+                                "Final 24-bit PCM: ${String.format(Locale.US, "%.1f", fr.finalDurationSec)}s • Loud Δ ${String.format(Locale.US, "%+.1f", fr.finalLoudnessDeltaDb)} dB • Peak ${String.format(Locale.US, "%.3f", fr.finalPeak)} • Clips ${fr.finalClippedSamples} • ${if (fr.passed) "PASSED" else "WARNING"}",
+                                color = if (fr.passed) MusifyEmerald else MusifyMagenta,
+                                fontSize = 11.sp
+                            )
+                        }
                         if (valRep.warnings.isNotEmpty()) {
                             Text("Warnings: ${valRep.warnings.joinToString("; ")}", color = MusifyMagenta, fontSize = 11.sp)
                         }
@@ -571,7 +578,7 @@ fun DownloadQualityPickerSheet(
                 )
             }
             Text(
-                text = "${song.title} • Offline download",
+                text = "${song.title} • Offline download (for 24-bit/44.1 kHz FLAC export, use 'Reconstruct to FLAC' after downloading)",
                 color = MusifyTextMuted,
                 fontSize = 12.sp,
                 maxLines = 1,
