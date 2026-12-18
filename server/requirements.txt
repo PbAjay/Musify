@@ -1,0 +1,6 @@
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+numpy>=1.26.0
+onnxruntime>=1.19.0
+# For Apollo PyTorch adapter, also install PyTorch matching your CPU/GPU:
+# torch>=2.3.0
