@@ -31,7 +31,7 @@ jobs:
           fetch-tags: true
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           java-version: '17'
           distribution: 'temurin'
@@ -78,6 +78,12 @@ jobs:
             echo "has_keystore=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Install reference FLAC decoder for independent interoperability tests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq flac
+          flac --version
+
       - name: Run unit tests and lint quality gates
         run: |
           set -euo pipefail
@@ -87,7 +93,15 @@ jobs:
           else
             GRADLE_CMD="gradle"
           fi
-          $GRADLE_CMD testDebugUnitTest lintDebug --no-daemon --console=plain
+          if ! $GRADLE_CMD testDebugUnitTest lintDebug --no-daemon --console=plain; then
+            LINT_TXT="app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt"
+            if [ -f "$LINT_TXT" ]; then
+              echo "::group::Full Android Lint Report"
+              cat "$LINT_TXT"
+              echo "::endgroup::"
+            fi
+            exit 1
+          fi
 
       - name: Build APK
         env:
