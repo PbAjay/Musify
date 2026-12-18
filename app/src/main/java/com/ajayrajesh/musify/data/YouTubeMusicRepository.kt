@@ -707,7 +707,7 @@ class YouTubeMusicRepository {
             low.contains("c=ios") ->
                 "com.google.ios.youtube/20.14.2 (iPhone16,2; U; CPU iOS 18_4_1 like Mac OS X;)"
             low.contains("c=android_vr") ->
-                "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+                "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
             low.contains("c=android_testsuite") ->
                 "com.google.android.youtube/19.29.37 (Linux; U; Android 14) gzip"
             low.contains("c=android") ->
@@ -717,24 +717,40 @@ class YouTubeMusicRepository {
         }
     }
 
-    private fun isStreamPlayableHttp(stream: CandidateStream): Boolean {
-        return runCatching {
-            val req = Request.Builder()
+    private enum class ProbeOutcome { OK, HARD_REJECT, TRANSIENT_ERROR }
+
+    private fun probeStreamHttp(stream: CandidateStream): ProbeOutcome {
+        return try {
+            val reqBuilder = Request.Builder()
                 .url(stream.url)
                 .header("User-Agent", stream.userAgent)
                 .header("Range", "bytes=0-16383")
                 .get()
-                .build()
-            httpClient.newCall(req).execute().use { resp ->
-                if (resp.code != 206 && resp.code !in 200..299) return@use false
+            if (stream.userAgent.contains("Mozilla", ignoreCase = true) &&
+                stream.url.contains("googlevideo.com", ignoreCase = true)
+            ) {
+                reqBuilder.header("Origin", "https://music.youtube.com")
+                reqBuilder.header("Referer", "https://music.youtube.com/")
+            }
+            httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                val code = resp.code
+                if (code == 403 || code == 404 || code == 410 || code == 400) {
+                    return ProbeOutcome.HARD_REJECT
+                }
+                if (code != 206 && code !in 200..299) {
+                    return ProbeOutcome.TRANSIENT_ERROR
+                }
                 val ct = resp.header("Content-Type").orEmpty().lowercase()
-                if (ct.contains("text/html") || ct.contains("application/json")) return@use false
-                // Confirm bytes actually flow (catches silent 0-byte blocks)
+                if (ct.contains("text/html") || ct.contains("application/json")) {
+                    return ProbeOutcome.HARD_REJECT
+                }
                 val probeBuf = ByteArray(1024)
                 val n = resp.body?.byteStream()?.read(probeBuf) ?: -1
-                n > 0
+                if (n > 0) ProbeOutcome.OK else ProbeOutcome.TRANSIENT_ERROR
             }
-        }.getOrDefault(false)
+        } catch (_: Exception) {
+            ProbeOutcome.TRANSIENT_ERROR
+        }
     }
 
     private fun filterPlayableStreams(
@@ -755,14 +771,24 @@ class YouTubeMusicRepository {
                     .thenByDescending { it.bitrateKbps }
             )
             val verified = mutableListOf<CandidateStream>()
+            var sawTransientOnly = false
+            var sawHardReject = false
             for (cand in prioritized.take(6)) {
-                if (isStreamPlayableHttp(cand)) {
-                    verified.add(cand)
-                    if (verified.size >= 2) break
+                when (probeStreamHttp(cand)) {
+                    ProbeOutcome.OK -> {
+                        verified.add(cand)
+                        if (verified.size >= 3) break
+                    }
+                    ProbeOutcome.HARD_REJECT -> sawHardReject = true
+                    ProbeOutcome.TRANSIENT_ERROR -> sawTransientOnly = true
                 }
             }
-            if (verified.isEmpty()) return null
-            list = verified
+            list = when {
+                verified.isNotEmpty() -> verified
+                // Don't discard valid streams on a brief 5G probe timeout if no HTTP 403/404 occurred
+                sawTransientOnly && !sawHardReject -> prioritized.take(2)
+                else -> return null
+            }
         }
         list.forEach { MusifyStreamHeaderRegistry.register(it.url, it.userAgent) }
         return StreamBundle(
@@ -927,8 +953,8 @@ class YouTubeMusicRepository {
             InnertubeClientSpec(
                 name = "ANDROID_VR",
                 idHeader = "28",
-                version = "1.62.27",
-                ua = "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+                version = "1.65.10",
+                ua = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
             ),
             InnertubeClientSpec(
                 name = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
