@@ -1,13 +1,9 @@
 package com.ajayrajesh.musify.audio.reconstruction
 
 /**
- * Shared PCM, degradation, quality-policy, validation, and job-state models for
- * Musify's Full-Track AI Audio Reconstruction & 24-bit / 44.1 kHz FLAC Export pipeline.
- *
- * Strictly separates:
- *  - Original source quality ([AudioSourceMetadata])
- *  - Reconstructed signal quality ([AudioQualityValidationReport])
- *  - Final lossless file encoding verification ([FlacVerificationResult])
+ * Shared PCM, stereo-aware STFT degradation, model-capability manifest, quality-policy,
+ * final-PCM validation, and job-state models for Musify's Full-Track AI Audio Reconstruction
+ * & Verified 24-bit / 44.1 kHz FLAC Export pipeline.
  */
 data class PcmStereoChunk(
     val left: FloatArray,
@@ -28,6 +24,59 @@ data class AudioSourceMetadata(
     val decodedPcmBits: Int = 16
 )
 
+/**
+ * Explicit 5-level verification ladder for neural restoration models.
+ * Distinguishes simply loading a file from proving it actually alters degraded audio cleanly.
+ */
+enum class ModelVerificationStage(val label: String) {
+    NONE("No Model Loaded"),
+    FILE_LOADED("File Loaded"),
+    TENSOR_CONTRACT_VALID("Tensor Contract Valid"),
+    DRY_RUN_PASSED("Dry-Run Inference Passed"),
+    CAPABILITY_VALIDATED("Non-Identity Restoration Verified"),
+    REFERENCE_TESTED("Reference-Audio Benchmarked")
+}
+
+data class ModelCapabilityManifest(
+    val modelId: String = "",
+    val modelVersion: String = "1.0.0",
+    val architecture: String = "Unknown",
+    val restorationTask: String = "compressed_music_restoration",
+    val expectedSampleRateHz: Int = 44_100,
+    val channelLayout: String = "stereo_interleaved_float32",
+    val normalization: String = "peak_abs_1.0",
+    val inputTensorShape: String = "",
+    val outputTensorShape: String = "",
+    val chunkFrames: Int = 0
+)
+
+data class InstalledModelInfo(
+    val modelName: String = "",
+    val filePath: String = "",
+    val sha256: String = "",
+    val chunkFrames: Int = 0,
+    val fileSizeBytes: Long = 0L,
+    val dryRunVerified: Boolean = false,
+    val verificationStage: ModelVerificationStage = ModelVerificationStage.NONE,
+    val capabilityRmsDeltaDb: Float = 0f,
+    val manifest: ModelCapabilityManifest = ModelCapabilityManifest(),
+    val installedAt: Long = 0L
+)
+
+data class RemoteServerInfo(
+    val baseUrl: String = "",
+    val modelName: String = "",
+    val modelVersion: String = "",
+    val adapterName: String = "",
+    val preferredSampleRateHz: Int = 44_100,
+    val supportedSampleRates: List<Int> = emptyList(),
+    val maxChunkFrames: Int = 132_300,
+    val authRequired: Boolean = false,
+    val verifiedAtMs: Long = 0L
+) {
+    val exactModelIdentity: String get() = "$modelName@$modelVersion"
+}
+
 enum class DegradationSeverity(val label: String) {
     CLEAN("Clean Source"),
     LIGHT("Light Compression"),
@@ -38,9 +87,14 @@ enum class DegradationSeverity(val label: String) {
 data class AudioDegradationReport(
     val sampleRateHz: Int = 44_100,
     val effectiveBandwidthHz: Int = 16_000,
+    val leftBandwidthHz: Int = 16_000,
+    val rightBandwidthHz: Int = 16_000,
     val highFreqRollOffRatio: Float = 0f,
     val clippingRatio: Float = 0f,
-    val estimatedNoiseFloorDb: Float = -65f,
+    val consecutiveClipRuns: Int = 0,
+    val estimatedNoiseFloorDb: Float = -72f,
+    val spectralFlatness: Float = 0.08f,
+    val spectralArtifactIndex: Float = 0f,
     val crestFactor: Float = 4.0f,
     val stereoCorrelation: Float = 0.7f,
     val rmsDb: Float = -16f,
@@ -48,11 +102,6 @@ data class AudioDegradationReport(
     val summary: String = ""
 )
 
-/**
- * Five genuinely distinct full-track reconstruction quality levels.
- * Each level defines its own computational budget, restoration stages,
- * overlap ratio, validation strictness, and FLAC export policy.
- */
 enum class ReconstructionQualityLevel(
     val label: String,
     val subtitle: String,
@@ -69,7 +118,7 @@ enum class ReconstructionQualityLevel(
 ) {
     LOW(
         label = "Low",
-        subtitle = "Lightweight analysis, gentle artifact cleanup, minimal CPU use",
+        subtitle = "Lightweight DSP cleanup, minimal CPU • 24-bit/44.1 kHz FLAC export",
         tierRank = 1,
         artifactReductionStrength = 0.25f,
         bandwidthExtensionStrength = 0.0f,
@@ -83,7 +132,7 @@ enum class ReconstructionQualityLevel(
     ),
     MEDIUM(
         label = "Medium",
-        subtitle = "Balanced compression restoration & natural vocal/instrument polish",
+        subtitle = "Balanced restoration (+ lightweight neural when installed) • 24-bit FLAC",
         tierRank = 2,
         artifactReductionStrength = 0.45f,
         bandwidthExtensionStrength = 0.28f,
@@ -97,7 +146,7 @@ enum class ReconstructionQualityLevel(
     ),
     HIGH(
         label = "High",
-        subtitle = "Advanced restoration, spectral bandwidth extension & transient recovery",
+        subtitle = "Advanced restoration, bandwidth extension & transient recovery • 24-bit FLAC",
         tierRank = 3,
         artifactReductionStrength = 0.65f,
         bandwidthExtensionStrength = 0.52f,
@@ -111,7 +160,7 @@ enum class ReconstructionQualityLevel(
     ),
     VERY_HIGH(
         label = "Very High",
-        subtitle = "Multi-stage adaptive reconstruction with deep vocal & stereo preservation",
+        subtitle = "Multi-stage neural + adaptive reconstruction & deep validation • 24-bit FLAC",
         tierRank = 4,
         artifactReductionStrength = 0.82f,
         bandwidthExtensionStrength = 0.72f,
@@ -125,7 +174,7 @@ enum class ReconstructionQualityLevel(
     ),
     BEST_AVAILABLE_LOSSLESS(
         label = "Best Available / Lossless",
-        subtitle = "Maximum suitable reconstruction + verified 24-bit / 44.1 kHz FLAC",
+        subtitle = "Maximum suitable neural/adaptive reconstruction • Verified 24-bit / 44.1 kHz FLAC",
         tierRank = 5,
         artifactReductionStrength = 0.95f,
         bandwidthExtensionStrength = 0.85f,
@@ -167,6 +216,24 @@ data class FlacVerificationResult(
     val errorDetail: String = ""
 )
 
+/**
+ * Post-resampling and post-24-bit-dither validation metrics measured on the exact final
+ * PCM samples written into the FLAC encoder, INCLUDING direct loudness delta vs original source.
+ */
+data class FinalRenderedValidation(
+    val finalSampleRateHz: Int = 44_100,
+    val finalBitDepth: Int = 24,
+    val finalFrameCount: Long = 0L,
+    val finalDurationSec: Float = 0f,
+    val finalRmsDb: Float = -60f,
+    val finalLoudnessDeltaDb: Float = 0f,
+    val finalPeak: Float = 0f,
+    val finalClippedSamples: Long = 0L,
+    val finalStereoCorrelation: Float = 1f,
+    val passed: Boolean = true,
+    val warnings: List<String> = emptyList()
+)
+
 data class AudioQualityValidationReport(
     val originalRmsDb: Float,
     val reconstructedRmsDb: Float,
@@ -179,7 +246,10 @@ data class AudioQualityValidationReport(
     val highFreqDeltaDb: Float,
     val passed: Boolean,
     val warnings: List<String>,
-    val honestBackendUsed: String
+    val honestBackendUsed: String,
+    val neuralChunksVerified: Int = 0,
+    val totalChunksProcessed: Int = 0,
+    val finalRenderedValidation: FinalRenderedValidation? = null
 )
 
 enum class ReconstructionStatus {
