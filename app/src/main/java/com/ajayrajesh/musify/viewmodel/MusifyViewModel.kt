@@ -259,6 +259,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _updateDownloadProgress = MutableStateFlow(0f)
     val updateDownloadProgress: StateFlow<Float> = _updateDownloadProgress.asStateFlow()
+    private var updateDownloadJob: Job? = null
 
     val allMixPresets: List<MixPreset>
         get() = tasteEngine.buildDynamicMixes(
@@ -1404,12 +1405,34 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
 
     fun startUpdateDownload() {
         val info = _availableUpdate.value ?: return
-        val res = appUpdater.openReleasePageInBrowser(info.apkUrl)
-        res.onSuccess {
-            _availableUpdate.value = null
-            _snackbarMessage.value = "Opening latest Musify release in browser..."
-        }.onFailure { err ->
-            _snackbarMessage.value = "Could not open release page: ${err.message ?: "Error"}"
+        if (_isDownloadingUpdate.value) return
+
+        updateDownloadJob?.cancel()
+        updateDownloadJob = viewModelScope.launch {
+            _isDownloadingUpdate.value = true
+            _updateDownloadProgress.value = 0f
+            try {
+                val res = appUpdater.downloadAndInstallApk(info) { progress ->
+                    _updateDownloadProgress.value = progress
+                }
+                res.onSuccess { outcome ->
+                    when (outcome) {
+                        AppUpdater.InstallResult.InstallerLaunched -> {
+                            _availableUpdate.value = null
+                            _snackbarMessage.value = "Update downloaded! Tap Install to finish."
+                        }
+                        AppUpdater.InstallResult.NeedsInstallPermission -> {
+                            _snackbarMessage.value = "Allow 'Install unknown apps' for Musify, then tap Update Now again."
+                        }
+                    }
+                }.onFailure { err ->
+                    _snackbarMessage.value = "Update failed: ${err.message ?: "Check connection"}"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                _isDownloadingUpdate.value = false
+            }
         }
     }
 
@@ -2887,6 +2910,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         super.onCleared()
         losslessUpgradeJob?.cancel()
         reconstructionJob?.cancel()
+        updateDownloadJob?.cancel()
         MusifyPlaybackBridge.onSkipNext = null
         MusifyPlaybackBridge.onSkipPrevious = null
         MusifyPlaybackBridge.onToggleLikeCurrent = null
