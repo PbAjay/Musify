@@ -1,21 +1,21 @@
 package com.ajayrajesh.musify.audio.core
 
+import com.ajayrajesh.musify.audio.engine.NegotiatedOutputFormat
+import androidx.media3.common.C
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 /**
- * Musify Neural Core v1.5 — Central Audio Diagnostics, Format Honesty & Model Runtime Manager.
+ * Musify Neural Core v1.5.0+37 — Central Audio Diagnostics & Output Verification Manager.
  *
  * Strictly separates:
- *  - Source Format (codec & bitrate)
- *  - Decoded PCM Format (16-bit Int PCM vs 32-bit Float PCM)
- *  - Internal DSP Format (64-bit Float)
- *  - Actual Output Sink Format (16-bit PCM Media3 AudioSink; bit-exact bypass applies to
- *    16-bit Int input, while 32-bit Float input is dither-quantized to 16-bit PCM)
- *  - Honest Engine Status: reports `NEURAL_AND_DSP` ONLY while a verified LiteRT model is
- *    actively producing and blending audio chunks into live playback.
+ *  1. Source Quality (actual codec, bitrate & sample rate)
+ *  2. Musify Processing (Adaptive DSP vs. verified Neural + DSP, 64-bit float internal)
+ *  3. Requested Output Format vs. Negotiated Output Format vs. Confirmed AudioTrack Format
+ *  4. Output Hardware Profile (one of the 8 adaptive profiles)
+ *  5. Lossless 24-bit / 44.1 kHz FLAC background cache status (Lossless Streaming Quality only)
  */
 object MusifyNeuralCore {
 
@@ -28,14 +28,31 @@ object MusifyNeuralCore {
     data class AudioFormatDiagnostics(
         val sourceCodec: String = "Unknown",
         val sourceBitrateKbps: Int = 0,
+        val sourceSampleRateHz: Int = 48_000,
         val sourceFormatNote: String = "Native Stream",
         val decodedSampleRateHz: Int = 48_000,
         val decodedChannels: Int = 2,
         val decodedBitDepth: String = "16-bit Int PCM",
-        val bypassTransparencyNote: String = "Bit-exact on 16-bit PCM input",
+        val bypassTransparencyNote: String = "Bit-exact on matching integer PCM input",
         val processingFormat: String = "64-bit Float Internal DSP",
-        val outputSinkFormat: String = "16-bit PCM (Media3 AudioSink)",
+        val requestedOutputFormat: String = "16-bit Int PCM (Native)",
+        val outputSinkFormat: String = "16-bit Int PCM • 48 kHz",
+        val outputSampleRateHz: Int = 48_000,
+        val outputBitDepthLabel: String = "16-bit",
+        val outputEncodingLabel: String = "16-bit Int PCM",
+        val confirmedOutputFormat: String = "Awaiting AudioTrack init",
+        val confirmedSampleRateHz: Int = 0,
+        val confirmedChannels: Int = 0,
+        val hasConfirmedAudioTrack: Boolean = false,
         val outputRoute: String = "Default Output",
+        val hardwareProfileLabel: String = "Phone Speakers (Stereo)",
+        val isBluetoothReencoded: Boolean = false,
+        val resamplingActive: Boolean = false,
+        val usedHighResFallback: Boolean = false,
+        val usbMixerNote: String = "",
+        val losslessModeActive: Boolean = false,
+        val flacContainerActive: Boolean = false,
+        val flacStatusLabel: String = "",
         val engineStatus: EngineModeStatus = EngineModeStatus.ADAPTIVE_DSP,
         val activeEngineSummary: String = "Adaptive DSP Engine",
         val neuralModelLabel: String = "No neural model loaded (LiteRT ready)",
@@ -88,13 +105,11 @@ object MusifyNeuralCore {
                 } else {
                     "No neural model loaded (LiteRT ready)"
                 },
-                // Never claim NEURAL_AND_DSP until live chunks are actually blended into playback!
                 engineStatus = computeHonestStatus()
             )
         }
     }
 
-    /** Called by [MusifyMasterRack] ONLY when a verified LiteRT output chunk is blended into live audio. */
     fun recordNeuralChunkBlended() {
         lastNeuralBlendNs = System.nanoTime()
         neuralChunksBlendedCount++
@@ -114,7 +129,6 @@ object MusifyNeuralCore {
 
     fun isNeuralModelLoaded(): Boolean = activeModelRuntime?.isReadyForInference() == true
 
-    /** True ONLY when a verified model is loaded AND actively contributing chunks within the last 1.5s. */
     fun isNeuralModelActivelyProcessing(): Boolean {
         if (!isNeuralModelLoaded() || isBypassRequested) return false
         val last = lastNeuralBlendNs
@@ -131,14 +145,15 @@ object MusifyNeuralCore {
     fun updateSourceFormat(
         codec: String,
         bitrateKbps: Int,
-        isOfflineVault: Boolean
+        isOfflineVault: Boolean,
+        sampleRateHz: Int = 0
     ) {
         val cleanCodec = codec.trim().ifBlank { "Compressed Audio" }
         val isLosslessCodec = cleanCodec.contains("FLAC", ignoreCase = true) ||
             cleanCodec.contains("WAV", ignoreCase = true) ||
             cleanCodec.contains("ALAC", ignoreCase = true)
         val note = when {
-            isLosslessCodec -> "Lossless Source (16-bit Media3 Sink)"
+            isLosslessCodec -> "FLAC Container (preserves reconstructed/source PCM; cannot recreate discarded master info)"
             isOfflineVault -> "Offline Vault ($cleanCodec)"
             else -> "Compressed Stream ($cleanCodec)"
         }
@@ -146,23 +161,96 @@ object MusifyNeuralCore {
             it.copy(
                 sourceCodec = cleanCodec,
                 sourceBitrateKbps = bitrateKbps.coerceAtLeast(0),
+                sourceSampleRateHz = if (sampleRateHz > 0) sampleRateHz else it.sourceSampleRateHz,
                 sourceFormatNote = note
             )
         }
     }
 
-    fun updateDecodedFormat(sampleRateHz: Int, channels: Int, floatInput: Boolean) {
+    fun updateDecodedFormat(
+        sampleRateHz: Int,
+        channels: Int,
+        floatInput: Boolean,
+        inputBitDepthLabel: String = if (floatInput) "32-bit Float PCM" else "16-bit Int PCM"
+    ) {
         _diagnostics.update {
             it.copy(
                 decodedSampleRateHz = sampleRateHz,
                 decodedChannels = channels,
-                decodedBitDepth = if (floatInput) "32-bit Float PCM" else "16-bit Int PCM",
+                decodedBitDepth = inputBitDepthLabel,
                 bypassTransparencyNote = if (floatInput) {
-                    "32-bit Float input quantized to 16-bit PCM sink"
+                    "32-bit Float decoded PCM"
                 } else {
-                    "Bit-exact pass-through on 16-bit Int PCM"
-                },
-                outputSinkFormat = "16-bit PCM (Media3 AudioSink)"
+                    "Bit-exact pass-through on matching integer PCM"
+                }
+            )
+        }
+    }
+
+    fun updateNegotiatedOutput(format: NegotiatedOutputFormat) {
+        val khz = if (format.sampleRateHz == 44_100) "44.1" else "${format.sampleRateHz / 1000}"
+        _diagnostics.update {
+            it.copy(
+                requestedOutputFormat = format.requestedLabel,
+                outputSinkFormat = "${format.bitDepthLabel} / $khz kHz • ${format.encodingLabel}",
+                outputSampleRateHz = format.sampleRateHz,
+                outputBitDepthLabel = format.bitDepthLabel,
+                outputEncodingLabel = format.encodingLabel,
+                outputRoute = format.routeLabel.ifBlank { format.routeType.displayLabel },
+                hardwareProfileLabel = format.routeType.displayLabel,
+                isBluetoothReencoded = format.isBluetoothReencoded,
+                resamplingActive = format.resamplingActive,
+                usedHighResFallback = format.usedFallback,
+                usbMixerNote = format.usbMixerNote
+            )
+        }
+    }
+
+    /**
+     * Records the ACTUAL AudioTrack configuration reported by Media3's
+     * `AnalyticsListener.onAudioTrackInitialized(...)` (separate from requested/negotiated).
+     */
+    fun updateConfirmedAudioTrack(encoding: Int, sampleRateHz: Int, channels: Int) {
+        val khz = if (sampleRateHz == 44_100) "44.1" else "${sampleRateHz / 1000}"
+        val encLabel = when (encoding) {
+            C.ENCODING_PCM_24BIT -> "24-bit Packed PCM"
+            C.ENCODING_PCM_FLOAT -> "32-bit Float PCM"
+            C.ENCODING_PCM_16BIT -> "16-bit Int PCM"
+            C.ENCODING_PCM_32BIT -> "32-bit Int PCM"
+            else -> "PCM ($encoding)"
+        }
+        val chLabel = if (channels == 1) "Mono" else "Stereo"
+        _diagnostics.update {
+            it.copy(
+                confirmedOutputFormat = "$encLabel • $khz kHz • $chLabel",
+                confirmedSampleRateHz = sampleRateHz,
+                confirmedChannels = channels,
+                hasConfirmedAudioTrack = true
+            )
+        }
+    }
+
+    fun clearConfirmedAudioTrack() {
+        _diagnostics.update {
+            it.copy(
+                confirmedOutputFormat = "Awaiting AudioTrack init",
+                confirmedSampleRateHz = 0,
+                confirmedChannels = 0,
+                hasConfirmedAudioTrack = false
+            )
+        }
+    }
+
+    fun updateFlacPipelineStatus(
+        losslessModeActive: Boolean,
+        flacContainerActive: Boolean,
+        statusLabel: String
+    ) {
+        _diagnostics.update {
+            it.copy(
+                losslessModeActive = losslessModeActive,
+                flacContainerActive = flacContainerActive,
+                flacStatusLabel = statusLabel
             )
         }
     }
