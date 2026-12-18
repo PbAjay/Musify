@@ -236,7 +236,9 @@ class LocalStorage(context: Context) {
                 vaultPinHash = str("vaultPinHash", ""),
                 reconstructionQuality = runCatching {
                     ReconstructionQualityLevel.valueOf(str("reconstructionQuality", ""))
-                }.getOrDefault(ReconstructionQualityLevel.BEST_AVAILABLE_LOSSLESS)
+                }.getOrDefault(ReconstructionQualityLevel.BEST_AVAILABLE_LOSSLESS),
+                remoteNeuralServerUrl = str("remoteNeuralServerUrl", ""),
+                remoteNeuralApiToken = str("remoteNeuralApiToken", "")
             )
         }.getOrDefault(UserSettings())
     }
