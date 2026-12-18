@@ -122,7 +122,7 @@ class MusifyMasterRack {
             qualityTier = activeQualityTier,
             intensity = activeIntensity,
             analysis = analyser.latest,
-            cal = activeCalibration,
+            rawCal = activeCalibration,
             validatorTrim = validator.safetyTrimFactor,
             neuralModelActive = liteRtRuntime.isReadyForInference()
         )
