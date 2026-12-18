@@ -1,3 +1,4 @@
+
 package com.ajayrajesh.musify.audio.reconstruction
 
 import android.app.ActivityManager
@@ -7,7 +8,8 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
-import android.os.Build
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
 import com.ajayrajesh.musify.audio.engine.LiteRtAudioModelRuntime
 import com.ajayrajesh.musify.model.Song
 import com.ajayrajesh.musify.security.MusifyRoutingDataSourceFactory
@@ -27,6 +29,7 @@ import java.nio.ByteOrder
  * Hardware-accelerated Android MediaExtractor + MediaCodec decoder producing stereo Float32
  * PCM chunks while respecting `MediaFormat.KEY_PCM_ENCODING` (both 16-bit Int and 32-bit Float).
  */
+@OptIn(UnstableApi::class)
 class AndroidAudioDecoder(private val context: Context) {
 
     suspend fun decodeToStereoChunks(
@@ -123,7 +126,7 @@ class AndroidAudioDecoder(private val context: Context) {
                     if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
                         channels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 2)
                     }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && outFmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                    if (outFmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
                         isFloatPcm = outFmt.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
                     }
                     meta = meta.copy(
