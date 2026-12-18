@@ -222,7 +222,7 @@ class NeuralSoundController {
         qualityTier: AudioQuality,
         intensity: Float,
         analysis: UnifiedAudioAnalysis,
-        cal: HardwareCalibration,
+        rawCal: HardwareCalibration,
         validatorTrim: Float,
         neuralModelActive: Boolean
     ): EnhancementDecisionPlan {
@@ -231,6 +231,7 @@ class NeuralSoundController {
         }
 
         val scale = intensity.coerceIn(0.30f, 1.30f) * validatorTrim.coerceIn(0.45f, 1.0f)
+        val cal = OutputHardwareOptimizer.adaptCalibrationToAnalysis(rawCal, analysis)
 
         // Over-processing protection factors derived purely from live PCM audio
         val quietGuard = if (analysis.isQuietPassage) 0.35f else 1.0f
