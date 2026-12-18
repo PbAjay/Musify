@@ -173,7 +173,7 @@ enum class ReconstructionQualityLevel(
         encodeFlac24Bit441kHz = true
     ),
     BEST_AVAILABLE_LOSSLESS(
-        label = "Best Available / Lossless",
+        label = "Lossless",
         subtitle = "Maximum suitable neural/adaptive reconstruction • Verified 24-bit / 44.1 kHz FLAC",
         tierRank = 5,
         artifactReductionStrength = 0.95f,
