@@ -48,9 +48,8 @@ class MusifyMasterRack {
     private var activePlan: EnhancementDecisionPlan = EnhancementDecisionPlan(bypassAll = true)
     private var configuredSampleRate: Int = 48_000
 
-    // Pre-allocated off-callback LiteRT chunk staging buffers (zero GC in audio callback)
-    private var chunkPoolIdx: Int = 0
-    private val chunkPool = Array(4) { FloatArray(LiteRtAudioModelRuntime.DEFAULT_CHUNK_FRAMES * 2) }
+    // Ownership-safe LiteRT chunk staging buffer (scheduler copies into its 10-slot free pool)
+    private var stagingChunk = FloatArray(LiteRtAudioModelRuntime.DEFAULT_CHUNK_FRAMES * 2)
     private var chunkWriteOffset: Int = 0
     private var activeNeuralChunk: FloatArray? = null
     private var neuralReadOffset: Int = 0
@@ -85,12 +84,14 @@ class MusifyMasterRack {
     fun startNeuralSchedulerIfModelReady() {
         if (liteRtRuntime.isReadyForInference()) {
             val neededFloats = liteRtRuntime.modelChunkFrames * 2
-            if (chunkPool[0].size != neededFloats) {
-                for (i in chunkPool.indices) {
-                    chunkPool[i] = FloatArray(neededFloats)
-                }
+            if (stagingChunk.size != neededFloats) {
+                stagingChunk = FloatArray(neededFloats)
             }
-            chunkScheduler.start(configuredSampleRate, liteRtRuntime)
+            chunkWriteOffset = 0
+            chunkScheduler.recycleChunk(activeNeuralChunk)
+            activeNeuralChunk = null
+            neuralReadOffset = 0
+            chunkScheduler.start(configuredSampleRate, liteRtRuntime, chunkFloatSize = neededFloats)
         } else {
             chunkScheduler.stop()
         }
@@ -267,19 +268,20 @@ class MusifyMasterRack {
     }
 
     private fun processNeuralLookaheadHandoff(frame: DoubleArray, blendWeight: Double) {
-        val currentWriteBuf = chunkPool[chunkPoolIdx]
-        if (chunkWriteOffset + 1 < currentWriteBuf.size) {
-            currentWriteBuf[chunkWriteOffset++] = frame[0].toFloat()
-            currentWriteBuf[chunkWriteOffset++] = frame[1].toFloat()
+        if (chunkWriteOffset + 1 < stagingChunk.size) {
+            stagingChunk[chunkWriteOffset++] = frame[0].toFloat()
+            stagingChunk[chunkWriteOffset++] = frame[1].toFloat()
         }
-        if (chunkWriteOffset >= currentWriteBuf.size) {
-            chunkScheduler.offerUpcomingChunk(currentWriteBuf)
-            chunkPoolIdx = (chunkPoolIdx + 1) % chunkPool.size
+        if (chunkWriteOffset >= stagingChunk.size) {
+            chunkScheduler.offerUpcomingChunkCopy(stagingChunk)
             chunkWriteOffset = 0
         }
 
         var readBuf = activeNeuralChunk
         if (readBuf == null || neuralReadOffset + 1 >= readBuf.size) {
+            if (readBuf != null) {
+                chunkScheduler.recycleChunk(readBuf)
+            }
             readBuf = chunkScheduler.pollEnhancedChunk()
             activeNeuralChunk = readBuf
             neuralReadOffset = 0
@@ -300,9 +302,14 @@ class MusifyMasterRack {
         return hiResMaster.quantize16Bit(sample, isRight)
     }
 
+    fun quantize24Bit(sample: Double, isRight: Boolean): Int {
+        return hiResMaster.quantize24Bit(sample, isRight)
+    }
+
     fun reset() {
         analyser.reset()
         validator.reset()
+        chunkScheduler.recycleChunk(activeNeuralChunk)
         chunkScheduler.flushTimeline()
         chunkWriteOffset = 0
         activeNeuralChunk = null
