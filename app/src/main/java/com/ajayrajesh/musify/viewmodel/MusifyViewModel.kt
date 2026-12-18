@@ -326,6 +326,22 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         val song = _playerState.value.currentSong ?: return
         val reqToken = playRequestSeq.get()
         val resumePositionMs = playerController.currentPositionMs().coerceAtLeast(0L)
+
+        // If Android's AudioTrack/AudioSink rejected 24-bit/float PCM, downgrade immediately to
+        // 16-bit Int PCM and replay the SAME stream URL without wasting stream retries or skipping!
+        val isAudioSinkFailure = message.contains("AUDIO_TRACK", ignoreCase = true) ||
+            message.contains("AudioSink", ignoreCase = true) ||
+            message.contains("AudioTrack", ignoreCase = true) ||
+            message.contains("UnhandledAudioFormat", ignoreCase = true)
+        if (isAudioSinkFailure && MusifyAudioEnhancer.forceFallbackTo16BitPcm()) {
+            val replayUrl = lastPlayedStreamUrl?.takeIf { it.isNotBlank() }
+            if (replayUrl != null) {
+                playerController.replaceCurrentStream(song, replayUrl, resumePositionMs, true)
+                playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
+                _snackbarMessage.value = "Switched live output to 16-bit PCM for hardware compatibility."
+                return
+            }
+        }
         val isCachedLosslessFlac = activeLosslessSourceTrackId == song.id ||
             losslessFlacCache.isLosslessCacheUri(song.localUri) ||
             losslessFlacCache.isLosslessCacheUri(lastPlayedStreamUrl.orEmpty())
@@ -346,7 +362,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             MusifyNeuralCore.updateFlacPipelineStatus(
                 losslessModeActive = LosslessFlacCacheManager.isEligibleForLosslessFlac(getActiveStreamQuality()),
                 flacContainerActive = false,
-                statusLabel = "Cached FLAC failed — recovering live stream..."
+                statusLabel = if (isGenuineServerFlac) "Server FLAC failed — recovering live stream..." else "Cached FLAC failed — recovering live stream..."
             )
             playJob?.cancel()
             playJob = viewModelScope.launch {
@@ -1980,6 +1996,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                     playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
                     triggerFadeInIfCrossfadeEnabled(isAutoCrossfade = isAutoCrossfade, trackId = song.id)
                     fetchLyricsForSong(song)
+                    schedulePrefetchNext()
+                    ensureEndlessQueue(song, newQueue)
                     return@launch
                 }
                 val cachedFlac = withContext(Dispatchers.IO) { losslessFlacCache.getVerifiedFlacFile(song.id) }
@@ -2019,6 +2037,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                     playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
                     triggerFadeInIfCrossfadeEnabled(isAutoCrossfade = isAutoCrossfade, trackId = song.id)
                     fetchLyricsForSong(song)
+                    schedulePrefetchNext()
+                    ensureEndlessQueue(song, newQueue)
                     return@launch
                 }
             } else {
@@ -2594,7 +2614,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                     audioCodec = fmt,
                     bitrateKbps = kbps
                 ),
-                durationMs = song.durationSec * 1000L
+                durationMs = (song.durationSec.takeIf { it > 0L } ?: m.durationSec.toLong()) * 1000L
             )
         }
     }
