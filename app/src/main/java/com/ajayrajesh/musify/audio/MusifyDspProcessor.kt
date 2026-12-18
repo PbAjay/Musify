@@ -8,19 +8,20 @@ import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import com.ajayrajesh.musify.audio.core.MusifyNeuralCore
 import com.ajayrajesh.musify.audio.engine.HardwareCalibration
-import com.ajayrajesh.musify.audio.engine.MusifyMasterRack
-import com.ajayrajesh.musify.audio.engine.OutputHardwareOptimizer
-import com.ajayrajesh.musify.audio.engine.MusifySecondAiHarmonizer
+import com.ajayrajesh.musify.audio.engine.LiteRtAudioModelRuntime
 import com.ajayrajesh.musify.audio.engine.MusifyAiRestorationEngine
+import com.ajayrajesh.musify.audio.engine.MusifyMasterRack
+import com.ajayrajesh.musify.audio.engine.MusifySecondAiHarmonizer
+import com.ajayrajesh.musify.audio.engine.OutputFormatNegotiator
+import com.ajayrajesh.musify.audio.engine.OutputHardwareOptimizer
 import com.ajayrajesh.musify.model.AudioQuality
 import com.ajayrajesh.musify.model.SpatialAudioMode
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.pow
-import kotlin.math.abs
 import kotlin.math.sqrt
-import kotlin.math.tanh
 
 class DspParams(
     val enabled: Boolean,
@@ -88,30 +89,41 @@ class DspParams(
 }
 
 /**
- * Musify 64-bit internal Zero-EQ Studio Audio Processor.
- * Processes in 64-bit floating point and emits noise-shaped 16-bit PCM so it composes with
- * Media3's built-in speed/pitch (Sonic) and silence-skipping processors.
+ * Musify High-Resolution 64-bit Internal Audio Processor (v1.5.0+37).
+ *
+ * - Accepts 16-bit Int, 24-bit Packed LE, and 32-bit Float PCM inputs.
+ * - Processes every sample in 64-bit float with non-blocking off-callback neural lookahead.
+ * - Negotiates 24-bit Packed -> 32-bit Float -> 16-bit Int strictly in Lossless mode.
+ * - Bit-exact pass-through on bypass when integer input and output encodings match.
  */
 @OptIn(UnstableApi::class)
 class MusifyDspProcessor : BaseAudioProcessor() {
 
     private val pendingParams = AtomicReference<Pair<DspParams, HardwareCalibration>?>(null)
-    private val pendingTrackReset = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val pendingTrackReset = AtomicBoolean(false)
+
+    @Volatile
+    private var appContext: Context? = null
+
+    @Volatile
+    private var negotiatedEncodingOverride: Int = 0
+
     private var active: DspParams = DspParams.BYPASS
     private var wet: Double = 0.0
 
-    private var sampleRate: Int = 48000
+    private var sampleRate: Int = 48_000
     private var channels: Int = 2
+    private var inputEncoding: Int = C.ENCODING_PCM_16BIT
+    private var outputEncoding: Int = C.ENCODING_PCM_16BIT
     private var floatInput: Boolean = false
 
     private val rack = MusifyMasterRack()
     val neuralMaster: MusifyAiRestorationEngine get() = rack.firstAi
-    val liteRtRuntime: com.ajayrajesh.musify.audio.engine.LiteRtAudioModelRuntime get() = rack.liteRtRuntime
+    val liteRtRuntime: LiteRtAudioModelRuntime get() = rack.liteRtRuntime
     val secondAi: MusifySecondAiHarmonizer get() = rack.secondAi
     private val frame = DoubleArray(2)
     private var preGain: Double = 1.0
 
-    // Real-time beat/energy telemetry for the UI visualizer (zero GC allocations)
     @Volatile
     var liveEnergy: Float = 0f
         private set
@@ -125,11 +137,23 @@ class MusifyDspProcessor : BaseAudioProcessor() {
     private var smoothedWetRms: Double = 0.0
     private var abGainMatchLinear: Double = 1.0
 
+    fun setAppContext(context: Context) {
+        appContext = context.applicationContext
+    }
+
     fun setParams(params: DspParams, calibration: HardwareCalibration = OutputHardwareOptimizer.currentCalibration()) {
         pendingParams.set(params to calibration)
     }
 
+    /** Optional override used in JVM unit tests or HAL fallback recovery. */
+    fun setOutputEncodingOverride(encoding: Int) {
+        negotiatedEncodingOverride = encoding
+    }
+
+    fun currentOutputEncoding(): Int = outputEncoding
+
     fun tryInitializeLiteRtModel(context: Context): Boolean {
+        appContext = context.applicationContext
         val loaded = rack.liteRtRuntime.tryLoadBundledAssetModel(context)
         if (loaded) {
             rack.startNeuralSchedulerIfModelReady()
@@ -143,27 +167,48 @@ class MusifyDspProcessor : BaseAudioProcessor() {
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         val enc = inputAudioFormat.encoding
-        if (enc != C.ENCODING_PCM_16BIT && enc != C.ENCODING_PCM_FLOAT) {
+        if (enc != C.ENCODING_PCM_16BIT && enc != C.ENCODING_PCM_24BIT && enc != C.ENCODING_PCM_FLOAT) {
             return AudioProcessor.AudioFormat.NOT_SET
         }
-        // The rack is stereo. Anything else (e.g. 5.1) is passed through untouched.
         if (inputAudioFormat.channelCount !in 1..2) {
             return AudioProcessor.AudioFormat.NOT_SET
         }
-        sampleRate = inputAudioFormat.sampleRate.coerceAtLeast(8000)
+        sampleRate = inputAudioFormat.sampleRate.coerceAtLeast(8_000)
         channels = inputAudioFormat.channelCount
+        inputEncoding = enc
         floatInput = (enc == C.ENCODING_PCM_FLOAT)
 
         rack.configure(sampleRate)
-        MusifyNeuralCore.updateDecodedFormat(sampleRate, channels, floatInput)
+
         val pair = pendingParams.getAndSet(null)
         applyParams(pair?.first ?: active, pair?.second ?: OutputHardwareOptimizer.currentCalibration())
 
-        // IMPORTANT: output must stay 16-bit PCM. Media3's DefaultAudioProcessorChain appends
-        // SonicAudioProcessor (speed/pitch) and SilenceSkippingAudioProcessor AFTER our processor,
-        // and both reject anything but 16-bit. Emitting float here made the audio sink fail to
-        // configure, so every song loaded but never played.
-        return AudioProcessor.AudioFormat(sampleRate, channels, C.ENCODING_PCM_16BIT)
+        val inputBitLabel = when (enc) {
+            C.ENCODING_PCM_24BIT -> "24-bit Packed PCM"
+            C.ENCODING_PCM_FLOAT -> "32-bit Float PCM"
+            else -> "16-bit Int PCM"
+        }
+        MusifyNeuralCore.updateDecodedFormat(sampleRate, channels, floatInput, inputBitLabel)
+        MusifyNeuralCore.clearConfirmedAudioTrack()
+
+        val losslessActive = active.qualityTier == AudioQuality.LOSSLESS_DAC
+        val overrideEnc = negotiatedEncodingOverride
+        if (overrideEnc == C.ENCODING_PCM_16BIT || overrideEnc == C.ENCODING_PCM_24BIT || overrideEnc == C.ENCODING_PCM_FLOAT) {
+            outputEncoding = overrideEnc
+        } else {
+            val negotiated = OutputFormatNegotiator.negotiate(
+                context = appContext,
+                sourceSampleRateHz = sampleRate,
+                channels = channels,
+                losslessMode = losslessActive
+            )
+            outputEncoding = negotiated.encoding
+            MusifyNeuralCore.updateNegotiatedOutput(negotiated)
+        }
+
+        // Preserve input sample rate inside Media3 callback to avoid clock/position drift;
+        // 44.1 kHz Kaiser-sinc resampling runs in the full-track Lossless FLAC pipeline.
+        return AudioProcessor.AudioFormat(sampleRate, channels, outputEncoding)
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
@@ -173,49 +218,72 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         val remaining = inputBuffer.remaining()
         if (remaining <= 0) return
 
-        val bytesPerSampleIn = if (floatInput) 4 else 2
+        val bytesPerSampleIn = when (inputEncoding) {
+            C.ENCODING_PCM_FLOAT -> 4
+            C.ENCODING_PCM_24BIT -> 3
+            else -> 2
+        }
+        val bytesPerSampleOut = when (outputEncoding) {
+            C.ENCODING_PCM_FLOAT -> 4
+            C.ENCODING_PCM_24BIT -> 3
+            else -> 2
+        }
+
         val frameCount = remaining / (bytesPerSampleIn * channels)
         if (frameCount <= 0) {
-            // Partial frame: drop it so the sink never spins on bytes we can't consume.
             inputBuffer.position(inputBuffer.limit())
             return
         }
 
-        // 16-bit PCM output (2 bytes per sample)
-        val outSize = frameCount * channels * 2
+        val outSize = frameCount * channels * bytesPerSampleOut
         val out = replaceOutputBuffer(outSize).order(ByteOrder.LITTLE_ENDIAN)
         val inBuf = inputBuffer.order(ByteOrder.LITTLE_ENDIAN)
 
         val startNs = System.nanoTime()
-        val abCompare = false
         val anyActive = active.enabled &&
             active.spatialMode != SpatialAudioMode.OFF &&
             !MusifyNeuralCore.autoBypassActive
         val targetWet = if (anyActive) 1.0 else 0.0
         val wetStep = 1.0 / (sampleRate * 0.025).coerceAtLeast(1.0)
-        val abTrim = if (abCompare) abGainMatchLinear else 1.0
 
         var sumSq = 0.0
         var drySumSq = 0.0
         var bassSq = 0.0
 
         for (i in 0 until frameCount) {
-            var rawL: Short = 0
-            var rawR: Short = 0
+            var raw16L: Short = 0
+            var raw16R: Short = 0
+            var raw24L = 0
+            var raw24R = 0
             val dryL: Double
             val dryR: Double
-            if (floatInput) {
-                dryL = readFloatSample(inBuf)
-                dryR = if (channels == 2) readFloatSample(inBuf) else dryL
-            } else {
-                rawL = inBuf.short
-                dryL = rawL / 32768.0
-                if (channels == 2) {
-                    rawR = inBuf.short
-                    dryR = rawR / 32768.0
-                } else {
-                    rawR = rawL
-                    dryR = dryL
+
+            when (inputEncoding) {
+                C.ENCODING_PCM_FLOAT -> {
+                    dryL = readFloatSample(inBuf)
+                    dryR = if (channels == 2) readFloatSample(inBuf) else dryL
+                }
+                C.ENCODING_PCM_24BIT -> {
+                    raw24L = readPcm24LeRaw(inBuf)
+                    dryL = raw24L.toDouble() / 8_388_608.0
+                    if (channels == 2) {
+                        raw24R = readPcm24LeRaw(inBuf)
+                        dryR = raw24R.toDouble() / 8_388_608.0
+                    } else {
+                        raw24R = raw24L
+                        dryR = dryL
+                    }
+                }
+                else -> {
+                    raw16L = inBuf.short
+                    dryL = raw16L / 32768.0
+                    if (channels == 2) {
+                        raw16R = inBuf.short
+                        dryR = raw16R / 32768.0
+                    } else {
+                        raw16R = raw16L
+                        dryR = dryL
+                    }
                 }
             }
 
@@ -225,27 +293,18 @@ class MusifyDspProcessor : BaseAudioProcessor() {
                 wet = (wet - wetStep).coerceAtLeast(targetWet)
             }
 
+            val bypass = wet <= 0.0001
             val outL: Double
             val outR: Double
-            val bypass = wet <= 0.0001
 
             if (bypass) {
-                if (abCompare && abs(abTrim - 1.0) > 0.005) {
-                    // Loudness-matched Original comparison with transparent peak guard
-                    outL = softPeakGuard(dryL * abTrim)
-                    outR = softPeakGuard(dryR * abTrim)
-                } else {
-                    outL = dryL
-                    outR = dryR
-                }
+                outL = dryL
+                outR = dryR
             } else {
                 frame[0] = dryL * preGain
                 frame[1] = dryR * preGain
-
-                // Pure Zero-EQ Studio Chain: Hi-Res DC Blocker -> Dual-AI -> Physical Studio Rack
                 rack.processPreEq(frame)
                 rack.processPostEq(frame)
-
                 outL = dryL + (frame[0] - dryL) * wet
                 outR = dryR + (frame[1] - dryR) * wet
             }
@@ -257,17 +316,32 @@ class MusifyDspProcessor : BaseAudioProcessor() {
             lowPassMeter += (mono - lowPassMeter) * 0.035
             bassSq += lowPassMeter * lowPassMeter
 
-            if (bypass && !floatInput && !abCompare) {
-                // Untouched 16-bit source: pass through bit-exactly.
-                out.putShort(rawL)
-                if (channels == 2) out.putShort(rawR)
-            } else {
-                out.putShort(rack.quantize16Bit(outL, false))
-                if (channels == 2) out.putShort(rack.quantize16Bit(outR, true))
+            when (outputEncoding) {
+                C.ENCODING_PCM_24BIT -> {
+                    if (bypass && inputEncoding == C.ENCODING_PCM_24BIT) {
+                        writePcm24Le(out, raw24L)
+                        if (channels == 2) writePcm24Le(out, raw24R)
+                    } else {
+                        writePcm24Le(out, rack.quantize24Bit(outL, false))
+                        if (channels == 2) writePcm24Le(out, rack.quantize24Bit(outR, true))
+                    }
+                }
+                C.ENCODING_PCM_FLOAT -> {
+                    out.putFloat(safeFloat(outL))
+                    if (channels == 2) out.putFloat(safeFloat(outR))
+                }
+                else -> {
+                    if (bypass && inputEncoding == C.ENCODING_PCM_16BIT) {
+                        out.putShort(raw16L)
+                        if (channels == 2) out.putShort(raw16R)
+                    } else {
+                        out.putShort(rack.quantize16Bit(outL, false))
+                        if (channels == 2) out.putShort(rack.quantize16Bit(outR, true))
+                    }
+                }
             }
         }
 
-        // Make sure every input byte is consumed.
         inputBuffer.position(inputBuffer.limit())
 
         val bufDryRms = sqrt(drySumSq / frameCount)
@@ -289,16 +363,25 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         MusifyNeuralCore.recordBufferMetrics(System.nanoTime() - startNs, frameCount, sampleRate)
     }
 
-    private fun softPeakGuard(x: Double): Double {
-        val ax = abs(x)
-        if (ax <= 0.95) return x
-        val sign = if (x >= 0.0) 1.0 else -1.0
-        return sign * (0.95 + 0.045 * tanh((ax - 0.95) / 0.045))
-    }
+    private fun safeFloat(x: Double): Float =
+        if (x.isNaN() || x.isInfinite()) 0f else x.coerceIn(-1.0, 1.0).toFloat()
 
     private fun readFloatSample(buf: ByteBuffer): Double {
         val v = buf.float.toDouble()
-        return if (v.isNaN()) 0.0 else v.coerceIn(-1.0, 1.0)
+        return if (v.isNaN() || v.isInfinite()) 0.0 else v.coerceIn(-1.0, 1.0)
+    }
+
+    private fun readPcm24LeRaw(buf: ByteBuffer): Int {
+        val b0 = buf.get().toInt() and 0xFF
+        val b1 = buf.get().toInt() and 0xFF
+        val b2 = buf.get().toInt() // signed byte preserves 24-bit sign bit
+        return (b2 shl 16) or (b1 shl 8) or b0
+    }
+
+    private fun writePcm24Le(out: ByteBuffer, q24: Int) {
+        out.put((q24 and 0xFF).toByte())
+        out.put(((q24 ushr 8) and 0xFF).toByte())
+        out.put(((q24 ushr 16) and 0xFF).toByte())
     }
 
     private fun applyParams(params: DspParams, calibration: HardwareCalibration = OutputHardwareOptimizer.currentCalibration()) {
