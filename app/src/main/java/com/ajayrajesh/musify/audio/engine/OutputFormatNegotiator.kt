@@ -19,6 +19,7 @@ import kotlin.math.abs
  * Result of negotiating live PCM output capabilities with Android and the connected route.
  * Explicitly separates [requestedLabel] from the negotiated [encoding]/[sampleRateHz].
  */
+@OptIn(UnstableApi::class)
 data class NegotiatedOutputFormat(
     val sourceSampleRateHz: Int = 48_000,
     val sampleRateHz: Int = 48_000,
