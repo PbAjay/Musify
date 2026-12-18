@@ -127,10 +127,9 @@ class MusifyPlaybackService : MediaSessionService() {
                 eventTime: AnalyticsListener.EventTime,
                 audioSinkError: Exception
             ) {
-                val downgraded = MusifyAudioEnhancer.onAudioSinkErrorFallback()
-                if (downgraded) {
-                    mainHandler.post { MusifyPlaybackBridge.onAudioSinkFallbackReload?.invoke() }
-                }
+                // Record the rejected high-res encoding immediately; PlayerController.onPlayerError
+                // handles the single serialized reload so we never trigger two competing reloads.
+                MusifyAudioEnhancer.onAudioSinkErrorFallback()
             }
         })
 
