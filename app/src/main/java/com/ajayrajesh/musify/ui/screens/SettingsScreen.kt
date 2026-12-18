@@ -1111,7 +1111,7 @@ private fun AboutSettingsPage(vm: MusifyViewModel) {
             Text("By Ajay Rajesh", color = MusifyMagenta, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Text("Version ${BuildConfig.VERSION_NAME} • Studio Edition", color = MusifyEmerald, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Text(
-                "Direct GitHub APK release. If Google Play Protect warns on sideloaded updates, tap More details -> Install anyway.",
+                "Official open-source release on GitHub (PbAjay/Musify).",
                 color = MusifyTextMuted,
                 fontSize = 11.sp
             )
