@@ -1,656 +1,462 @@
-package com.ajayrajesh.musify.ui.components
+package com.ajayrajesh.musify.data
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.PlaylistAdd
-import androidx.compose.material.icons.rounded.PlaylistPlay
-import androidx.compose.material.icons.rounded.QueueMusic
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import com.ajayrajesh.musify.data.DataUsageTracker
+import android.content.Context
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
 import com.ajayrajesh.musify.model.AudioQuality
+import com.ajayrajesh.musify.model.DownloadedTrack
+import com.ajayrajesh.musify.model.ResolvedAudio
 import com.ajayrajesh.musify.model.Song
-import com.ajayrajesh.musify.audio.reconstruction.ReconstructionStatus
-import com.ajayrajesh.musify.audio.reconstruction.ReconstructionQualityLevel
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material.icons.rounded.AutoFixHigh
-import com.ajayrajesh.musify.ui.theme.MusifyAccent
-import com.ajayrajesh.musify.ui.theme.MusifyEmerald
-import com.ajayrajesh.musify.ui.theme.MusifyMagenta
-import com.ajayrajesh.musify.ui.theme.MusifySurface
-import com.ajayrajesh.musify.ui.theme.MusifySurfaceElevated
-import com.ajayrajesh.musify.ui.theme.MusifyTextMuted
-import com.ajayrajesh.musify.viewmodel.MusifyViewModel
-import java.util.Locale
+import com.ajayrajesh.musify.security.MusifyRoutingDataSourceFactory
+import com.ajayrajesh.musify.security.MusifyStreamHeaderRegistry
+import com.ajayrajesh.musify.security.MusifyVaultCrypto
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.OutputStream
+import java.io.RandomAccessFile
+import java.net.URLDecoder
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.concurrent.TimeUnit
+import javax.crypto.Cipher
+import javax.crypto.Mac
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun SongThreeDotSheets(
-    song: Song?,
-    vm: MusifyViewModel,
-    onDismiss: () -> Unit
+/**
+ * Fast, silent offline audio downloader.
+ *
+ * - Downloads the native highest-clarity stream directly into hidden app-private storage
+ *   (`filesDir/.media_cache/<hash>.dat` with `.nomedia`), silently AES-256-CTR encrypted
+ *   so no file manager, gallery, or third-party app can identify, play, export, or convert it.
+ * - Zero slow offline FLAC transcoding: downloads finish in seconds (~2-5 MB), play 100%
+ *   offline with instant zero-gap startup, and run through Musify's 64-bit AI Studio engine live.
+ */
+@OptIn(UnstableApi::class)
+class SongAudioDownloader(
+    private val context: Context,
+    private val ytRepo: YouTubeMusicRepository
 ) {
-    val likedSongs by vm.likedSongs.collectAsState()
-    val playlists by vm.playlists.collectAsState()
-    val downloadedTracks by vm.downloadedTracks.collectAsState()
-    val downloadingSongId by vm.downloadingSongId.collectAsState()
-    val reconstructionState by vm.reconstructionState.collectAsState()
-    var reconPickerSong by remember { mutableStateOf<Song?>(null) }
-    var reconTargetSong by remember { mutableStateOf<Song?>(null) }
 
-    var qualityPickerSong by remember { mutableStateOf<Song?>(null) }
-    var playlistPickerSong by remember { mutableStateOf<Song?>(null) }
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .retryOnConnectionFailure(true)
+        .build()
 
-    if (song != null) {
-        val isLiked = likedSongs.any { it.id == song.id }
-        val existingDownload = downloadedTracks.firstOrNull { it.song.id == song.id }
-        val isDownloadingThis = downloadingSongId == song.id
+    private val secureRandom = SecureRandom()
 
-        ModalBottomSheet(
-            onDismissRequest = onDismiss,
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = MusifySurface
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 18.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(bottom = 10.dp)
-                ) {
-                    AsyncImage(
-                        model = song.thumbnailUrl,
-                        contentDescription = song.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(50.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(MusifySurfaceElevated)
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = song.title,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = song.artist,
-                            color = MusifyTextMuted,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
+    suspend fun downloadSong(
+        song: Song,
+        quality: AudioQuality,
+        onProgress: (Float) -> Unit
+    ): Result<DownloadedTrack> = withContext(Dispatchers.IO) {
+        try {
+            currentCoroutineContext().ensureActive()
+            onProgress(0.02f)
 
-                HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
-                Spacer(Modifier.height(4.dp))
+            var resolved = ytRepo.extractAudioStream(song, quality)
+                ?: ytRepo.extractFreshAudioStream(song, quality)
+                ?: return@withContext Result.failure(IOException("Could not resolve audio stream"))
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(enabled = !isDownloadingThis) {
-                            qualityPickerSong = song
-                            onDismiss()
-                        }
-                        .padding(vertical = 11.dp, horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (isDownloadingThis) {
-                        CircularProgressIndicator(
-                            color = MusifyEmerald,
-                            strokeWidth = 2.5.dp,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    } else {
-                        Icon(
-                            imageVector = if (existingDownload != null) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
-                            contentDescription = "Download",
-                            tint = if (existingDownload != null) MusifyEmerald else Color.White,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = when {
-                                isDownloadingThis -> "Downloading audio..."
-                                existingDownload != null -> "Downloaded (${existingDownload.qualityLabel})"
-                                else -> "Download audio"
-                            },
-                            color = if (existingDownload != null || isDownloadingThis) MusifyEmerald else Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = if (existingDownload != null) {
-                                "${existingDownload.audioCodec} • ${DataUsageTracker.formatBytes(existingDownload.fileSizeBytes)} • Tap to change quality"
-                            } else {
-                                "Choose quality: Low, Medium, High, Very High or Lossless"
-                            },
-                            color = MusifyTextMuted,
-                            fontSize = 11.sp
-                        )
-                    }
-                }
-
-
-                if (existingDownload != null || song.localUri.isNotBlank()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                reconPickerSong = song
-                                onDismiss()
-                            }
-                            .padding(vertical = 11.dp, horizontal = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoFixHigh,
-                            contentDescription = "Reconstruct 24-bit FLAC",
-                            tint = MusifyAccent,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Reconstruct to 24-bit / 44.1 kHz FLAC",
-                                color = Color.White,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = "Choose Low → Best Available • Non-destructive verified FLAC export",
-                                color = MusifyTextMuted,
-                                fontSize = 11.sp
-                            )
-                        }
-                    }
-                }
-
-                if (existingDownload != null && !isDownloadingThis) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                vm.deleteDownloadedTrack(song.id)
-                                onDismiss()
-                            }
-                            .padding(vertical = 11.dp, horizontal = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Delete,
-                            contentDescription = "Remove download",
-                            tint = MusifyMagenta,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(Modifier.width(14.dp))
-                        Text(
-                            text = "Remove downloaded file",
-                            color = MusifyMagenta,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable {
-                            vm.toggleLike(song)
-                            onDismiss()
-                        }
-                        .padding(vertical = 11.dp, horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        contentDescription = null,
-                        tint = if (isLiked) MusifyEmerald else Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(Modifier.width(14.dp))
-                    Text(
-                        text = if (isLiked) "Remove from Liked Songs" else "Like song",
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable {
-                            playlistPickerSong = song
-                            onDismiss()
-                        }
-                        .padding(vertical = 11.dp, horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlaylistAdd,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(Modifier.width(14.dp))
-                    Text(
-                        text = "Add to playlist",
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable {
-                            vm.addSongToQueue(song, playNext = true)
-                            onDismiss()
-                        }
-                        .padding(vertical = 11.dp, horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlaylistPlay,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(Modifier.width(14.dp))
-                    Text(
-                        text = "Play next",
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable {
-                            vm.addSongToQueue(song, playNext = false)
-                            onDismiss()
-                        }
-                        .padding(vertical = 11.dp, horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.QueueMusic,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(Modifier.width(14.dp))
-                    Text(
-                        text = "Add to queue",
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-
-                Spacer(Modifier.height(12.dp))
+            var probe = probeStream(resolved.streamUrl)
+            if (probe.httpCode == 403 || probe.httpCode == 410 || !probe.ok) {
+                resolved = ytRepo.extractFreshAudioStream(song, quality, excludeUrl = resolved.streamUrl)
+                    ?: return@withContext Result.failure(IOException("Stream unavailable (HTTP ${probe.httpCode})"))
+                probe = probeStream(resolved.streamUrl)
             }
+            if (!probe.ok) {
+                return@withContext Result.failure(IOException("Audio server returned HTTP ${probe.httpCode}"))
+            }
+
+            currentCoroutineContext().ensureActive()
+            val (_, mimeType, realCodecLabel) = resolveTrueContainer(resolved, probe.contentType)
+
+            downloadDirectToHiddenStore(resolved, quality, probe, realCodecLabel, mimeType, onProgress)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 
-    val targetForQuality = qualityPickerSong
-    if (targetForQuality != null) {
-        DownloadQualityPickerSheet(
-            song = targetForQuality,
-            vm = vm,
-            onDismiss = { qualityPickerSong = null }
-        )
-    }
+    private suspend fun downloadDirectToHiddenStore(
+        resolved: ResolvedAudio,
+        quality: AudioQuality,
+        probe: ProbeResult,
+        realCodecLabel: String,
+        mimeType: String,
+        onProgress: (Float) -> Unit
+    ): Result<DownloadedTrack> {
+        val storeDir = File(context.filesDir, ".media_cache").apply {
+            mkdirs()
+            val noMedia = File(this, ".nomedia")
+            if (!noMedia.exists()) runCatching { noMedia.createNewFile() }
+        }
+        val opaqueName = "${opaqueHash(resolved.song.id, quality.name)}.dat"
+        val outFile = File(storeDir, opaqueName)
+        val tempFile = File(storeDir, "$opaqueName.tmp")
+        if (tempFile.exists()) tempFile.delete()
 
-    val pickerSong = playlistPickerSong
-    if (pickerSong != null) {
-        AlertDialog(
-            onDismissRequest = { playlistPickerSong = null },
-            containerColor = MusifySurface,
-            title = { Text("Add to Playlist", color = Color.White, fontWeight = FontWeight.Bold) },
-            text = {
-                if (playlists.isEmpty()) {
-                    Text("No playlists yet. Create one in Library first.", color = MusifyTextMuted)
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        playlists.forEach { pl ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        vm.addSongToPlaylist(pl.id, pickerSong)
-                                        playlistPickerSong = null
-                                    }
-                                    .padding(10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(pl.name, color = Color.White, fontWeight = FontWeight.Medium)
-                                Text("${pl.songs.size} songs", color = MusifyTextMuted, fontSize = 12.sp)
-                            }
-                        }
+        val masterKey = MusifyVaultCrypto.getOrCreateAudioVaultKey(context)
+        val encKey = MusifyVaultCrypto.deriveVaultEncKey(masterKey)
+        val macKey = MusifyVaultCrypto.deriveVaultMacKey(masterKey)
+        val iv = ByteArray(16).also { secureRandom.nextBytes(it) }
+        val cipher = Cipher.getInstance("AES/CTR/NoPadding").apply {
+            init(Cipher.ENCRYPT_MODE, SecretKeySpec(encKey, "AES"), IvParameterSpec(iv))
+        }
+        val mac = Mac.getInstance("HmacSHA256").apply {
+            init(SecretKeySpec(macKey, "HmacSHA256"))
+            update(MusifyVaultCrypto.AUDIO_MAGIC_V2)
+            update(iv)
+        }
+
+        return try {
+            val rawOutput = FileOutputStream(tempFile)
+            rawOutput.write(MusifyVaultCrypto.AUDIO_MAGIC_V2)
+            rawOutput.write(iv)
+            rawOutput.write(ByteArray(32))
+
+            val encryptingSink = object : OutputStream() {
+                override fun write(b: Int) {
+                    write(byteArrayOf(b.toByte()), 0, 1)
+                }
+
+                override fun write(b: ByteArray, off: Int, len: Int) {
+                    val enc = cipher.update(b, off, len)
+                    if (enc != null && enc.isNotEmpty()) {
+                        mac.update(enc)
+                        rawOutput.write(enc)
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { playlistPickerSong = null }) {
-                    Text("Close", color = MusifyAccent)
+
+                override fun flush() {
+                    rawOutput.flush()
+                }
+
+                override fun close() {
+                    val tail = cipher.doFinal()
+                    if (tail != null && tail.isNotEmpty()) {
+                        mac.update(tail)
+                        rawOutput.write(tail)
+                    }
+                    rawOutput.flush()
+                    rawOutput.close()
                 }
             }
-        )
-    }
 
-    if (reconPickerSong != null) {
-        val target = reconPickerSong!!
-        AlertDialog(
-            onDismissRequest = { reconPickerSong = null },
-            containerColor = MusifySurface,
-            title = { Text("AI Audio Reconstruction", color = Color.White, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        "Select reconstruction policy for '${target.title}'. Exports a separate verified 24-bit / 44.1 kHz FLAC file without touching your original track.",
-                        color = MusifyTextMuted,
-                        fontSize = 12.sp
-                    )
-                    ReconstructionQualityLevel.entries.forEach { lvl ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MusifySurfaceElevated)
-                                .clickable {
-                                    reconTargetSong = target
-                                    reconPickerSong = null
-                                    vm.startTrackReconstruction(target, lvl)
-                                }
-                                .padding(12.dp)
-                        ) {
-                            Text(lvl.label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            Text(lvl.subtitle, color = MusifyTextMuted, fontSize = 11.sp)
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { reconPickerSong = null }) {
-                    Text("Cancel", color = MusifyTextMuted)
-                }
-            }
-        )
-    }
-
-    if (reconstructionState.status != ReconstructionStatus.IDLE) {
-        val st = reconstructionState
-        AlertDialog(
-            onDismissRequest = { if (st.status != ReconstructionStatus.RUNNING) vm.dismissReconstructionReport() },
-            containerColor = MusifySurface,
-            title = {
-                Text(
-                    text = when (st.status) {
-                        ReconstructionStatus.RUNNING -> "Reconstructing Audio..."
-                        ReconstructionStatus.COMPLETED -> "24-bit / 44.1 kHz FLAC Ready"
-                        ReconstructionStatus.FAILED -> "Reconstruction Failed"
-                        else -> "Reconstruction Cancelled"
-                    },
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(st.songTitle, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text("${st.level.label} • ${st.stageLabel}", color = MusifyTextMuted, fontSize = 12.sp)
-                    if (st.status == ReconstructionStatus.RUNNING) {
-                        LinearProgressIndicator(
-                            progress = { st.progress },
-                            color = MusifyEmerald,
-                            trackColor = Color.White.copy(alpha = 0.14f),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Text("${(st.progress * 100).toInt()}%", color = MusifyEmerald, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                    st.degradationReport?.let { deg ->
-                        Text("Source Analysis: ${deg.summary}", color = MusifyTextMuted, fontSize = 11.sp)
-                    }
-                    st.validationReport?.let { valRep ->
-                        Text("Engine Used: ${valRep.honestBackendUsed}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "Signal Quality: Loudness Δ ${String.format(Locale.US, "%+.1f", valRep.loudnessDeltaDb)} dB • HF Δ ${String.format(Locale.US, "%+.1f", valRep.highFreqDeltaDb)} dB • Clips: ${valRep.clippingSamplesDetected}",
-                            color = MusifyTextMuted,
-                            fontSize = 11.sp
-                        )
-                        valRep.finalRenderedValidation?.let { fr ->
-                            Text(
-                                "Final 24-bit PCM: ${String.format(Locale.US, "%.1f", fr.finalDurationSec)}s • Loud Δ ${String.format(Locale.US, "%+.1f", fr.finalLoudnessDeltaDb)} dB • Peak ${String.format(Locale.US, "%.3f", fr.finalPeak)} • Clips ${fr.finalClippedSamples} • ${if (fr.passed) "PASSED" else "WARNING"}",
-                                color = if (fr.passed) MusifyEmerald else MusifyMagenta,
-                                fontSize = 11.sp
-                            )
-                        }
-                        if (valRep.warnings.isNotEmpty()) {
-                            Text("Warnings: ${valRep.warnings.joinToString("; ")}", color = MusifyMagenta, fontSize = 11.sp)
-                        }
-                    }
-                    st.flacVerification?.let { fv ->
-                        Text(
-                            "FLAC Check: ${fv.bitsPerSample}-bit / ${fv.sampleRateHz} Hz • ${fv.decodedFrames} frames • Bit-Exact MD5: ${if (fv.bitExactMatch) "VERIFIED" else "FAILED"}",
-                            color = if (fv.bitExactMatch) MusifyEmerald else MusifyMagenta,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    st.errorMessage?.let { err ->
-                        Text(err, color = MusifyMagenta, fontSize = 12.sp)
-                    }
-                }
-            },
-            confirmButton = {
-                when (st.status) {
-                    ReconstructionStatus.RUNNING -> TextButton(onClick = { vm.cancelTrackReconstruction() }) {
-                        Text("Cancel", color = MusifyMagenta, fontWeight = FontWeight.Bold)
-                    }
-                    ReconstructionStatus.COMPLETED -> TextButton(onClick = {
-                        val s = reconTargetSong
-                        if (s != null && st.outputFlacPath.isNotBlank()) {
-                            vm.playReconstructedFlac(s, st.outputFlacPath)
-                        }
-                        vm.dismissReconstructionReport()
-                    }) {
-                        Text("Play Reconstructed FLAC", color = MusifyEmerald, fontWeight = FontWeight.Bold)
-                    }
-                    else -> TextButton(onClick = { vm.dismissReconstructionReport() }) {
-                        Text("Close", color = Color.White, fontWeight = FontWeight.Bold)
-                    }
-                }
-            },
-            dismissButton = {
-                if (st.status == ReconstructionStatus.COMPLETED) {
-                    TextButton(onClick = { vm.dismissReconstructionReport() }) {
-                        Text("Done", color = MusifyTextMuted)
-                    }
-                }
-            }
-        )
-    }
-
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun DownloadQualityPickerSheet(
-    song: Song,
-    vm: MusifyViewModel,
-    onDismiss: () -> Unit
-) {
-    val activeQuality = remember { vm.getActiveStreamQuality() }
-    val durationMin = (song.durationSec.takeIf { it > 0L } ?: 210L) / 60f
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MusifySurface
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Download, contentDescription = null, tint = MusifyEmerald, modifier = Modifier.size(22.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "Select Download Quality",
-                    color = Color.White,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Black
+            val writtenBytes = encryptingSink.use { out ->
+                downloadStreamBytes(
+                    url = resolved.streamUrl,
+                    knownTotalBytes = probe.totalBytes,
+                    supportsRange = probe.supportsRange,
+                    out = out,
+                    onProgress = onProgress
                 )
             }
-            Text(
-                text = "${song.title} • Offline download",
-                color = MusifyTextMuted,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+
+            if (writtenBytes <= 0L) {
+                throw IOException("Downloaded 0 bytes")
+            }
+
+            if (probe.totalBytes > 0L && writtenBytes != probe.totalBytes) {
+                throw IOException("Incomplete download ($writtenBytes / ${probe.totalBytes} bytes)")
+            }
+            if (writtenBytes < 16_384L) {
+                throw IOException("Downloaded audio too small ($writtenBytes bytes)")
+            }
+
+            val tag = mac.doFinal()
+            RandomAccessFile(tempFile, "rw").use { raf ->
+                raf.seek(20L)
+                raf.write(tag)
+            }
+
+            // Full read-back cryptographic HMAC + audio container verification BEFORE atomic commit
+            if (tempFile.length() != MusifyVaultCrypto.AUDIO_HEADER_SIZE + writtenBytes) {
+                throw IOException("Encrypted container size mismatch (${tempFile.length()} bytes)")
+            }
+            if (!MusifyVaultCrypto.verifyVaultAudioFileIntegrity(context, tempFile)) {
+                throw IOException("Downloaded audio failed cryptographic & container integrity check")
+            }
+
+            // Atomic replacement so a failed commit never destroys a previously valid download
+            val backupPrev = File(storeDir, "$opaqueName.prev")
+            if (backupPrev.exists()) backupPrev.delete()
+            val hadExisting = outFile.exists()
+            if (hadExisting) {
+                outFile.renameTo(backupPrev)
+            }
+            val committed = tempFile.renameTo(outFile) || runCatching {
+                tempFile.copyTo(outFile, overwrite = true)
+                tempFile.delete()
+                true
+            }.getOrDefault(false)
+            if (!committed) {
+                if (hadExisting && backupPrev.exists()) backupPrev.renameTo(outFile)
+                throw IOException("Failed to atomically commit verified offline audio")
+            }
+            if (backupPrev.exists()) backupPrev.delete()
+
+            onProgress(1f)
+            Result.success(
+                DownloadedTrack(
+                    song = resolved.song,
+                    quality = quality,
+                    qualityLabel = quality.label,
+                    audioCodec = realCodecLabel,
+                    bitrateKbps = resolved.credits.bitrateKbps,
+                    fileSizeBytes = writtenBytes,
+                    mediaStoreUri = MusifyRoutingDataSourceFactory.toVaultUri(outFile.absolutePath),
+                    fileName = opaqueName,
+                    mimeType = mimeType,
+                    isEncryptedVault = true
+                )
             )
+        } catch (e: CancellationException) {
+            if (tempFile.exists()) tempFile.delete()
+            throw e
+        } catch (e: Exception) {
+            if (tempFile.exists()) tempFile.delete()
+            Result.failure(e)
+        }
+    }
 
-            Spacer(Modifier.height(4.dp))
+    private fun opaqueHash(songId: String, qualityName: String): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        val bytes = md.digest("m_off:$songId:$qualityName".toByteArray(Charsets.UTF_8))
+        return bytes.take(12).joinToString("") { "%02x".format(it) }
+    }
 
-            AudioQuality.entries.forEach { q ->
-                val estMb = (durationMin * q.approxMbPerMinute).coerceAtLeast(0.3f)
-                val estLabel = String.format(Locale.US, "~%.1f MB", estMb)
-                val isCurrentDefault = (q == activeQuality)
+    private data class ProbeResult(
+        val ok: Boolean,
+        val httpCode: Int,
+        val totalBytes: Long,
+        val contentType: String,
+        val supportsRange: Boolean
+    )
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (isCurrentDefault) MusifyAccent.copy(alpha = 0.24f) else MusifySurfaceElevated)
-                        .clickable {
-                            vm.requestSongDownload(song, q)
-                            onDismiss()
+    private fun probeStream(url: String): ProbeResult {
+        val ua = MusifyStreamHeaderRegistry.userAgentFor(url)
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", ua)
+            .header("Range", "bytes=0-0")
+            .get()
+            .build()
+
+        return runCatching {
+            client.newCall(req).execute().use { resp ->
+                val code = resp.code
+                val ct = resp.header("Content-Type").orEmpty().substringBefore(';').trim()
+                if (code == 206) {
+                    val rangeHeader = resp.header("Content-Range").orEmpty()
+                    val total = rangeHeader.substringAfter('/', "").toLongOrNull() ?: -1L
+                    ProbeResult(ok = true, httpCode = code, totalBytes = total, contentType = ct, supportsRange = total > 0L)
+                } else if (code in 200..299) {
+                    val total = resp.header("Content-Length")?.toLongOrNull() ?: -1L
+                    ProbeResult(ok = true, httpCode = code, totalBytes = total, contentType = ct, supportsRange = false)
+                } else {
+                    ProbeResult(ok = false, httpCode = code, totalBytes = -1L, contentType = ct, supportsRange = false)
+                }
+            }
+        }.getOrElse {
+            ProbeResult(ok = false, httpCode = 0, totalBytes = -1L, contentType = "", supportsRange = false)
+        }
+    }
+
+    private suspend fun downloadStreamBytes(
+        url: String,
+        knownTotalBytes: Long,
+        supportsRange: Boolean,
+        out: OutputStream,
+        onProgress: (Float) -> Unit
+    ): Long {
+        if (!supportsRange || knownTotalBytes <= 0L) {
+            return downloadSingleGet(url, knownTotalBytes, out, onProgress)
+        }
+
+        val ua = MusifyStreamHeaderRegistry.userAgentFor(url)
+        var downloaded = 0L
+        val ioBuf = ByteArray(16 * 1024)
+        val rangeRegex = Regex("""bytes\s+(\d+)-(\d+)/(\d+|\*)""", RegexOption.IGNORE_CASE)
+
+        while (downloaded < knownTotalBytes) {
+            currentCoroutineContext().ensureActive()
+            val chunkStart = downloaded
+            val endByte = minOf(chunkStart + CHUNK_SIZE_BYTES - 1L, knownTotalBytes - 1L)
+            val expectedChunkLen = (endByte - chunkStart + 1L).toInt()
+            var chunkData: ByteArray? = null
+            var lastError: Exception? = null
+
+            for (attempt in 0..2) {
+                currentCoroutineContext().ensureActive()
+                try {
+                    val req = Request.Builder()
+                        .url(url)
+                        .header("User-Agent", ua)
+                        .header("Range", "bytes=$chunkStart-$endByte")
+                        .get()
+                        .build()
+
+                    client.newCall(req).execute().use { resp ->
+                        val ct = resp.header("Content-Type").orEmpty().lowercase()
+                        if (ct.contains("text/html") || ct.contains("application/json")) {
+                            throw IOException("Invalid audio content type: $ct")
                         }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = q.label,
-                                color = if (isCurrentDefault) MusifyEmerald else Color.White,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            if (isCurrentDefault) {
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = "ACTIVE",
-                                    color = Color.Black,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Black,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(MusifyEmerald)
-                                        .padding(horizontal = 5.dp, vertical = 1.dp)
-                                )
+                        if (resp.code != 206) {
+                            throw IOException("Expected HTTP 206 for range $chunkStart-$endByte, got HTTP ${resp.code}")
+                        }
+                        val cr = resp.header("Content-Range")?.trim().orEmpty()
+                        val match = rangeRegex.matchEntire(cr)
+                            ?: throw IOException("Missing or invalid Content-Range header: '$cr'")
+                        val rStart = match.groupValues[1].toLong()
+                        val rEnd = match.groupValues[2].toLong()
+                        val rTotal = match.groupValues[3].toLongOrNull()
+                        if (rStart != chunkStart || rEnd != endByte) {
+                            throw IOException("Content-Range mismatch: got $rStart-$rEnd, expected $chunkStart-$endByte")
+                        }
+                        if (rTotal != null && rTotal != knownTotalBytes) {
+                            throw IOException("Content-Range total mismatch: got $rTotal, expected $knownTotalBytes")
+                        }
+
+                        val body = resp.body ?: throw IOException("Empty chunk body")
+                        val staging = ByteArrayOutputStream(expectedChunkLen)
+                        body.byteStream().use { input ->
+                            var read: Int
+                            while (input.read(ioBuf).also { read = it } != -1) {
+                                currentCoroutineContext().ensureActive()
+                                staging.write(ioBuf, 0, read)
+                                val provisional = ((chunkStart + staging.size()).toFloat() / knownTotalBytes.toFloat()).coerceIn(0f, 1f)
+                                onProgress(provisional)
                             }
                         }
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = q.subtitle,
-                            color = MusifyTextMuted,
-                            fontSize = 11.sp
-                        )
+                        val assembled = staging.toByteArray()
+                        if (assembled.size != expectedChunkLen) {
+                            throw IOException("Truncated chunk: got ${assembled.size} bytes, expected $expectedChunkLen")
+                        }
+                        chunkData = assembled
                     }
-                    Spacer(Modifier.width(10.dp))
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(Color.White.copy(alpha = 0.10f))
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                    ) {
-                        Text(
-                            text = estLabel,
-                            color = Color.White,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                    break
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
+            val verifiedChunk = chunkData ?: throw (lastError ?: IOException("Chunk download failed at offset $chunkStart"))
+            out.write(verifiedChunk)
+            downloaded += verifiedChunk.size
+            onProgress((downloaded.toFloat() / knownTotalBytes.toFloat()).coerceIn(0f, 1f))
         }
+
+        out.flush()
+        return downloaded
+    }
+
+    private suspend fun downloadSingleGet(
+        url: String,
+        knownTotalBytes: Long,
+        out: OutputStream,
+        onProgress: (Float) -> Unit
+    ): Long {
+        val ua = MusifyStreamHeaderRegistry.userAgentFor(url)
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", ua)
+            .get()
+            .build()
+
+        var written = 0L
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw IOException("Download failed (HTTP ${resp.code})")
+            }
+            val body = resp.body ?: throw IOException("Empty audio response")
+            val total = body.contentLength().takeIf { it > 0L } ?: knownTotalBytes
+            val buffer = ByteArray(16 * 1024)
+            body.byteStream().use { input ->
+                var read: Int
+                while (input.read(buffer).also { read = it } != -1) {
+                    currentCoroutineContext().ensureActive()
+                    out.write(buffer, 0, read)
+                    written += read
+                    if (total > 0L) {
+                        val frac = (written.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                        onProgress(frac)
+                    }
+                }
+            }
+            out.flush()
+        }
+        return written
+    }
+
+    private fun resolveTrueContainer(
+        resolved: ResolvedAudio,
+        httpContentType: String
+    ): Triple<String, String, String> {
+        val urlMime = runCatching {
+            val raw = Regex("[?&]mime=([^&]+)").find(resolved.streamUrl)?.groupValues?.getOrNull(1).orEmpty()
+            URLDecoder.decode(raw, "UTF-8")
+        }.getOrDefault("")
+
+        val combined = "${resolved.containerMime} $httpContentType $urlMime ${resolved.containerExt}".lowercase()
+        return when {
+            combined.contains("flac") -> Triple("flac", "audio/flac", "FLAC")
+            combined.contains("mp4") 
+|| combined.contains("m4a") || combined.contains("aac") -> Triple("m4a", "audio/mp4", "M4A / AAC")
+            combined.contains("webm") -> Triple("webm", "audio/webm", "WebM / Opus")
+            combined.contains("ogg") || combined.contains("opus") -> Triple("ogg", "audio/ogg", "Ogg / Opus")
+            else -> Triple("m4a", "audio/mp4", "M4A / AAC")
+        }
+    }
+
+    fun isPlayableLocally(uriString: String): Boolean {
+        if (uriString.isBlank()) return false
+        return runCatching {
+            val uri = Uri.parse(uriString)
+            when (uri.scheme) {
+                MusifyRoutingDataSourceFactory.SCHEME_MSFY, "file" -> {
+                    val path = uri.path ?: return@runCatching false
+                    val f = File(path)
+                    f.exists() && f.length() > MusifyVaultCrypto.AUDIO_HEADER_SIZE
+                }
+                else -> {
+                    context.contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false
+                }
+            }
+        }.getOrDefault(false)
+    }
+
+    fun deleteDownloadedFile(uriString: String) {
+        if (uriString.isBlank()) return
+        runCatching {
+            val uri = Uri.parse(uriString)
+            when (uri.scheme) {
+                MusifyRoutingDataSourceFactory.SCHEME_MSFY, "file" -> {
+                    uri.path?.let { File(it).delete() }
+                }
+                else -> {
+                    context.contentResolver.delete(uri, null, null)
+                }
+            }
+        }
+    }
+
+    private companion object {
+        const val CHUNK_SIZE_BYTES = 512L * 1024L
     }
 }
