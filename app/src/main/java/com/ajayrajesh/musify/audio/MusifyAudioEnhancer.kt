@@ -117,6 +117,25 @@ object MusifyAudioEnhancer {
         return next.encoding != prevEncoding
     }
 
+    /**
+     * Emergency fallback invoked when ExoPlayer reports an AudioTrack / AudioSink error via
+     * onPlayerError. Forces 16-bit Int PCM for the current device route so playback never loops.
+     */
+    fun forceFallbackTo16BitPcm(): Boolean {
+        val prevEncoding = processor.currentOutputEncoding()
+        if (prevEncoding == C.ENCODING_PCM_16BIT) return false
+        val cur = OutputFormatNegotiator.currentNegotiated()
+        OutputFormatNegotiator.markHighResRejected(cur.androidDeviceType)
+        val next = OutputFormatNegotiator.negotiate(
+            context = appContext,
+            sourceSampleRateHz = cur.sourceSampleRateHz,
+            channels = cur.channels,
+            losslessMode = false
+        )
+        MusifyNeuralCore.updateNegotiatedOutput(next)
+        return true
+    }
+
     fun setMode(context: Context, mode: SpatialAudioMode) {
         val appCtx = context.applicationContext
         appContext = appCtx
