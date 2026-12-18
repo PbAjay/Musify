@@ -502,7 +502,7 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
                 text = {
                     Column {
                         Text(
-                            text = "GitHub Release$sizeMb",
+                            text = "In-App Update$sizeMb",
                             color = MusifyVioletGlow,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 13.sp
@@ -538,7 +538,7 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
                         enabled = !isDownloadingUpdate,
                         colors = ButtonDefaults.buttonColors(containerColor = MusifyAccent)
                     ) {
-                        Text("Open Release", fontWeight = FontWeight.Bold)
+                        Text(if (isDownloadingUpdate) "Downloading..." else "Update Now", fontWeight = FontWeight.Bold)
                     }
                 },
                 dismissButton = {
