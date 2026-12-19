@@ -12,7 +12,7 @@ Supported Verified Adapters:
        verified `[1, 2, T]`, `[1, T, 2]`, or `[2, T]` layouts and rejects incompatible models.
 
 Security & Protocol (verified by Musify's RemoteNeuralRestorationBackend):
-  - Optional/recommended Bearer token authentication (`MUSIFY_API_TOKEN`).
+  - Bearer token authentication required by default (`MUSIFY_API_TOKEN`).
   - Per-IP sliding-window rate limiting (`MUSIFY_RATE_LIMIT_RPM`, default 60 req/min).
   - Exact model identity handshake (`GET /health`) and per-request identity verification
     (`X-Musify-Model-Expected` -> `X-Musify-Model-Used: <model_name>@<model_version>`).
@@ -29,6 +29,7 @@ Deployment Example (PC or Google Colab GPU + Cloudflare Tunnel / HTTPS reverse p
 from abc import ABC, abstractmethod
 from collections import defaultdict, deque
 import hmac
+import logging
 import os
 import sys
 import time
@@ -91,10 +92,20 @@ class ApolloPyTorchAdapter(ModelAdapter):
 
         self._device = "cuda" if torch.cuda.is_available() else "cpu"
         model = Apollo(sr=44100, win=20, feature_dim=256, layer=6)
-        state = torch.load(self.weights_path, map_location=self._device)
+        state = torch.load(
+            self.weights_path,
+            map_location=self._device,
+            weights_only=True,
+        )
         if isinstance(state, dict) and "state_dict" in state:
             state = state["state_dict"]
-        model.load_state_dict(state, strict=False)
+        incompatible = model.load_state_dict(state, strict=False)
+        if incompatible.missing_keys or incompatible.unexpected_keys:
+            raise RuntimeError(
+                "Apollo checkpoint is incompatible with the configured architecture: "
+                f"missing={incompatible.missing_keys}, "
+                f"unexpected={incompatible.unexpected_keys}"
+            )
         model.to(self._device)
         model.eval()
         self._model = model
@@ -226,22 +237,36 @@ class ModelAdapterRegistry:
 
 
 app = FastAPI(title="Musify Neural Audio Restoration Server")
+logger = logging.getLogger("musify.neural_server")
 API_TOKEN = os.environ.get("MUSIFY_API_TOKEN", "").strip()
+# Authentication is required by default. The only supported bypass is an
+# explicit development opt-in from a loopback client.
+ALLOW_INSECURE_LOCAL = os.environ.get("MUSIFY_ALLOW_INSECURE_LOCAL", "false").strip().lower() == "true"
 RATE_LIMIT_RPM = int(os.environ.get("MUSIFY_RATE_LIMIT_RPM", "60"))
+if RATE_LIMIT_RPM < 1:
+    raise RuntimeError("MUSIFY_RATE_LIMIT_RPM must be at least 1")
 _rate_buckets: Dict[str, deque] = defaultdict(deque)
 _active_adapter: Optional[ModelAdapter] = None
 _startup_error: str = ""
 
 try:
     _active_adapter = ModelAdapterRegistry.build_from_env()
-except Exception as exc:
-    _startup_error = str(exc)
+except Exception:
+    logger.exception("Neural model initialization failed")
+    _startup_error = "Neural model initialization failed; inspect server logs"
 
 
 def _check_auth_and_rate(request: Request, authorization: Optional[str]) -> None:
-    if API_TOKEN:
-        provided = (authorization or "").removeprefix("Bearer ").strip()
-        if not hmac.compare_digest(provided, API_TOKEN):
+    client_ip = request.client.host if request.client else "unknown"
+    if not API_TOKEN:
+        if not (ALLOW_INSECURE_LOCAL and client_ip in {"127.0.0.1", "::1", "localhost"}):
+            raise HTTPException(
+                status_code=503,
+                detail="Server authentication is not configured",
+            )
+    else:
+        scheme, separator, provided = (authorization or "").partition(" ")
+        if scheme.lower() != "bearer" or not separator or not hmac.compare_digest(provided.strip(), API_TOKEN):
             raise HTTPException(status_code=401, detail="Invalid or missing Bearer token")
 
     client_ip = request.client.host if request.client else "unknown"
@@ -258,8 +283,10 @@ def _check_auth_and_rate(request: Request, authorization: Optional[str]) -> None
 def health(request: Request, authorization: Optional[str] = Header(default=None)):
     _check_auth_and_rate(request, authorization)
     if _active_adapter is None:
-        detail = _startup_error or "No verified restoration model loaded. Set MUSIFY_ADAPTER and MUSIFY_MODEL_PATH."
-        raise HTTPException(status_code=503, detail=detail)
+        raise HTTPException(
+            status_code=503,
+            detail="No verified restoration model is available; check server configuration and logs.",
+        )
     return {
         "status": "ok",
         "model_name": _active_adapter.model_name,
@@ -269,7 +296,7 @@ def health(request: Request, authorization: Optional[str] = Header(default=None)
         "preferred_sample_rate": _active_adapter.preferred_sample_rate,
         "supported_sample_rates": _active_adapter.supported_sample_rates,
         "max_chunk_frames": _active_adapter.max_chunk_frames,
-        "auth_required": bool(API_TOKEN),
+        "auth_required": bool(API_TOKEN) or not ALLOW_INSECURE_LOCAL,
     }
 
 
@@ -297,18 +324,41 @@ async def restore(
             detail=f"Unsupported format: channels={x_musify_channels}, sr={x_musify_sample_rate}, supported={_active_adapter.supported_sample_rates}",
         )
 
-    raw = await request.body()
-    if len(raw) == 0 or len(raw) % 8 != 0:
+    max_bytes = _active_adapter.max_chunk_frames * 2 * 4
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            declared_length = int(content_length)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length")
+        if declared_length < 0 or declared_length > max_bytes:
+            raise HTTPException(status_code=413, detail="Audio chunk exceeds configured size limit")
+
+    # Enforce the limit while streaming. Content-Length is optional and cannot
+    # be trusted as the sole protection against oversized request bodies.
+    chunks = []
+    received = 0
+    async for chunk in request.stream():
+        received += len(chunk)
+        if received > max_bytes:
+            raise HTTPException(status_code=413, detail="Audio chunk exceeds configured size limit")
+        chunks.append(chunk)
+    raw = b"".join(chunks)
+    if not raw or len(raw) % 8 != 0:
         raise HTTPException(status_code=400, detail="Payload must be interleaved float32 stereo PCM (multiple of 8 bytes)")
     frames = len(raw) // 8
-    if frames > _active_adapter.max_chunk_frames:
-        raise HTTPException(status_code=413, detail=f"Chunk frames ({frames}) exceed max ({_active_adapter.max_chunk_frames})")
 
     stereo = np.frombuffer(raw, dtype="<f4").reshape(frames, 2).copy()
+    if not np.isfinite(stereo).all():
+        raise HTTPException(status_code=400, detail="PCM payload contains non-finite samples")
+    if np.any(np.abs(stereo) > 1.0):
+        raise HTTPException(status_code=400, detail="PCM samples must be within [-1.0, 1.0]")
+
     try:
         restored = _active_adapter.restore_stereo(stereo, x_musify_sample_rate)
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Inference failed: {exc}")
+    except Exception:
+        # Keep implementation details and model internals out of client responses.
+        raise HTTPException(status_code=500, detail="Neural inference failed")
 
     if restored.shape != (frames, 2) or not np.isfinite(restored).all():
         raise HTTPException(status_code=500, detail="Model returned invalid shape or non-finite PCM")
