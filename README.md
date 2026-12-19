@@ -223,7 +223,7 @@ app/src/main/java/com/ajayrajesh/musify/
 ```bash
 git clone https://github.com/PbAjay/Musify.git
 cd Musify
-./gradlew assembleDebug
+gradle assembleDebug
 ```
 *Requires **JDK 17** and **Android SDK 35** (or let the included GitHub Actions workflow `.github/workflows/build-apk.yml` compile and publish signed APKs automatically).*
 
@@ -247,3 +247,14 @@ Built with passion by **Ajay Rajesh**
 <img src="https://capsule-render.vercel.app/api?type=waving&color=0:EC4899,40:9327FF,75:4C1D95,100:07050E&height=110&section=footer" width="100%" alt="Musify Footer" />
 
 </div>
+
+
+### Gradle wrapper note
+
+This source archive includes the Gradle wrapper version configuration but does
+not currently include the wrapper launcher scripts or wrapper JAR. Until those
+files are generated and committed, install Gradle 8.10.2 locally and use the
+`gradle` commands above. To generate the standard wrapper files from a machine
+with Gradle 8.10.2 installed, run `gradle wrapper --gradle-version 8.10.2
+--distribution-type bin` from the repository root, then commit `gradlew`,
+`gradlew.bat`, and `gradle/wrapper/gradle-wrapper.jar`.
