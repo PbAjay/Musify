@@ -229,7 +229,13 @@ class MusifyDspProcessor : BaseAudioProcessor() {
             else -> 2
         }
 
-        val frameCount = remaining / (bytesPerSampleIn * channels)
+        val bytesPerFrame = bytesPerSampleIn * channels
+        // Never let a partial PCM frame shift channel boundaries in the next callback.
+        if (remaining % bytesPerFrame != 0) {
+            inputBuffer.position(inputBuffer.limit())
+            return
+        }
+        val frameCount = remaining / bytesPerFrame
         if (frameCount <= 0) {
             inputBuffer.position(inputBuffer.limit())
             return
