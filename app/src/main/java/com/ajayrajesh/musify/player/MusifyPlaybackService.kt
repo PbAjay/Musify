@@ -6,6 +6,7 @@ import android.content.Intent
 import android.media.AudioFormat
 import android.os.Bundle
 import android.os.Handler
+import android.util.Log
 import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -92,7 +93,14 @@ class MusifyPlaybackService : MediaSessionService() {
         }
 
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 60_000, 150, 800)
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 20_000,
+                /* maxBufferMs = */ 60_000,
+                // 150 ms / 800 ms made playback start (and resume after an underrun) with almost
+                // no audio buffered, causing play -> stall -> play stutter on any network wobble.
+                /* bufferForPlaybackMs = */ 1_000,
+                /* bufferForPlaybackAfterRebufferMs = */ 3_000
+            )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
@@ -129,7 +137,55 @@ class MusifyPlaybackService : MediaSessionService() {
             ) {
                 // Record the rejected high-res encoding immediately; PlayerController.onPlayerError
                 // handles the single serialized reload so we never trigger two competing reloads.
+                Log.w(TAG, "${ctx()} AudioSink error: ${clean(audioSinkError.message)}")
                 MusifyAudioEnhancer.onAudioSinkErrorFallback()
+            }
+
+            override fun onAudioUnderrun(
+                eventTime: AnalyticsListener.EventTime,
+                bufferSize: Int,
+                bufferSizeMs: Long,
+                elapsedSinceLastFeedMs: Long
+            ) {
+                Log.w(TAG, "${ctx()} AudioTrack underrun: bufferMs=$bufferSizeMs sinceLastFeedMs=$elapsedSinceLastFeedMs")
+            }
+
+            override fun onAudioCodecError(eventTime: AnalyticsListener.EventTime, audioCodecError: Exception) {
+                Log.w(TAG, "${ctx()} Audio codec error: ${clean(audioCodecError.message)}")
+            }
+
+            override fun onPlayerError(eventTime: AnalyticsListener.EventTime, error: androidx.media3.common.PlaybackException) {
+                Log.w(TAG, "${ctx()} Player error ${error.errorCodeName} at ${eventTime.currentPlaybackPositionMs}ms: ${clean(error.message)}")
+            }
+
+            override fun onLoadError(
+                eventTime: AnalyticsListener.EventTime,
+                loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo,
+                mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData,
+                error: java.io.IOException,
+                wasCanceled: Boolean
+            ) {
+                if (!wasCanceled) Log.w(TAG, "${ctx()} Load error: ${error.javaClass.simpleName}: ${clean(error.message)}")
+            }
+
+            override fun onPlaybackStateChanged(eventTime: AnalyticsListener.EventTime, state: Int) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (state == Player.STATE_BUFFERING) {
+                    bufferingSinceMs = now
+                } else if (bufferingSinceMs != 0L) {
+                    Log.d(TAG, "${ctx()} buffering lasted ${now - bufferingSinceMs}ms -> ${stateName(state)}")
+                    bufferingSinceMs = 0L
+                }
+                Log.d(TAG, "${ctx()} state=${stateName(state)} pos=${eventTime.currentPlaybackPositionMs}ms")
+            }
+
+            override fun onPlaybackSuppressionReasonChanged(eventTime: AnalyticsListener.EventTime, reason: Int) {
+                Log.w(TAG, "${ctx()} playback suppressed reason=$reason (1 = audio focus loss)")
+            }
+
+            override fun onPlayWhenReadyChanged(eventTime: AnalyticsListener.EventTime, playWhenReady: Boolean, reason: Int) {
+                // reason 2 = AUDIO_FOCUS_LOSS, 3 = AUDIO_BECOMING_NOISY, 1 = USER_REQUEST
+                Log.d(TAG, "${ctx()} playWhenReady=$playWhenReady reason=$reason")
             }
         })
 
@@ -291,6 +347,11 @@ class MusifyPlaybackService : MediaSessionService() {
         }
     }
 
+    @Volatile private var bufferingSinceMs: Long = 0L
+
+    /** Short correlation tag: current media id (YouTube video id, not a URL). Safe to call from any listener. */
+    private fun ctx(): String = "[song=${mediaSession?.player?.currentMediaItem?.mediaId ?: "-"}]"
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
         return mediaSession
     }
@@ -303,6 +364,7 @@ class MusifyPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        Log.w(TAG, "PlaybackService onDestroy (playing=${mediaSession?.player?.isPlaying})")
         MusifyPlaybackBridge.onNotificationButtonsUpdated = null
         MusifyPlaybackBridge.onMetadataRefreshRequested = null
         MusifyAudioEnhancer.releaseEffects()
@@ -315,6 +377,14 @@ class MusifyPlaybackService : MediaSessionService() {
     }
 
     companion object {
+        private const val TAG = "MusifyPlayback"
+        private val urlRegex = Regex("""https?://\S+""")
+        /** Strip signed stream URLs / tokens from anything we log. */
+        private fun clean(msg: String?): String = (msg ?: "").replace(urlRegex, "<url>").take(200)
+        private fun stateName(s: Int) = when (s) {
+            Player.STATE_IDLE -> "IDLE"; Player.STATE_BUFFERING -> "BUFFERING"
+            Player.STATE_READY -> "READY"; Player.STATE_ENDED -> "ENDED"; else -> "?$s"
+        }
         const val ACTION_TOGGLE_LIKE = "com.ajayrajesh.musify.ACTION_TOGGLE_LIKE"
         const val ACTION_TOGGLE_SHUFFLE = "com.ajayrajesh.musify.ACTION_TOGGLE_SHUFFLE"
     }
