@@ -73,7 +73,10 @@ class MusifyMasterRack {
     )
 
     fun configure(sampleRate: Int) {
-        configuredSampleRate = sampleRate.coerceAtLeast(ENGINE_MIN_SAMPLE_RATE)
+        val nextRate = sampleRate.coerceAtLeast(ENGINE_MIN_SAMPLE_RATE)
+        // A track-rate transition invalidates filter history and queued neural chunks.
+        if (nextRate != configuredSampleRate) reset()
+        configuredSampleRate = nextRate
         analyser.configure(configuredSampleRate)
         for (stage in stages) {
             stage.configure(configuredSampleRate)
