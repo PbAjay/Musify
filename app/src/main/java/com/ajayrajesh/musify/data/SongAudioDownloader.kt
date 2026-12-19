@@ -2,6 +2,7 @@ package com.ajayrajesh.musify.data
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import com.ajayrajesh.musify.model.AudioQuality
@@ -16,6 +17,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentHashMap
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.ByteArrayOutputStream
@@ -51,39 +55,50 @@ class SongAudioDownloader(
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
+        .callTimeout(90, TimeUnit.SECONDS)
         .followRedirects(true)
         .retryOnConnectionFailure(true)
         .build()
 
+    private val probeClient = client.newBuilder()
+        .callTimeout(8, TimeUnit.SECONDS)
+        .build()
+
     private val secureRandom = SecureRandom()
+    // Serialize writes for the same song/quality so concurrent requests cannot share a temp file.
+    private val downloadLocks = ConcurrentHashMap<String, Mutex>()
 
     suspend fun downloadSong(
         song: Song,
         quality: AudioQuality,
         onProgress: (Float) -> Unit
     ): Result<DownloadedTrack> = withContext(Dispatchers.IO) {
+        val lockKey = opaqueHash(song.id, quality.name)
+        val lock = downloadLocks.computeIfAbsent(lockKey) { Mutex() }
         try {
-            currentCoroutineContext().ensureActive()
-            onProgress(0.02f)
+            lock.withLock {
+                currentCoroutineContext().ensureActive()
+                onProgress(0.02f)
 
-            var resolved = ytRepo.extractAudioStream(song, quality)
-                ?: ytRepo.extractFreshAudioStream(song, quality)
-                ?: return@withContext Result.failure(IOException("Could not resolve audio stream"))
+                var resolved = ytRepo.extractAudioStream(song, quality)
+                    ?: ytRepo.extractFreshAudioStream(song, quality)
+                    ?: return@withContext Result.failure(IOException("Could not resolve audio stream"))
 
-            var probe = probeStream(resolved.streamUrl)
-            if (probe.httpCode == 403 || probe.httpCode == 410 || !probe.ok) {
-                resolved = ytRepo.extractFreshAudioStream(song, quality, excludeUrl = resolved.streamUrl)
-                    ?: return@withContext Result.failure(IOException("Stream unavailable (HTTP ${probe.httpCode})"))
-                probe = probeStream(resolved.streamUrl)
+                var probe = probeStream(resolved.streamUrl)
+                if (probe.httpCode == 403 || probe.httpCode == 410 || !probe.ok) {
+                    resolved = ytRepo.extractFreshAudioStream(song, quality, excludeUrl = resolved.streamUrl)
+                        ?: return@withContext Result.failure(IOException("Stream unavailable (HTTP ${probe.httpCode})"))
+                    probe = probeStream(resolved.streamUrl)
+                }
+                if (!probe.ok) {
+                    return@withContext Result.failure(IOException("Audio server returned HTTP ${probe.httpCode}"))
+                }
+
+                currentCoroutineContext().ensureActive()
+                val (_, mimeType, realCodecLabel) = resolveTrueContainer(resolved, probe.contentType)
+
+                downloadDirectToHiddenStore(resolved, quality, probe, realCodecLabel, mimeType, onProgress)
             }
-            if (!probe.ok) {
-                return@withContext Result.failure(IOException("Audio server returned HTTP ${probe.httpCode}"))
-            }
-
-            currentCoroutineContext().ensureActive()
-            val (_, mimeType, realCodecLabel) = resolveTrueContainer(resolved, probe.contentType)
-
-            downloadDirectToHiddenStore(resolved, quality, probe, realCodecLabel, mimeType, onProgress)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -193,21 +208,42 @@ class SongAudioDownloader(
 
             // Atomic replacement so a failed commit never destroys a previously valid download
             val backupPrev = File(storeDir, "$opaqueName.prev")
-            if (backupPrev.exists()) backupPrev.delete()
+            if (backupPrev.exists()) {
+                if (!outFile.exists()) {
+                    if (!backupPrev.renameTo(outFile)) {
+                        throw IOException("Could not recover the previous verified download")
+                    }
+                } else if (!backupPrev.delete()) {
+                    throw IOException("Could not clear stale download backup")
+                }
+            }
             val hadExisting = outFile.exists()
-            if (hadExisting) {
-                outFile.renameTo(backupPrev)
+            if (hadExisting && !outFile.renameTo(backupPrev)) {
+                throw IOException("Could not preserve the previous verified download")
             }
-            val committed = tempFile.renameTo(outFile) || runCatching {
-                tempFile.copyTo(outFile, overwrite = true)
-                tempFile.delete()
-                true
-            }.getOrDefault(false)
+
+            // Never copy directly over the destination: a failed copy must not leave a partial file.
+            var committed = tempFile.renameTo(outFile)
             if (!committed) {
-                if (hadExisting && backupPrev.exists()) backupPrev.renameTo(outFile)
-                throw IOException("Failed to atomically commit verified offline audio")
+                val stagedCommit = File(storeDir, "$opaqueName.commit")
+                if (stagedCommit.exists()) stagedCommit.delete()
+                committed = runCatching {
+                    tempFile.copyTo(stagedCommit, overwrite = false)
+                    stagedCommit.renameTo(outFile)
+                }.getOrDefault(false)
+                if (!committed) stagedCommit.delete()
             }
-            if (backupPrev.exists()) backupPrev.delete()
+            if (!committed) {
+                outFile.delete()
+                if (hadExisting && backupPrev.exists() && !backupPrev.renameTo(outFile)) {
+                    throw IOException("Commit failed and previous download could not be restored")
+                }
+                throw IOException("Failed to commit verified offline audio")
+            }
+            if (backupPrev.exists() && !backupPrev.delete()) {
+                // The new verified file is committed; stale backup cleanup is non-fatal.
+                Log.w(TAG, "Could not remove previous download backup")
+            }
 
             onProgress(1f)
             Result.success(
@@ -257,7 +293,7 @@ class SongAudioDownloader(
             .build()
 
         return runCatching {
-            client.newCall(req).execute().use { resp ->
+            probeClient.newCall(req).execute().use { resp ->
                 val code = resp.code
                 val ct = resp.header("Content-Type").orEmpty().substringBefore(';').trim()
                 if (code == 206) {
@@ -458,5 +494,6 @@ class SongAudioDownloader(
 
     private companion object {
         const val CHUNK_SIZE_BYTES = 512L * 1024L
+        const val TAG = "MusifyDownloader"
     }
 }
