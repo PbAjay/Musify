@@ -270,11 +270,14 @@ class MusifyPlaybackService : MediaSessionService() {
                 session: MediaSession,
                 controller: MediaSession.ControllerInfo
             ): MediaSession.ConnectionResult {
-                val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                // Keep standard media controls available to Android/system controllers, but
+                // expose app-specific state-changing commands only to Musify itself.
+                val sessionCommandsBuilder = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
                     .buildUpon()
-                    .add(likeCommand)
-                    .add(shuffleCommand)
-                    .build()
+                if (controller.packageName == packageName) {
+                    sessionCommandsBuilder.add(likeCommand).add(shuffleCommand)
+                }
+                val sessionCommands = sessionCommandsBuilder.build()
                 return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                     .setAvailableSessionCommands(sessionCommands)
                     .build()
@@ -286,6 +289,12 @@ class MusifyPlaybackService : MediaSessionService() {
                 customCommand: SessionCommand,
                 args: Bundle
             ): ListenableFuture<SessionResult> {
+                if (controller.packageName != packageName ||
+                    (customCommand.customAction != ACTION_TOGGLE_LIKE &&
+                     customCommand.customAction != ACTION_TOGGLE_SHUFFLE)
+                ) {
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_UNKNOWN))
+                }
                 mainHandler.post {
                     when (customCommand.customAction) {
                         ACTION_TOGGLE_LIKE -> MusifyPlaybackBridge.onToggleLikeCurrent?.invoke()
@@ -367,12 +376,13 @@ class MusifyPlaybackService : MediaSessionService() {
         Log.w(TAG, "PlaybackService onDestroy (playing=${mediaSession?.player?.isPlaying})")
         MusifyPlaybackBridge.onNotificationButtonsUpdated = null
         MusifyPlaybackBridge.onMetadataRefreshRequested = null
+        mainHandler.removeCallbacksAndMessages(null)
         MusifyAudioEnhancer.releaseEffects()
-        mediaSession?.run {
-            player.release()
-            release()
-            mediaSession = null
+        mediaSession?.let { session ->
+            runCatching { session.player.release() }
+            runCatching { session.release() }
         }
+        mediaSession = null
         super.onDestroy()
     }
 
