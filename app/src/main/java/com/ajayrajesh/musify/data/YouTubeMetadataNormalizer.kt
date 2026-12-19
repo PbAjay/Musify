@@ -50,6 +50,27 @@ object YouTubeMetadataNormalizer {
         RegexOption.IGNORE_CASE
     )
 
+    /** Generic "mix" compilations / radio-style titles that the phrase list above doesn't name. */
+    private val genericMixTitleRegex = Regex(
+        """^\s*(my\s+)?(super\s*)?mix\s*[-–—:|#\d]|\bsuper\s*mix\b|""" +
+            """\b(songs?|hits?|playlist|party|lo-?fi|chill|workout|gym|road\s*trip|bollywood|hindi|punjabi|""" +
+            """tamil|telugu|malayalam|non-?stop|mega|daily|study|sleep|driving|evergreen|retro|romantic)\s+mix(es)?\b|""" +
+            """\bmix(es)?\s+(playlist|vol\.?\s*\d+|volume\s*\d+)\b|\bmixtape\b|""" +
+            """\bradio\s*(mix|station)\b|\b(youtube|yt)\s*music\s*mix\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * Non-music uploads (vlogs, gameplay, tutorials...) that must never enter a queue even when the
+     * candidate carries a "music.youtube.com" URL. Deliberately omits ambiguous single words
+     * ("Review", "Scene", "Clip", "News") that are legitimate song titles.
+     */
+    private val queueNonMusicRegex = Regex(
+        """\b(vlog|gameplay|walkthrough|unboxing|prank|lecture|tutorial|how\s+to|full\s+movie|ep(isode)?\s*\d+)\b|""" +
+            """\b(movie|product|phone|album|game)\s+review\b""",
+        RegexOption.IGNORE_CASE
+    )
+
     private val noisePhrases = listOf(
         "official music video", "official video song", "official video", "official audio",
         "official lyric video", "official teaser", "music video", "video song",
@@ -116,6 +137,25 @@ object YouTubeMetadataNormalizer {
         return !nonMusicVideoRegex.containsMatchIn(title)
     }
 
+    /**
+     * Final gate for anything about to enter a play queue (AI Up Next, radio, related). Independent of
+     * whichever source produced the song, so ranking/AI can never re-admit a mix, video or podcast.
+     * Local / downloaded files are always admitted.
+     */
+    fun isQueueAdmissible(song: com.ajayrajesh.musify.model.Song): Boolean {
+        if (song.localUri.isNotBlank()) return true
+        if (queueNonMusicRegex.containsMatchIn(song.title)) return false
+        return !isUnwantedVideoOrMix(
+            url = song.youtubeUrl,
+            title = song.title,
+            channel = song.artist,
+            durationSec = song.durationSec,
+            // STRICT: never relax the filter as if the song came from the YTM Songs catalogue;
+            // the queue can't know where a candidate originated (search, related, AI, history).
+            fromYouTubeMusicSongs = false
+        )
+    }
+
     fun isMixOrRadio(url: String?, title: String, durationSec: Long): Boolean {
         return isUnwantedVideoOrMix(url = url, title = title, channel = null, durationSec = durationSec)
     }
@@ -139,6 +179,7 @@ object YouTubeMetadataNormalizer {
         if (cleanTitle.isBlank()) return true
         if (hoursRegex.containsMatchIn(cleanTitle)) return true
         if (bracketMixRegex.containsMatchIn(cleanTitle)) return true
+        if (genericMixTitleRegex.containsMatchIn(cleanTitle)) return true
 
         if (unwantedMixOrVideoRegex.containsMatchIn(cleanTitle)) {
             if (!fromYouTubeMusicSongs) return true
