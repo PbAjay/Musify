@@ -44,6 +44,7 @@ class UserAccountStore(context: Context) {
     private var lockoutUntilMs: Long = 0L
 
     init {
+        restoreLoginThrottleState()
         runCatching { restoreFromExternalBackupIfNeeded(forceMerge = false) }
     }
 
@@ -62,6 +63,11 @@ class UserAccountStore(context: Context) {
         val enc = encResult.getOrNull() ?: return false
         prefs.edit().putString(key, enc).apply()
         return true
+    }
+
+    private fun writeEncryptedPrefSync(key: String, plainValue: String): Boolean {
+        val enc = MusifyVaultCrypto.encryptStringStrict(plainValue).getOrNull() ?: return false
+        return prefs.edit().putString(key, enc).commit()
     }
 
     private fun getDeletedAccountIds(): Map<String, Long> {
@@ -268,6 +274,7 @@ class UserAccountStore(context: Context) {
         return Result.success(SignUpOutcome(account, recoveryCode))
     }
 
+    @Synchronized
     fun login(username: String, password: String): Result<UserAccount> {
         checkThrottle()?.let { return Result.failure(IllegalStateException(it)) }
 
@@ -303,6 +310,7 @@ class UserAccountStore(context: Context) {
      *  - Legacy accounts created before recovery codes retain backward-compatible DOB fallback,
      *    and immediately receive a freshly generated Recovery Code on reset.
      */
+    @Synchronized
     fun resetPasswordWithDob(username: String, recoveryCodeOrLegacyDob: String, newPassword: String): Result<UserAccount> {
         checkThrottle()?.let { return Result.failure(IllegalStateException(it)) }
 
@@ -407,11 +415,35 @@ class UserAccountStore(context: Context) {
         prefs.edit().remove(KEY_ACTIVE_USER).apply()
     }
 
+    private fun restoreLoginThrottleState() {
+        val encoded = readEncryptedPref(KEY_LOGIN_THROTTLE) ?: return
+        val parts = encoded.split(":", limit = 2)
+        val attempts = parts.getOrNull(0)?.toIntOrNull() ?: return
+        val until = parts.getOrNull(1)?.toLongOrNull() ?: return
+        failedAttempts = attempts.coerceIn(0, MAX_FAILED_ATTEMPTS - 1)
+        // A persisted wall-clock deadline survives process death and device reboot.
+        // Discard clearly invalid or expired deadlines rather than locking forever.
+        lockoutUntilMs = until.takeIf { it > System.currentTimeMillis() } ?: 0L
+        if (lockoutUntilMs == 0L && failedAttempts == 0) {
+            prefs.edit().remove(KEY_LOGIN_THROTTLE).apply()
+        }
+    }
+
+    private fun persistLoginThrottleState() {
+        // commit() is intentional here: a process death immediately after a
+        // failed login must not discard the lockout that was just recorded.
+        writeEncryptedPrefSync(KEY_LOGIN_THROTTLE, "$failedAttempts:$lockoutUntilMs")
+    }
+
     private fun checkThrottle(): String? {
         val now = System.currentTimeMillis()
         if (now < lockoutUntilMs) {
             val sec = ((lockoutUntilMs - now) / 1000L).coerceAtLeast(1L)
             return "Too many failed attempts. Try again in ${sec}s."
+        }
+        if (lockoutUntilMs != 0L) {
+            lockoutUntilMs = 0L
+            persistLoginThrottleState()
         }
         return null
     }
@@ -422,11 +454,13 @@ class UserAccountStore(context: Context) {
             lockoutUntilMs = System.currentTimeMillis() + LOCKOUT_DURATION_MS
             failedAttempts = 0
         }
+        persistLoginThrottleState()
     }
 
     private fun clearFailedAttempts() {
         failedAttempts = 0
         lockoutUntilMs = 0L
+        prefs.edit().remove(KEY_LOGIN_THROTTLE).apply()
     }
 
     private fun generateRecoveryCode(): String {
@@ -497,6 +531,7 @@ class UserAccountStore(context: Context) {
         private const val KEY_ACTIVE_USER = "active_username"
         private const val KEY_DELETED_IDS = "deleted_account_ids_v1"
         private const val KEY_DELETED_USERS = "deleted_usernames_v1"
+        private const val KEY_LOGIN_THROTTLE = "login_throttle_v1"
         private const val PBKDF2_PREFIX = "pbkdf2_sha256$"
         private const val PBKDF2_ITERATIONS = 120_000
     }
