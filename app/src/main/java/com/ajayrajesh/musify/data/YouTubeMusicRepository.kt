@@ -1,5 +1,6 @@
 package com.ajayrajesh.musify.data
 
+import android.util.Log
 import com.ajayrajesh.musify.model.AudioQuality
 import com.ajayrajesh.musify.model.ResolvedAudio
 import com.ajayrajesh.musify.model.Song
@@ -45,6 +46,24 @@ class YouTubeMusicRepository {
         .followRedirects(true)
         .retryOnConnectionFailure(true)
         .build()
+
+    /** Short-fuse client used only for stream health probes so a dead candidate can't stall start-up. */
+    private val probeClient: OkHttpClient = httpClient.newBuilder()
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .callTimeout(5, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(false)
+        .build()
+
+    /** Bounded probe pool: at most 6 concurrent probes (+12 queued); overflow is rejected and treated as "unknown". */
+    private val probeExecutor: java.util.concurrent.ExecutorService =
+        java.util.concurrent.ThreadPoolExecutor(
+            6, 6, 20L, TimeUnit.SECONDS,
+            java.util.concurrent.LinkedBlockingQueue<Runnable>(12),
+            { r -> Thread(r, "musify-stream-probe").apply { isDaemon = true } },
+            // Reject (never run on the caller): at most 6 probes execute concurrently, ever.
+            java.util.concurrent.ThreadPoolExecutor.AbortPolicy()
+        ).apply { allowCoreThreadTimeOut(true) }
 
     private data class CandidateStream(
         val url: String,
@@ -334,6 +353,22 @@ class YouTubeMusicRepository {
         val rawTitle = extractRunsText(item.getAsJsonObject("title")).trim()
         if (rawTitle.isBlank()) return null
 
+        // Keep the radio/mix playlist context so the normalizer's `list=RD...` detection can work,
+        // and drop podcast episodes that YouTube Music mixes into Up Next.
+        val watchEndpoint = item.getAsJsonObject("navigationEndpoint")?.getAsJsonObject("watchEndpoint")
+        val upNextPlaylistId = watchEndpoint?.get("playlistId")?.asString.orEmpty()
+        val upNextVideoType = watchEndpoint
+            ?.getAsJsonObject("watchEndpointMusicSupportedConfigs")
+            ?.getAsJsonObject("watchEndpointMusicConfig")
+            ?.get("musicVideoType")?.asString.orEmpty()
+        if (upNextVideoType.contains("PODCAST", ignoreCase = true)) return null
+        val upNextWatchUrl = buildString {
+            append("https://music.youtube.com/watch?v=").append(videoId)
+            if (upNextPlaylistId.startsWith("RD")) {
+                append("&list=").append(upNextPlaylistId)
+            }
+        }
+
         val durText = extractRunsText(item.getAsJsonObject("lengthText")).trim()
         val durationSec = parseDurationSeconds(durText)
         if (durationSec > 0L && (durationSec < YouTubeMetadataNormalizer.MIN_SONG_DURATION_SEC || durationSec > YouTubeMetadataNormalizer.MAX_SONG_DURATION_SEC)) {
@@ -367,7 +402,7 @@ class YouTubeMusicRepository {
 
         val rawArtist = artists.distinct().joinToString(", ").trim()
         if (YouTubeMetadataNormalizer.isUnwantedVideoOrMix(
-                url = "https://music.youtube.com/watch?v=$videoId",
+                url = upNextWatchUrl,
                 title = rawTitle,
                 channel = rawArtist,
                 durationSec = durationSec,
@@ -679,17 +714,38 @@ class YouTubeMusicRepository {
         if (strictMatches.size >= 5) strictMatches else unique
     }
 
-    private fun isFresh(bundle: StreamBundle): Boolean =
-        System.currentTimeMillis() - bundle.fetchedAt < BUNDLE_TTL_MS
+    private val LOG_TAG = "MusifyStream"
+
+    private val expireParamRegex = Regex("""[?&/]expire[=/](\d{9,11})""")
+
+    /** Epoch-ms at which a googlevideo URL stops working, or null if it carries no `expire` param. */
+    private fun streamExpiryMs(url: String): Long? =
+        expireParamRegex.find(url)?.groupValues?.get(1)?.toLongOrNull()?.times(1000L)
+
+    private fun isFresh(bundle: StreamBundle): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - bundle.fetchedAt >= BUNDLE_TTL_MS) return false
+        // Don't serve a cached bundle whose URLs expire within 5 minutes (would die mid-song).
+        val earliest = bundle.streams.mapNotNull { streamExpiryMs(it.url) }.minOrNull()
+        return earliest == null || earliest - now > 5L * 60L * 1000L
+    }
 
     private suspend fun getBundle(song: Song): StreamBundle? {
         val key = song.id
-        bundleCache[key]?.let { if (isFresh(it)) return it }
+        bundleCache[key]?.let {
+            if (isFresh(it)) {
+                Log.d(LOG_TAG, "stream source=CACHE song=${song.id} ageMs=${System.currentTimeMillis() - it.fetchedAt}")
+                return it
+            }
+        }
 
         val deferred = synchronized(inFlightLock) {
             inFlight[key] ?: repoScope.async(start = CoroutineStart.LAZY) {
                 try {
-                    fetchBundleWithFullRescue(song)
+                    val t0 = System.currentTimeMillis()
+                    fetchBundleWithFullRescue(song).also {
+                        Log.d(LOG_TAG, "stream source=FRESH song=${song.id} ok=${it != null} tookMs=${System.currentTimeMillis() - t0}")
+                    }
                 } finally {
                     synchronized(inFlightLock) { inFlight.remove(key) }
                 }
@@ -719,7 +775,26 @@ class YouTubeMusicRepository {
 
     private enum class ProbeOutcome { OK, HARD_REJECT, TRANSIENT_ERROR }
 
-    private fun probeStreamHttp(stream: CandidateStream): ProbeOutcome {
+    /** Owns the OkHttp calls of one probe batch. A call registered after cancelAll() is cancelled immediately. */
+    private class ProbeSession {
+        private val calls = java.util.concurrent.CopyOnWriteArrayList<okhttp3.Call>()
+        private val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+        val isCancelled: Boolean get() = cancelled.get()
+        fun register(call: okhttp3.Call) {
+            calls.add(call)
+            if (cancelled.get()) call.cancel() // closes the register-after-cleanup race
+        }
+        fun cancelAll() {
+            cancelled.set(true) // set BEFORE iterating so late registrations see it
+            calls.forEach { runCatching { it.cancel() } }
+        }
+    }
+
+    private fun probeStreamHttp(
+        stream: CandidateStream,
+        session: ProbeSession? = null
+    ): ProbeOutcome {
+        if (session?.isCancelled == true) return ProbeOutcome.TRANSIENT_ERROR
         return try {
             val reqBuilder = Request.Builder()
                 .url(stream.url)
@@ -732,7 +807,9 @@ class YouTubeMusicRepository {
                 reqBuilder.header("Origin", "https://music.youtube.com")
                 reqBuilder.header("Referer", "https://music.youtube.com/")
             }
-            httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+            val call = probeClient.newCall(reqBuilder.build())
+            session?.register(call)
+            call.execute().use { resp ->
                 val code = resp.code
                 if (code == 403 || code == 404 || code == 410 || code == 400) {
                     return ProbeOutcome.HARD_REJECT
@@ -770,25 +847,53 @@ class YouTubeMusicRepository {
                 compareByDescending<CandidateStream> { it.isProgressive }
                     .thenByDescending { it.bitrateKbps }
             )
+            // Probe the best candidates in PARALLEL (was: one at a time, up to 6 x 16 s worst case).
             val verified = mutableListOf<CandidateStream>()
-            var sawTransientOnly = false
-            var sawHardReject = false
-            for (cand in prioritized.take(6)) {
-                when (probeStreamHttp(cand)) {
-                    ProbeOutcome.OK -> {
-                        verified.add(cand)
-                        if (verified.size >= 3) break
+            val rejected = mutableSetOf<CandidateStream>()
+            val batch = prioritized.take(6)
+            val session = ProbeSession()
+            val futures = mutableListOf<java.util.concurrent.Future<*>>()
+            var submitted = 0
+            val completion = java.util.concurrent.ExecutorCompletionService<Pair<CandidateStream, ProbeOutcome>>(probeExecutor)
+            try {
+                for (cand in batch) {
+                    try {
+                        futures += completion.submit { cand to probeStreamHttp(cand, session) }
+                        submitted++
+                    } catch (_: java.util.concurrent.RejectedExecutionException) {
+                        // Pool saturated by concurrent resolutions: leave this candidate "unknown", don't block.
                     }
-                    ProbeOutcome.HARD_REJECT -> sawHardReject = true
-                    ProbeOutcome.TRANSIENT_ERROR -> sawTransientOnly = true
                 }
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(6)
+                var graceDeadline = Long.MAX_VALUE
+                var pending = submitted
+                while (pending > 0) {
+                    val waitNs = minOf(deadline, graceDeadline) - System.nanoTime()
+                    if (waitNs <= 0) break
+                    val done = completion.poll(waitNs, TimeUnit.NANOSECONDS) ?: break
+                    pending--
+                    val (cand, outcome) = try { done.get() } catch (_: Exception) { continue }
+                    when (outcome) {
+                        ProbeOutcome.OK -> {
+                            verified.add(cand)
+                            // First healthy stream found: short grace window for the rest, then go.
+                            if (graceDeadline == Long.MAX_VALUE) {
+                                graceDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(400)
+                            }
+                            if (verified.size >= 3) break
+                        }
+                        ProbeOutcome.HARD_REJECT -> rejected.add(cand)
+                        ProbeOutcome.TRANSIENT_ERROR -> Unit // availability unknown, NOT rejected
+                    }
+                }
+            } finally {
+                // Never leave stragglers running (also runs if the calling coroutine's thread is interrupted).
+                session.cancelAll()
+                futures.forEach { it.cancel(true) }
             }
-            list = when {
-                verified.isNotEmpty() -> verified
-                // Don't discard valid streams on a brief 5G probe timeout if no HTTP 403/404 occurred
-                sawTransientOnly && !sawHardReject -> prioritized.take(2)
-                else -> return null
-            }
+            verified.sortBy { prioritized.indexOf(it) }
+            val chosen = pickStreamsAfterProbe(batch, verified, rejected) ?: return null
+            list = chosen
         }
         list.forEach { MusifyStreamHeaderRegistry.register(it.url, it.userAgent) }
         return StreamBundle(
@@ -1493,4 +1598,17 @@ class YouTubeMusicRepository {
         const val YTM_SONGS_SEARCH_PARAM = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"
         const val MAX_CACHED_BUNDLES = 40
     }
+}
+
+/**
+ * Decide which probed candidates to hand to the player.
+ * - verified streams win;
+ * - otherwise every candidate NOT proven dead (timeouts / unfinished probes) is still worth trying,
+ *   even if some other candidate returned 403/404 — a rejection of one stream says nothing about the rest;
+ * - null only when every probed candidate was positively rejected.
+ */
+internal fun <T> pickStreamsAfterProbe(batch: List<T>, verified: List<T>, rejected: Set<T>): List<T>? {
+    if (verified.isNotEmpty()) return verified
+    val unknown = batch.filter { it !in rejected }
+    return if (unknown.isEmpty()) null else unknown.take(2)
 }
