@@ -181,7 +181,8 @@ class PlayerController(
         autoPlayWatchdogJob = scope.launch {
             delay(320L)
             val c = controller ?: return@launch
-            if (currentTrackId == targetId && autoPlayPendingForTrack == targetId && c.playbackState == Player.STATE_READY && !c.isPlaying) {
+            if (currentTrackId == targetId && autoPlayPendingForTrack == targetId && c.playbackState == Player.STATE_READY && !c.isPlaying &&
+                c.playWhenReady /* respect a pause the user pressed during the 320 ms window */) {
                 autoPlayPendingForTrack = null
                 c.playWhenReady = true
                 c.play()
