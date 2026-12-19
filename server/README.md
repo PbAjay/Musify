@@ -42,3 +42,34 @@ Paste the printed `https://....trycloudflare.com` URL and your `MUSIFY_API_TOKEN
 ## Protocol Endpoints
 - `GET /health` — Verifies Bearer token, model identity (`model_name`, `model_version`), `adapter_name`, `format: "float32_stereo"`, `preferred_sample_rate`, and `supported_sample_rates`.
 - `POST /restore` — Accepts interleaved `float32` stereo PCM bytes, verifies `X-Musify-Model-Expected`, runs model-specific inference, and returns restored `float32` stereo PCM bytes with `X-Musify-Model-Used`.
+
+
+## Production security requirements
+
+Authentication is enabled by default and the server fails closed when
+`MUSIFY_API_TOKEN` is not configured. Set a high-entropy secret before starting
+the service:
+
+```bash
+export MUSIFY_API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+```
+
+Do not expose the service directly to the public internet without HTTPS and a
+reverse proxy that also enforces request-body limits. The application enforces
+a per-request PCM size limit while streaming the body, validates finite
+float32 samples in the range `[-1.0, 1.0]`, and returns generic inference
+errors to clients.
+
+For local development only, authentication can be bypassed by setting
+`MUSIFY_ALLOW_INSECURE_LOCAL=true`; this bypass is accepted only for loopback
+clients (`127.0.0.1`, `::1`, or `localhost`). Never enable this setting in a
+public deployment. The built-in rate limiter is process-local; multi-worker or
+multi-instance deployments should additionally use a shared rate limiter at
+the reverse proxy or gateway.
+
+Run server security tests with:
+
+```bash
+python -m pip install -r server/requirements-dev.txt
+pytest -q server/tests
+```
