@@ -105,6 +105,56 @@ class NeuralSoundEngineDspTest {
     }
 
     @Test
+    fun masterRackSurvivesSampleRateTransitionsWithFiniteStereoOutput() {
+        val rack = MusifyMasterRack()
+        val frame = doubleArrayOf(0.35, -0.27)
+        for (rate in listOf(48_000, 44_100, 96_000, 48_000)) {
+            rack.configure(rate)
+            rack.updateParams(
+                DspParams(
+                    enabled = true,
+                    preGainDb = 0f,
+                    bassAmount = 0f,
+                    bassCutoffHz = 82f,
+                    exciterAmount = 0f,
+                    exciterCutoffHz = 7800f,
+                    transientPunch = 0f,
+                    vocalFocus = 0f,
+                    width = 1f,
+                    bassMonoHz = 110f,
+                    ambience = 0f,
+                    compThresholdDb = -5f,
+                    compRatio = 1f,
+                    compAttackMs = 24f,
+                    compReleaseMs = 155f,
+                    compMakeupDb = 0f,
+                    aiIntensity = 0.8f,
+                    spatialMode = SpatialAudioMode.MUSIFY_AI
+                )
+            )
+            repeat(256) {
+                frame[0] = 0.35
+                frame[1] = -0.27
+                rack.processPreEq(frame)
+                rack.processPostEq(frame)
+                assertTrue(frame[0].isFinite())
+                assertTrue(frame[1].isFinite())
+                assertTrue(abs(frame[0]) <= 1.0 && abs(frame[1]) <= 1.0)
+            }
+        }
+    }
+
+    @Test
+    fun qualitySafetyValidatorContainsNonFiniteAndOversizedSamples() {
+        val validator = QualitySafetyValidator()
+        val frame = doubleArrayOf(Double.NaN, 4.0)
+        validator.validateAndProtect(frame)
+        assertEquals(0.0, frame[0], 0.0)
+        assertTrue(frame[1].isFinite())
+        assertTrue(abs(frame[1]) <= 1.0)
+    }
+
+    @Test
     fun neuralCoreReportsAdaptiveDspUntilLiveNeuralChunkIsActuallyBlended() {
         MusifyNeuralCore.registerModelRuntime(null)
         MusifyNeuralCore.updateOutputAndSummary("Phone Speaker", "Adaptive DSP Engine", isBypass = false)
