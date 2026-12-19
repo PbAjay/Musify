@@ -2,7 +2,10 @@ package com.ajayrajesh.musify.viewmodel
 
 import android.app.Application
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.util.Log
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -49,6 +52,7 @@ import com.ajayrajesh.musify.model.PlayerUiState
 import com.ajayrajesh.musify.model.Playlist
 import com.ajayrajesh.musify.model.RepeatModeState
 import com.ajayrajesh.musify.model.SearchArtistMix
+import com.ajayrajesh.musify.data.YouTubeMetadataNormalizer
 import com.ajayrajesh.musify.model.Song
 import com.ajayrajesh.musify.model.SpatialAudioMode
 import com.ajayrajesh.musify.model.TasteProfile
@@ -395,19 +399,21 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             lastErrorRetryTrackId = song.id
             errorRetryCountForTrack = 0
         }
-        if (errorRetryCountForTrack < 2) {
+        if (errorRetryCountForTrack < 3) {
             errorRetryCountForTrack++
             val attempt = errorRetryCountForTrack
+            Log.w("MusifyPlayback", "[song=${song.id}] playback error -> retry attempt $attempt/3 (mirrorRescue=${attempt >= 3})")
             val failedUrl = lastPlayedStreamUrl
             _playerState.update { it.copy(isLoadingStream = true) }
             playJob?.cancel()
             playJob = viewModelScope.launch {
                 try {
+                    if (attempt > 1) delay(500L * (attempt - 1)) // brief backoff so a network blip can recover
                     val resolved = ytRepo.extractFreshAudioStream(
                         song = song,
                         quality = getActiveStreamQuality(),
                         excludeUrl = failedUrl,
-                        forceMirrorRescue = (attempt >= 2)
+                        forceMirrorRescue = (attempt >= 3)
                     )
                     if (playRequestSeq.get() != reqToken || _playerState.value.currentSong?.id != song.id) {
                         return@launch
@@ -441,12 +447,28 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
      * video, unplayable mix item) is skipped instead of leaving the player stopped.
      * Capped so a fully broken queue or no network cannot skip forever.
      */
+    private fun isNetworkAvailable(): Boolean = try {
+        val cm = getApplication<Application>().getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+        caps != null &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    } catch (_: Exception) {
+        true // can't tell -> assume online so behaviour matches the old logic
+    }
+
     private fun skipAfterUnplayable(song: Song) {
+        // Offline / no route is not a bad track: don't burn through the queue, stay on this song.
+        if (song.localUri.isBlank() && !isNetworkAvailable()) {
+            _snackbarMessage.value = "No internet connection. Playback paused - tap play when you're back online."
+            return
+        }
         if (consecutiveUnplayableSkips >= 6) {
             consecutiveUnplayableSkips = 0
             return
         }
         consecutiveUnplayableSkips++
+        Log.w("MusifyPlayback", "[song=${song.id}] giving up -> auto-skip #$consecutiveUnplayableSkips")
         viewModelScope.launch {
             delay(350L)
             val state = _playerState.value
@@ -544,6 +566,9 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
         }
+
+        // Independent final admission gate: mixes, videos and podcasts never reach the AI ranker or the queue.
+        freshTracks.retainAll { YouTubeMetadataNormalizer.isQueueAdmissible(it) }
 
         return if (_aiUpcomingMode.value && _settings.value.personalAiEnabled) {
             tasteEngine.rankUpcomingCandidates(
@@ -1386,6 +1411,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                         val existingTail = st.queue.drop(idx + 1)
                         val combinedTail = (existingTail + freshBatch).distinctBy { it.id }
                             .filterNot { it.id == cur.id }
+                            .filter { YouTubeMetadataNormalizer.isQueueAdmissible(it) }
                         val finalTail = if (_aiUpcomingMode.value && _settings.value.personalAiEnabled) {
                             tasteEngine.rankUpcomingCandidates(
                                 candidates = combinedTail,
