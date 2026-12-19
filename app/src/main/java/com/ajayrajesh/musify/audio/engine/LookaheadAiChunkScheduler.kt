@@ -27,6 +27,8 @@ class LookaheadAiChunkScheduler(
     data class ChunkTicket(
         val sequenceId: Long,
         val epoch: Long,
+        val submittedAtNs: Long,
+        val deadlineNs: Long,
         val pcm: FloatArray
     )
 
@@ -54,6 +56,22 @@ class LookaheadAiChunkScheduler(
     var inferenceErrors: Long = 0L
         private set
 
+    /** Chunks whose inference completed after their playback budget expired. */
+    @Volatile
+    var missedDeadlines: Long = 0L
+        private set
+
+    @Volatile
+    var lastInferenceTimeUs: Long = 0L
+        private set
+
+    @Volatile
+    var maxInferenceTimeUs: Long = 0L
+        private set
+
+    @Volatile
+    private var chunkDeadlineNs: Long = 0L
+
     init {
         refillPool(defaultChunkFrames * 2)
     }
@@ -76,6 +94,9 @@ class LookaheadAiChunkScheduler(
             return
         }
         refillPool(chunkFloatSize)
+        val frames = (expectedFloatSize / 2).coerceAtLeast(1)
+        chunkDeadlineNs = ((frames.toDouble() / sampleRate.coerceAtLeast(ENGINE_MIN_SAMPLE_RATE)) * 1_000_000_000.0)
+            .toLong().coerceAtLeast(1_000_000L)
         running.set(true)
         workerJob = workerScope.launch {
             while (isActive && running.get()) {
@@ -89,10 +110,14 @@ class LookaheadAiChunkScheduler(
                     recycleChunk(ticket.pcm)
                     continue
                 }
+                val inferenceStartNs = System.nanoTime()
                 val ok = runCatching {
                     processor.processBlock(ticket.pcm, ticket.pcm.size / 2, sampleRate)
                     true
                 }.getOrDefault(false)
+                val inferenceUs = (System.nanoTime() - inferenceStartNs) / 1_000L
+                lastInferenceTimeUs = inferenceUs
+                if (inferenceUs > maxInferenceTimeUs) maxInferenceTimeUs = inferenceUs
 
                 if (!ok) {
                     inferenceErrors++
@@ -100,7 +125,7 @@ class LookaheadAiChunkScheduler(
                     continue
                 }
 
-                if (ticket.epoch == currentEpoch.get()) {
+                if (ticket.epoch == currentEpoch.get() && System.nanoTime() <= ticket.deadlineNs) {
                     enhancedChunksCompleted++
                     if (!outputQueue.offer(ticket)) {
                         val dropped = outputQueue.poll()
@@ -114,6 +139,7 @@ class LookaheadAiChunkScheduler(
                         }
                     }
                 } else {
+                    if (ticket.epoch == currentEpoch.get()) missedDeadlines++
                     droppedLateChunks++
                     recycleChunk(ticket.pcm)
                 }
@@ -145,9 +171,12 @@ class LookaheadAiChunkScheduler(
             return false
         }
         System.arraycopy(interleavedStereo, 0, owned, 0, expectedFloatSize)
+        val submittedAt = System.nanoTime()
         val ticket = ChunkTicket(
             sequenceId = nextSequence.incrementAndGet(),
             epoch = currentEpoch.get(),
+            submittedAtNs = submittedAt,
+            deadlineNs = submittedAt + chunkDeadlineNs,
             pcm = owned
         )
         val queued = inputQueue.offer(ticket)
@@ -167,7 +196,8 @@ class LookaheadAiChunkScheduler(
         val epoch = currentEpoch.get()
         while (true) {
             val ticket = outputQueue.poll() ?: return null
-            if (ticket.epoch == epoch) return ticket.pcm
+            if (ticket.epoch == epoch && System.nanoTime() <= ticket.deadlineNs) return ticket.pcm
+            if (ticket.epoch == epoch) missedDeadlines++
             droppedLateChunks++
             recycleChunk(ticket.pcm)
         }
