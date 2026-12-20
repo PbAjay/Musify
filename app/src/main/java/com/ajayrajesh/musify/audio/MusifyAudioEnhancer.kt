@@ -10,6 +10,9 @@ import com.ajayrajesh.musify.audio.engine.HardwareCalibration
 import com.ajayrajesh.musify.audio.engine.OutputFormatNegotiator
 import com.ajayrajesh.musify.audio.engine.OutputHardwareOptimizer
 import com.ajayrajesh.musify.audio.engine.OutputHardwareType
+import com.ajayrajesh.musify.audio.studio.AutoEqProfile
+import com.ajayrajesh.musify.audio.studio.AutoEqProfileCatalog
+import com.ajayrajesh.musify.audio.studio.CrossfeedLevel
 import com.ajayrajesh.musify.model.AudioQuality
 import com.ajayrajesh.musify.model.EnhancerLevel
 import com.ajayrajesh.musify.model.Song
@@ -166,6 +169,44 @@ object MusifyAudioEnhancer {
     }
 
     fun isLosslessQualityActive(): Boolean = activeQuality == AudioQuality.LOSSLESS_DAC
+
+    // --- Phase 2 Studio DSP Engine v2 public controls ---
+    fun setAutoEqProfile(profile: AutoEqProfile?) {
+        processor.setAutoEqProfile(profile)
+        pushDsp()
+    }
+
+    fun setAutoEqProfileById(profileId: String?) {
+        setAutoEqProfile(AutoEqProfileCatalog.findById(profileId))
+    }
+
+    fun activeAutoEqProfileName(): String? = processor.activeAutoEqProfileName
+
+    fun setHeadphoneCrossfeed(
+        level: CrossfeedLevel,
+        binauralVirtualMonitors: Boolean = false,
+        stereoWidth: Double = 1.0
+    ) {
+        processor.setHeadphoneCrossfeed(level, binauralVirtualMonitors, stereoWidth)
+        pushDsp()
+    }
+
+    fun activeCrossfeedLevel(): CrossfeedLevel = processor.activeCrossfeedLevel
+
+    fun setLookaheadLimiterEnabled(enabled: Boolean) {
+        processor.setLookaheadLimiterEnabled(enabled)
+    }
+
+    fun liveLimiterGainReductionDb(): Float = processor.liveLimiterGainReductionDb
+
+    fun pcmCrossfadeFadeIn(durationMs: Long = 2_500L) {
+        processor.pcmCrossfade.startFadeIn(durationMs)
+    }
+
+    fun pcmCrossfadeFadeOut(durationMs: Long = 2_500L) {
+        processor.pcmCrossfade.startFadeOut(durationMs)
+    }
+
 
     fun setNormalizeVolume(enabled: Boolean) {
         normalizeVolume = enabled
