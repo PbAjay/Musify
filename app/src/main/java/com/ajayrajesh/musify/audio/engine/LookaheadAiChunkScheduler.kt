@@ -196,8 +196,10 @@ class LookaheadAiChunkScheduler(
         val epoch = currentEpoch.get()
         while (true) {
             val ticket = outputQueue.poll() ?: return null
-            if (ticket.epoch == epoch && System.nanoTime() <= ticket.deadlineNs) return ticket.pcm
-            if (ticket.epoch == epoch) missedDeadlines++
+            // The deadline is enforced where inference COMPLETES (worker thread). Re-checking it here would
+            // discard finished chunks whenever the reader polls at ~one chunk-duration after submission,
+            // which is exactly the steady-state cadence.
+            if (ticket.epoch == epoch) return ticket.pcm
             droppedLateChunks++
             recycleChunk(ticket.pcm)
         }
