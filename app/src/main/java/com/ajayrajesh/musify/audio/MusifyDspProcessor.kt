@@ -132,7 +132,22 @@ class MusifyDspProcessor : BaseAudioProcessor() {
     var liveBassPulse: Float = 0f
         private set
 
+    @Volatile
+    var liveMidPulse: Float = 0f
+        private set
+
+    @Volatile
+    var liveTreblePulse: Float = 0f
+        private set
+
+    @Volatile
+    var liveBeatHit: Float = 0f
+        private set
+
     private var lowPassMeter = 0.0
+    private var midPassMeter = 0.0
+    private var bassSlowFloor = 0.0f
+    private var midSlowFloor = 0.0f
     private var smoothedDryRms: Double = 0.0
     private var smoothedWetRms: Double = 0.0
     private var abGainMatchLinear: Double = 1.0
@@ -252,6 +267,8 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         var sumSq = 0.0
         var drySumSq = 0.0
         var bassSq = 0.0
+        var midSq = 0.0
+        var trebleSq = 0.0
 
         for (i in 0 until frameCount) {
             var raw16L: Short = 0
@@ -316,8 +333,13 @@ class MusifyDspProcessor : BaseAudioProcessor() {
             drySumSq += dryMono * dryMono
             val mono = (outL + outR) * 0.5
             sumSq += mono * mono
-            lowPassMeter += (mono - lowPassMeter) * 0.035
+            lowPassMeter += (mono - lowPassMeter) * 0.032
+            midPassMeter += (mono - midPassMeter) * 0.24
+            val midSample = midPassMeter - lowPassMeter
+            val trebleSample = mono - midPassMeter
             bassSq += lowPassMeter * lowPassMeter
+            midSq += midSample * midSample
+            trebleSq += trebleSample * trebleSample
 
             when (outputEncoding) {
                 C.ENCODING_PCM_24BIT -> {
@@ -358,9 +380,22 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         }
 
         val rms = bufWetRms.toFloat().coerceIn(0f, 1f)
-        val bassRms = sqrt(bassSq / frameCount).toFloat().coerceIn(0f, 1f)
+        val bassNorm = (sqrt(bassSq / frameCount).toFloat() * 3.0f).coerceIn(0f, 1f)
+        val midNorm = (sqrt(midSq / frameCount).toFloat() * 3.2f).coerceIn(0f, 1f)
+        val trebleNorm = (sqrt(trebleSq / frameCount).toFloat() * 3.6f).coerceIn(0f, 1f)
+
         liveEnergy = liveEnergy * 0.65f + (rms * 2.2f).coerceIn(0f, 1f) * 0.35f
-        liveBassPulse = liveBassPulse * 0.60f + (bassRms * 2.8f).coerceIn(0f, 1f) * 0.40f
+        liveBassPulse = liveBassPulse * 0.56f + bassNorm * 0.44f
+        liveMidPulse = liveMidPulse * 0.60f + midNorm * 0.40f
+        liveTreblePulse = liveTreblePulse * 0.58f + trebleNorm * 0.42f
+
+        // Real-time beat-onset transient detector: spikes crisply on kicks & snares above moving floor
+        bassSlowFloor = if (bassSlowFloor == 0f) bassNorm else bassSlowFloor * 0.90f + bassNorm * 0.10f
+        midSlowFloor = if (midSlowFloor == 0f) midNorm else midSlowFloor * 0.90f + midNorm * 0.10f
+        val bassFlux = ((bassNorm - bassSlowFloor * 1.07f) * 3.8f).coerceIn(0f, 1f)
+        val midFlux = ((midNorm - midSlowFloor * 1.12f) * 1.5f).coerceIn(0f, 1f)
+        val onset = (bassFlux + midFlux * 0.45f).coerceIn(0f, 1f)
+        liveBeatHit = maxOf(onset, liveBeatHit * 0.72f).coerceIn(0f, 1f)
 
         out.flip()
         MusifyNeuralCore.recordBufferMetrics(System.nanoTime() - startNs, frameCount, sampleRate)
@@ -401,6 +436,13 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         rack.reset()
         liveEnergy = 0f
         liveBassPulse = 0f
+        liveMidPulse = 0f
+        liveTreblePulse = 0f
+        liveBeatHit = 0f
+        lowPassMeter = 0.0
+        midPassMeter = 0.0
+        bassSlowFloor = 0.0f
+        midSlowFloor = 0.0f
         smoothedDryRms = 0.0
         smoothedWetRms = 0.0
         abGainMatchLinear = 1.0
@@ -411,6 +453,13 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         wet = 0.0
         liveEnergy = 0f
         liveBassPulse = 0f
+        liveMidPulse = 0f
+        liveTreblePulse = 0f
+        liveBeatHit = 0f
+        lowPassMeter = 0.0
+        midPassMeter = 0.0
+        bassSlowFloor = 0.0f
+        midSlowFloor = 0.0f
         smoothedDryRms = 0.0
         smoothedWetRms = 0.0
         abGainMatchLinear = 1.0
