@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Musify</string>
+    <string name="shortcut_search">Search Music</string>
+    <string name="shortcut_library">Your Library</string>
+    <string name="shortcut_stats">Listening Stats</string>
 </resources>
