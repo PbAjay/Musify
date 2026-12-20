@@ -19,49 +19,23 @@
     <application
         android:name=".MusifyApp"
         android:allowBackup="false"
-        android:icon="@mipmap/ic_launcher_xmas"
+        android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
-        android:roundIcon="@mipmap/ic_launcher_xmas_round"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.Musify"
         android:usesCleartextTraffic="false">
 
-        <!-- MainActivity always stays enabled so notifications & deep links never break -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
-            android:theme="@style/Theme.Musify" />
-
-        <!-- Christmas 2026 Adaptive Launcher Icon (active through Dec 31 23:59) -->
-        <activity-alias
-            android:name=".MainActivityChristmas"
-            android:enabled="true"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher_xmas"
-            android:label="@string/app_name"
-            android:roundIcon="@mipmap/ic_launcher_xmas_round"
-            android:targetActivity=".MainActivity">
+            android:theme="@style/Theme.Musify">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity-alias>
-
-        <!-- Normal Musify Adaptive Launcher Icon (auto-enabled on Jan 1 00:00 or 1-click Remove) -->
-        <activity-alias
-            android:name=".MainActivityDefault"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher"
-            android:label="@string/app_name"
-            android:roundIcon="@mipmap/ic_launcher_round"
-            android:targetActivity=".MainActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
+        </activity>
 
         <service
             android:name=".player.MusifyPlaybackService"
