@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.ajayrajesh.musify.data.DataUsageTracker
+import com.ajayrajesh.musify.data.PlaylistExportFormat
 import com.ajayrajesh.musify.model.Playlist
 import com.ajayrajesh.musify.model.Song
 import com.ajayrajesh.musify.ui.components.SongThreeDotSheets
@@ -210,6 +211,10 @@ fun LibraryScreen(
                         Icon(Icons.Rounded.Add, contentDescription = "New Playlist", tint = Color.White, modifier = Modifier.size(28.dp))
                     }
                 }
+            } else if (subView == LibrarySubView.DOWNLOADS) {
+                IconButton(onClick = { vm.runDownloadHealthAuditAndRepair() }) {
+                    Icon(Icons.Rounded.VerifiedUser, contentDescription = "Check Download Health", tint = MusifyEmerald)
+                }
             } else if (subView == LibrarySubView.LOCAL_DEVICE) {
                 IconButton(onClick = { vm.scanLocalDeviceMusic() }) {
                     Icon(Icons.Rounded.Refresh, contentDescription = "Rescan Device", tint = MusifyEmerald)
@@ -236,6 +241,7 @@ fun LibraryScreen(
                     onDownloadAll = {
                         vm.downloadSongsBatch(likedSongs, vm.getActiveStreamQuality())
                     },
+                    onExportFormat = { fmt -> vm.exportPlaylistToFile("Liked_Songs", likedSongs, fmt) },
                     onPlaySong = { song ->
                         vm.playSong(song, likedSongs, contextLabel = "Liked Songs")
                         onOpenPlayer()
@@ -428,6 +434,7 @@ fun LibraryScreen(
                     onDownloadAll = {
                         vm.downloadSongsBatch(plSongs, vm.getActiveStreamQuality())
                     },
+                    onExportFormat = { fmt -> vm.exportPlaylistToFile(livePl?.name ?: "Playlist", plSongs, fmt) },
                     onPlaySong = { song ->
                         vm.playSong(song, plSongs, contextLabel = livePl?.name ?: "Playlist")
                         onOpenPlayer()
@@ -698,7 +705,7 @@ fun LibraryScreen(
             title = { Text("Import Playlist", color = Color.White, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Paste a public playlist URL, M3U8 text, CSV export, or 'Artist - Title' list.", color = MusifyTextMuted, fontSize = 12.sp)
+                    Text("Paste 1 URL, multiple bulk links, M3U8 text, CSV export, or 'Artist - Title' list.", color = MusifyTextMuted, fontSize = 12.sp)
                     OutlinedTextField(
                         value = importUrlText,
                         onValueChange = { importUrlText = it },
@@ -801,6 +808,7 @@ private fun PlaylistDetailView(
     isLikedCollection: Boolean,
     onPlayAll: () -> Unit,
     onDownloadAll: () -> Unit,
+    onExportFormat: ((PlaylistExportFormat) -> Unit)? = null,
     onPlaySong: (Song) -> Unit,
     onToggleLike: (Song) -> Unit,
     onMoreClick: (Song) -> Unit
@@ -865,6 +873,32 @@ private fun PlaylistDetailView(
                         Icon(Icons.Rounded.Download, contentDescription = null, tint = MusifyEmerald, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Download All (${songs.size})", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    if (onExportFormat != null) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MusifySurfaceElevated)
+                                    .clickable { onExportFormat(PlaylistExportFormat.M3U8) }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("Export M3U8", color = MusifyEmerald, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MusifySurfaceElevated)
+                                    .clickable { onExportFormat(PlaylistExportFormat.CSV) }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("Export CSV", color = MusifyVioletGlow, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                 }
             }
