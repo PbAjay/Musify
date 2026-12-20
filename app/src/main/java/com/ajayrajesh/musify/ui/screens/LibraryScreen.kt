@@ -650,19 +650,19 @@ fun LibraryScreen(
             title = { Text("Import Playlist", color = Color.White, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Paste any public music playlist link.", color = MusifyTextMuted, fontSize = 12.sp)
+                    Text("Paste a public playlist URL, M3U8 text, CSV export, or 'Artist - Title' list.", color = MusifyTextMuted, fontSize = 12.sp)
                     OutlinedTextField(
                         value = importUrlText,
                         onValueChange = { importUrlText = it },
-                        label = { Text("Playlist URL") },
-                        placeholder = { Text("Paste playlist link...") },
-                        singleLine = true
+                        label = { Text("URL / M3U8 / CSV") },
+                        placeholder = { Text("Paste link or tracks...") },
+                        maxLines = 5
                     )
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    vm.importPlaylistFromUrl(importUrlText)
+                    vm.importPlaylistFromTextOrUrl(importUrlText)
                     importUrlText = ""
                     showImportDialog = false
                 }) {
