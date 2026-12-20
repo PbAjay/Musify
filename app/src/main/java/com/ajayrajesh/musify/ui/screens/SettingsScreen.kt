@@ -1,4 +1,3 @@
-
 package com.ajayrajesh.musify.ui.screens
 
 import androidx.activity.compose.BackHandler
@@ -18,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -128,8 +128,8 @@ private fun SettingsRootList(
     onOpenPage: (SettingsPage) -> Unit,
     onSignOut: () -> Unit
 ) {
-    val settings by vm.settings.collectAsState()
-    val usage by vm.dataUsage.collectAsState()
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val usage by vm.dataUsage.collectAsStateWithLifecycle()
 
     Column(
         modifier = Modifier
@@ -223,7 +223,7 @@ private fun SettingsRootList(
 @Composable
 private fun SecurityVaultSettingsPage(vm: MusifyViewModel) {
     val context = LocalContext.current
-    val settings by vm.settings.collectAsState()
+    val settings by vm.settings.collectAsStateWithLifecycle()
     val vaultReady = remember { vm.isVaultHardwareEncrypted() }
     val hasPin = settings.vaultPinHash.isNotBlank()
 
@@ -553,15 +553,15 @@ private fun SettingsTopicRow(
 
 @Composable
 private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
-    val settings by vm.settings.collectAsState()
-    val playerState by vm.playerState.collectAsState()
-    val outputDevice by MusifyAudioEnhancer.activeOutputLabel.collectAsState()
-    val diag by com.ajayrajesh.musify.audio.core.MusifyNeuralCore.diagnostics.collectAsState()
-    val losslessCacheBytes by vm.losslessCacheBytes.collectAsState()
-    val losslessCacheCount by vm.losslessCacheCount.collectAsState()
-    val installedModel by vm.installedModelInfo.collectAsState()
-    val verifiedRemote by vm.verifiedRemoteServer.collectAsState()
-    val flacServer by vm.flacServerStatus.collectAsState()
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val playerState by vm.playerState.collectAsStateWithLifecycle()
+    val outputDevice by MusifyAudioEnhancer.activeOutputLabel.collectAsStateWithLifecycle()
+    val diag by com.ajayrajesh.musify.audio.core.MusifyNeuralCore.diagnostics.collectAsStateWithLifecycle()
+    val losslessCacheBytes by vm.losslessCacheBytes.collectAsStateWithLifecycle()
+    val losslessCacheCount by vm.losslessCacheCount.collectAsStateWithLifecycle()
+    val installedModel by vm.installedModelInfo.collectAsStateWithLifecycle()
+    val verifiedRemote by vm.verifiedRemoteServer.collectAsStateWithLifecycle()
+    val flacServer by vm.flacServerStatus.collectAsStateWithLifecycle()
     var remoteUrlInput by remember(settings.remoteNeuralServerUrl) { mutableStateOf(settings.remoteNeuralServerUrl) }
     var remoteTokenInput by remember(settings.remoteNeuralApiToken) { mutableStateOf(settings.remoteNeuralApiToken) }
     val modelFilePicker = rememberLauncherForActivityResult(
@@ -795,7 +795,7 @@ private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
             OutlinedTextField(
                 value = remoteTokenInput,
                 onValueChange = { remoteTokenInput = it },
-                label = { Text("Server API Bearer Token (optional)") },
+                label = { Text("Server API Bearer Token (required)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -963,7 +963,7 @@ private fun QualitySelectionCard(
 
 @Composable
 private fun PlaybackSettingsPage(vm: MusifyViewModel) {
-    val settings by vm.settings.collectAsState()
+    val settings by vm.settings.collectAsStateWithLifecycle()
 
     Column(
         modifier = Modifier
@@ -993,7 +993,7 @@ private fun PlaybackSettingsPage(vm: MusifyViewModel) {
                     fontWeight = FontWeight.Black
                 )
             }
-            Text("Smoothly fades out the ending track and fades into the next song.", color = MusifyTextMuted, fontSize = 12.sp)
+            Text("Overlaps the end of a song with the start of the next: the ending track fades out while the next one fades in.", color = MusifyTextMuted, fontSize = 12.sp)
             Slider(
                 value = settings.crossfadeSeconds.toFloat(),
                 onValueChange = { vm.updateSettings(crossfadeSeconds = it.toInt()) },
@@ -1037,8 +1037,8 @@ private fun PlaybackSettingsPage(vm: MusifyViewModel) {
 
 @Composable
 private fun DataUsageSettingsPage(vm: MusifyViewModel) {
-    val usage by vm.dataUsage.collectAsState()
-    val settings by vm.settings.collectAsState()
+    val usage by vm.dataUsage.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
     val totalNetwork = (usage.wifiBytes + usage.cellularBytes).coerceAtLeast(1L)
     val wifiRatio = (usage.wifiBytes.toFloat() / totalNetwork.toFloat()).coerceIn(0f, 1f)
     val resetDate = remember(usage.lastResetEpochMs) {
@@ -1144,7 +1144,7 @@ private fun DataStatTile(label: String, value: String, valueColor: Color, modifi
 
 @Composable
 private fun AiPrivacySettingsPage(vm: MusifyViewModel) {
-    val settings by vm.settings.collectAsState()
+    val settings by vm.settings.collectAsStateWithLifecycle()
 
     Column(
         modifier = Modifier
@@ -1193,8 +1193,8 @@ private fun AiPrivacySettingsPage(vm: MusifyViewModel) {
 
 @Composable
 private fun AccountSettingsPage(vm: MusifyViewModel) {
-    val user by vm.currentUser.collectAsState()
-    val settings by vm.settings.collectAsState()
+    val user by vm.currentUser.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
     var listenerName by remember(user?.displayName) { mutableStateOf(user?.displayName ?: settings.listenerName) }
     var dob by remember(user?.dob) { mutableStateOf(user?.dob.orEmpty()) }
     var avatarUri by remember(user?.avatarUri) { mutableStateOf(user?.avatarUri.orEmpty()) }
