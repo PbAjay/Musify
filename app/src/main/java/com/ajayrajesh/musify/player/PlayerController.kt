@@ -44,6 +44,7 @@ class PlayerController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var artworkJob: Job? = null
     private var autoPlayWatchdogJob: Job? = null
+    private var initialStallWatchdogJob: Job? = null
     private val artworkCache = LruCache<String, ByteArray>(12)
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
@@ -77,7 +78,9 @@ class PlayerController(
             if (activeId != null && currentTrackId != null && activeId != currentTrackId) return
             autoPlayPendingForTrack = null
             autoPlayWatchdogJob?.cancel()
-            onBufferingChanged(false)
+            initialStallWatchdogJob?.cancel()
+            // Do NOT clear loading spinner before onStreamError decides whether to retry —
+            // avoids the jarring spinner -> paused -> spinner flash during automatic retries!
             val detail = "${error.errorCodeName}: ${error.cause?.message ?: error.message.orEmpty()}"
             onStreamError(detail)
         }
@@ -86,6 +89,7 @@ class PlayerController(
             if (isPlaying) {
                 autoPlayPendingForTrack = null
                 autoPlayWatchdogJob?.cancel()
+                initialStallWatchdogJob?.cancel()
                 onBufferingChanged(false)
             }
             onPlaybackStateChanged(isPlaying, false)
@@ -98,17 +102,30 @@ class PlayerController(
             if (playbackState == Player.STATE_BUFFERING && (mc?.playWhenReady == true || autoPlayPendingForTrack != null)) {
                 onBufferingChanged(true)
             } else if (playbackState == Player.STATE_READY) {
-                onBufferingChanged(false)
                 if (mc != null && autoPlayPendingForTrack != null) {
-                    autoPlayPendingForTrack = null
-                    autoPlayWatchdogJob?.cancel()
                     if (!mc.isPlaying) {
                         mc.playWhenReady = true
                         mc.play()
+                        // Keep spinner briefly while play() IPC transitions to isPlaying=true
+                        // (autoPlayWatchdogJob + onIsPlayingChanged clear it immediately once playing)
+                    } else {
+                        autoPlayPendingForTrack = null
+                        autoPlayWatchdogJob?.cancel()
+                        initialStallWatchdogJob?.cancel()
+                        onBufferingChanged(false)
                     }
+                } else {
+                    onBufferingChanged(false)
                 }
-            } else if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
+            } else if (playbackState == Player.STATE_ENDED) {
+                initialStallWatchdogJob?.cancel()
                 onBufferingChanged(false)
+            } else if (playbackState == Player.STATE_IDLE) {
+                // Ignore asynchronous STATE_IDLE caused by prepareForTrackSwitch()'s stop/clearMediaItems
+                // while a new track is pending resolution!
+                if (!isSwitchingTrack && autoPlayPendingForTrack == null) {
+                    onBufferingChanged(false)
+                }
             }
 
             val isRealTrackEnd = playbackState == Player.STATE_ENDED &&
@@ -171,6 +188,8 @@ class PlayerController(
         }
         artworkJob?.cancel()
         autoPlayWatchdogJob?.cancel()
+        initialStallWatchdogJob?.cancel()
+        initialStallWatchdogJob?.cancel()
 
         isSwitchingTrack = true
         currentTrackId = song.id
@@ -188,16 +207,47 @@ class PlayerController(
         isSwitchingTrack = false
         MusifyPlaybackBridge.notifyMetadataChanged()
 
-        // Safety watchdog: if MediaSession/AudioFocus delayed initial play after STATE_READY, kick it once
+        // Safety watchdog #1: if MediaSession/AudioFocus delayed initial start after STATE_READY, kick cleanly
         val targetId = song.id
+        val isOnlineUrl = streamUrl.startsWith("http://", ignoreCase = true) ||
+            streamUrl.startsWith("https://", ignoreCase = true)
         autoPlayWatchdogJob = scope.launch {
-            delay(320L)
+            for (waitMs in longArrayOf(350L, 650L)) {
+                delay(waitMs)
+                val c = controller ?: return@launch
+                if (currentTrackId != targetId || autoPlayPendingForTrack != targetId) return@launch
+                if (c.isPlaying) {
+                    autoPlayPendingForTrack = null
+                    onBufferingChanged(false)
+                    return@launch
+                }
+                if (c.playbackState == Player.STATE_READY && c.playWhenReady) {
+                    c.playWhenReady = true
+                    c.play()
+                }
+            }
             val c = controller ?: return@launch
-            if (currentTrackId == targetId && autoPlayPendingForTrack == targetId && c.playbackState == Player.STATE_READY && !c.isPlaying &&
-                c.playWhenReady /* respect a pause the user pressed during the 320 ms window */) {
+            if (currentTrackId == targetId && c.playbackState == Player.STATE_READY && !c.isPlaying) {
                 autoPlayPendingForTrack = null
-                c.playWhenReady = true
-                c.play()
+                onBufferingChanged(false)
+            }
+        }
+
+        // Safety watchdog #2: if an online stream stalls at startPositionMs for 6.0s without playing
+        // (common on throttled YouTube CDN connections), escalate to fallback/retry automatically!
+        if (isOnlineUrl) {
+            initialStallWatchdogJob = scope.launch {
+                delay(6_000L)
+                val c = controller ?: return@launch
+                if (currentTrackId != targetId || !c.playWhenReady) return@launch
+                val stuckAtStart = !c.isPlaying &&
+                    (c.playbackState == Player.STATE_BUFFERING || c.playbackState == Player.STATE_IDLE ||
+                        (c.playbackState == Player.STATE_READY && c.currentPosition <= startPositionMs + 250L))
+                if (stuckAtStart) {
+                    autoPlayPendingForTrack = null
+                    autoPlayWatchdogJob?.cancel()
+                    onStreamError("BUFFERING_STALL_TIMEOUT: stream stalled at ${c.currentPosition}ms")
+                }
             }
         }
     }
@@ -308,6 +358,7 @@ class PlayerController(
         cancelCrossfadeTail()
         artworkJob?.cancel()
         autoPlayWatchdogJob?.cancel()
+        initialStallWatchdogJob?.cancel()
         isSwitchingTrack = true
         currentTrackId = newTrackId
         hasReportedEndedForTrack = false
@@ -337,6 +388,7 @@ class PlayerController(
         if (mc.isPlaying) {
             cancelCrossfadeTail()
             autoPlayPendingForTrack = null
+            initialStallWatchdogJob?.cancel()
             mc.pause()
         } else {
             if (mc.mediaItemCount == 0) return
@@ -362,6 +414,7 @@ class PlayerController(
     fun pause() {
         cancelCrossfadeTail()
         autoPlayPendingForTrack = null
+        initialStallWatchdogJob?.cancel()
         controller?.pause()
     }
 
