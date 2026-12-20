@@ -1,3 +1,5 @@
+import java.util.zip.ZipFile
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -146,7 +148,7 @@ tasks.register("auditApkSize") {
             return@doLast
         }
         for (apk in apks) {
-            val buckets = linkedMapOf(
+            val buckets = linkedMapOf<String, Long>(
                 "DEX (Code)" to 0L,
                 "Native Libs (.so)" to 0L,
                 "Resources (res/)" to 0L,
@@ -154,12 +156,12 @@ tasks.register("auditApkSize") {
                 "Other / Meta" to 0L
             )
             val largest = mutableListOf<Pair<String, Long>>()
-            java.util.zip.ZipFile(apk).use { zf ->
+            ZipFile(apk).use { zf ->
                 val entries = zf.entries()
                 while (entries.hasMoreElements()) {
                     val e = entries.nextElement()
                     if (e.isDirectory) continue
-                    val sz = if (e.compressedSize >= 0L) e.compressedSize else e.size
+                    val sz: Long = if (e.compressedSize >= 0L) e.compressedSize else e.size
                     largest.add(e.name to sz)
                     val key = when {
                         e.name.endsWith(".dex") -> "DEX (Code)"
