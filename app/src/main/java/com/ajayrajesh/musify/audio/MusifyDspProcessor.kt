@@ -22,6 +22,7 @@ import com.ajayrajesh.musify.audio.studio.LiveSpectrumAnalyzer
 import com.ajayrajesh.musify.audio.studio.MusifyLookaheadLimiter
 import com.ajayrajesh.musify.audio.studio.ParametricEqProcessor
 import com.ajayrajesh.musify.audio.studio.PcmCrossfadeController
+import com.ajayrajesh.musify.audio.studio.PedalboardStudioFxChain
 import com.ajayrajesh.musify.model.AudioQuality
 import com.ajayrajesh.musify.model.SpatialAudioMode
 import java.nio.ByteBuffer
@@ -167,6 +168,7 @@ class MusifyDspProcessor : BaseAudioProcessor() {
     private val autoEqProcessor = ParametricEqProcessor()
     private val lookaheadLimiter = MusifyLookaheadLimiter()
     val pcmCrossfade = PcmCrossfadeController()
+    val pedalboardFx = PedalboardStudioFxChain()
 
     // Pre-allocated mono analysis frame for consumer-gated Basic Pitch tracking (0% idle CPU)
     private val pitchFrameBuf = FloatArray(1024)
@@ -269,6 +271,7 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         autoEqProcessor.configure(sampleRate)
         lookaheadLimiter.configure(sampleRate)
         pcmCrossfade.configure(sampleRate)
+        pedalboardFx.configure(sampleRate)
 
         val pair = pendingParams.getAndSet(null)
         applyParams(pair?.first ?: active, pair?.second ?: OutputHardwareOptimizer.currentCalibration())
@@ -307,6 +310,7 @@ class MusifyDspProcessor : BaseAudioProcessor() {
             binauralCrossfeed.reset()
             autoEqProcessor.reset()
             lookaheadLimiter.reset()
+            pedalboardFx.reset()
             silenceAutoBypassActive = false
             silenceWatchdog.reset()
         }
@@ -359,7 +363,7 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         val rackEffectsActive = active.enabled &&
             active.spatialMode != SpatialAudioMode.OFF &&
             !MusifyNeuralCore.autoBypassActive
-        val studioEffectsActive = !autoEqProcessor.canBypass() || binauralCrossfeed.isActive()
+        val studioEffectsActive = !autoEqProcessor.canBypass() || binauralCrossfeed.isActive() || pedalboardFx.isAnyEffectActive()
         val anyActive = (rackEffectsActive || studioEffectsActive) && !silenceAutoBypassActive
         val spectrumConsumersActive = LiveSpectrumAnalyzer.hasConsumers
         val pitchConsumersActive = PitchPhaseBridge.hasConsumers
@@ -439,6 +443,9 @@ class MusifyDspProcessor : BaseAudioProcessor() {
                 }
                 if (!autoEqProcessor.canBypass()) {
                     autoEqProcessor.processFrame(frame)
+                }
+                if (pedalboardFx.isAnyEffectActive()) {
+                    pedalboardFx.processFrame(frame)
                 }
                 if (limiterActive) {
                     lookaheadLimiter.processFrame(frame)
@@ -526,6 +533,7 @@ class MusifyDspProcessor : BaseAudioProcessor() {
             binauralCrossfeed.reset()
             autoEqProcessor.reset()
             lookaheadLimiter.reset()
+            pedalboardFx.reset()
             wet = 0.0
             silenceAutoBypassActive = true
             silenceHealCount++
