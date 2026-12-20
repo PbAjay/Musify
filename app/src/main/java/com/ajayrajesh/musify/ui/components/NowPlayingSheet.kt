@@ -2369,8 +2369,18 @@ private fun UpNextQueueView(vm: MusifyViewModel, onSelect: () -> Unit, modifier:
                     Text(item.title, color = if (current) MusifyEmerald else Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(item.artist, color = MusifyTextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                if (idx > 0) {
+                    IconButton(onClick = { vm.moveQueueItem(idx, idx - 1) }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Move up", tint = Color.White.copy(alpha = 0.72f), modifier = Modifier.size(18.dp))
+                    }
+                }
+                if (idx < state.queue.lastIndex) {
+                    IconButton(onClick = { vm.moveQueueItem(idx, idx + 1) }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Move down", tint = Color.White.copy(alpha = 0.72f), modifier = Modifier.size(18.dp))
+                    }
+                }
                 if (!current) {
-                    IconButton(onClick = { vm.removeSongFromQueue(idx) }, modifier = Modifier.size(30.dp)) {
+                    IconButton(onClick = { vm.removeSongFromQueue(idx) }, modifier = Modifier.size(28.dp)) {
                         Icon(Icons.Rounded.Close, contentDescription = "Remove from queue", tint = MusifyTextMuted, modifier = Modifier.size(16.dp))
                     }
                 }
