@@ -48,6 +48,7 @@ import com.ajayrajesh.musify.model.LyricsData
 import com.ajayrajesh.musify.model.MixPreset
 import com.ajayrajesh.musify.model.OnboardingPreferences
 import com.ajayrajesh.musify.model.PastWeekSummary
+import com.ajayrajesh.musify.model.CrossfadeUiState
 import com.ajayrajesh.musify.model.PlayerUiState
 import com.ajayrajesh.musify.model.Playlist
 import com.ajayrajesh.musify.model.RepeatModeState
@@ -286,6 +287,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     @Volatile private var crossfadeTailPending: Boolean = false
     @Volatile private var crossfadeOutgoingDurMs: Long = 0L
     @Volatile private var crossfadeHandoffUntilMs: Long = 0L
+    @Volatile private var crossfadeOutgoingSong: Song? = null
     private val playRequestSeq = AtomicLong(0L)
     private var crossfadePrefetchedForId: String? = null
     private var activeTrackId: String? = null
@@ -454,7 +456,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 } catch (_: Exception) {
                 }
                 if (playRequestSeq.get() == reqToken && _playerState.value.currentSong?.id == song.id) {
-                    _playerState.update { it.copy(isLoadingStream = false, isPlaying = false) }
+                    _playerState.update { it.copy(isLoadingStream = false, isPlaying = false, crossfade = CrossfadeUiState()) }
                     _snackbarMessage.value = "Couldn't stream '${song.title}' right now. Try another track."
                     skipAfterUnplayable(song)
                 }
@@ -1243,6 +1245,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         val outgoingUrl = lastPlayedStreamUrl?.takeIf { it.isNotBlank() } ?: return
         crossfadeOutJob?.cancel()
         crossfadeOutJob = null
+        crossfadeOutgoingSong = _playerState.value.currentSong
         crossfadeOutgoingDurMs = durMs
         crossfadeTailPending = true
         crossfadeHandoffUntilMs = android.os.SystemClock.elapsedRealtime() + 15_000L
@@ -1297,29 +1300,64 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         fadeInJob?.cancel()
         if (!isAutoCrossfade || cfSec <= 0) {
             crossfadeHandoffUntilMs = 0L
+            crossfadeOutgoingSong = null
+            if (_playerState.value.crossfade.isActive) {
+                _playerState.update { it.copy(crossfade = CrossfadeUiState()) }
+            }
             playerController.setVolume(1f)
             return
         }
+        val outgoingSnapshot = crossfadeOutgoingSong
+        val totalFadeMs = (cfSec * 1000L).coerceIn(800L, 10_000L)
         fadeInJob = viewModelScope.launch {
-            // Wait briefly for the incoming track to start producing audio before ramping up
-            var waited = 0
-            while (waited < 25 && !playerController.isPlaying()) {
-                delay(60L)
-                waited++
+            try {
+                // Wait briefly for the incoming track to start producing audio before ramping up
+                var waited = 0
+                while (waited < 25 && !playerController.isPlaying()) {
+                    delay(60L)
+                    waited++
+                }
+                val incomingNow = _playerState.value.currentSong
+                if (outgoingSnapshot != null && incomingNow != null && outgoingSnapshot.id != incomingNow.id) {
+                    _playerState.update {
+                        it.copy(
+                            crossfade = CrossfadeUiState(
+                                isActive = true,
+                                outgoingSong = outgoingSnapshot,
+                                incomingSong = incomingNow,
+                                progress = 0.02f,
+                                durationMs = totalFadeMs
+                            )
+                        )
+                    }
+                }
+                val steps = (totalFadeMs / 60L).toInt().coerceIn(14, 160)
+                val stepDelay = totalFadeMs / steps
+                for (s in 1..steps) {
+                    if (trackId != null && _playerState.value.currentSong?.id != trackId) return@launch
+                    val frac = s.toFloat() / steps.toFloat()
+                    // Equal-power fade-in (pairs with the tail player's cosine fade-out)
+                    val vol = kotlin.math.sin(frac * Math.PI / 2.0).toFloat().coerceIn(0.05f, 1f)
+                    playerController.setVolume(vol)
+                    if (outgoingSnapshot != null) {
+                        _playerState.update { st ->
+                            if (st.crossfade.isActive) {
+                                st.copy(crossfade = st.crossfade.copy(progress = frac))
+                            } else st
+                        }
+                    }
+                    delay(stepDelay)
+                }
+                playerController.setVolume(1f)
+            } finally {
+                crossfadeHandoffUntilMs = 0L
+                crossfadeOutgoingSong = null
+                _playerState.update { st ->
+                    if (st.crossfade.isActive && (trackId == null || st.currentSong?.id == trackId)) {
+                        st.copy(crossfade = CrossfadeUiState())
+                    } else st
+                }
             }
-            val totalFadeMs = (cfSec * 1000L).coerceIn(800L, 10_000L)
-            val steps = (totalFadeMs / 80L).toInt().coerceIn(10, 120)
-            val stepDelay = totalFadeMs / steps
-            for (s in 1..steps) {
-                if (trackId != null && _playerState.value.currentSong?.id != trackId) return@launch
-                val frac = s.toFloat() / steps.toFloat()
-                // Equal-power fade-in (pairs with the tail player's cosine fade-out)
-                val vol = kotlin.math.sin(frac * Math.PI / 2.0).toFloat().coerceIn(0.05f, 1f)
-                playerController.setVolume(vol)
-                delay(stepDelay)
-            }
-            playerController.setVolume(1f)
-            crossfadeHandoffUntilMs = 0L
         }
     }
 
@@ -1960,6 +1998,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         if (!isAutoCrossfade) {
             crossfadeTailPending = false
             crossfadeHandoffUntilMs = 0L
+            crossfadeOutgoingSong = null
             // Immediately stop & clear old MediaItem so tapping Play while loading can NEVER resume the old song!
             playerController.prepareForTrackSwitch(song.id)
         }
@@ -1982,6 +2021,22 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         accumulatedActiveMs = 0L
         lastTickSampleMs = trackWallStartMs
 
+        val nextCrossfadeUi = if (
+            isAutoCrossfade &&
+            _settings.value.crossfadeSeconds > 0 &&
+            crossfadeOutgoingSong != null &&
+            crossfadeOutgoingSong?.id != song.id
+        ) {
+            CrossfadeUiState(
+                isActive = true,
+                outgoingSong = crossfadeOutgoingSong,
+                incomingSong = song,
+                progress = 0f,
+                durationMs = (_settings.value.crossfadeSeconds * 1000L).coerceIn(800L, 10_000L)
+            )
+        } else {
+            CrossfadeUiState()
+        }
         _playerState.update {
             it.copy(
                 currentSong = song,
@@ -1991,7 +2046,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 isLoadingStream = true,
                 positionMs = 0L,
                 durationMs = song.durationSec * 1000L,
-                currentCredits = null
+                currentCredits = null,
+                crossfade = nextCrossfadeUi
             )
         }
         MusifyPlaybackBridge.syncNotificationState(
