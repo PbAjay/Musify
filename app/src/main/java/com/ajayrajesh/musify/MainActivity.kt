@@ -12,9 +12,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -466,7 +469,17 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
             )
         }
 
-        if (showNowPlaying && playerState.currentSong != null) {
+        AnimatedVisibility(
+            visible = showNowPlaying && playerState.currentSong != null,
+            enter = slideInVertically(
+                initialOffsetY = { it / 3 },
+                animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
+            ) + fadeIn(animationSpec = tween(durationMillis = 240)),
+            exit = slideOutVertically(
+                targetOffsetY = { it / 3 },
+                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
+            ) + fadeOut(animationSpec = tween(durationMillis = 200))
+        ) {
             NowPlayingSheet(
                 vm = vm,
                 onDismiss = { showNowPlaying = false },
