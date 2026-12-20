@@ -258,3 +258,7 @@ files are generated and committed, install Gradle 8.10.2 locally and use the
 with Gradle 8.10.2 installed, run `gradle wrapper --gradle-version 8.10.2
 --distribution-type bin` from the repository root, then commit `gradlew`,
 `gradlew.bat`, and `gradle/wrapper/gradle-wrapper.jar`.
+
+### Phase 5 — UI lifecycle and search stability
+
+Compose screens now collect StateFlows with lifecycle-aware collection. Search suggestion rules are isolated in a small pure Kotlin policy with regression tests, and stale or failed provider responses no longer overwrite suggestions for the current query. See `PHASE5_CHANGE_REPORT.md` for scope and verification limits.
