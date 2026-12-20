@@ -108,8 +108,9 @@ class PedalboardStudioFxChain {
             val rel = 1.0 - exp(-1.0 / (0.180 * sampleRate))
             nightEnv += (peak - nightEnv) * if (peak > nightEnv) atk else rel
             val ceiling = 0.42
-            val gain = if (nightEnv > ceiling) {
-                (ceiling + (nightEnv - ceiling) * 0.25) / nightEnv.coerceAtLeast(1e-9)
+            val level = maxOf(nightEnv, peak)
+            val gain = if (level > ceiling) {
+                (ceiling + (level - ceiling) * 0.25) / level.coerceAtLeast(1e-9)
             } else {
                 0.85
             }
