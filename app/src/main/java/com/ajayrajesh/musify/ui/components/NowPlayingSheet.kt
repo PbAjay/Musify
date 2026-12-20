@@ -48,7 +48,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -92,7 +94,9 @@ import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.sin
+import kotlin.math.tanh
 
 private enum class NowPlayingModal {
     NONE, MENU, QUEUE, CREDITS, TIMER, PLAYLIST_PICKER, DAC_DSP, DOWNLOAD_QUALITY, RECONSTRUCT_FLAC
@@ -689,13 +693,15 @@ fun NowPlayingSheet(
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(4.dp))
 
-            // Sleek Gradient Seekbar with Non-Repeating Shimmer Flow
+            // Playing Wave Seekbar with Smooth Non-Repeating 4-Layer Wave Flow + Gradient Track
             AuroraGradientSeekBar(
                 progress = progress,
                 isPlaying = isActivelyPlaying,
+                accentColor = lerp(MusifyAccent, themeAccent, 0.42f),
                 flowTimeProvider = { flowTimeState.doubleValue },
+                bassProvider = { bassPulseState.floatValue },
                 isScrubbing = scrubbing,
                 onScrub = { frac ->
                     scrubbing = true
@@ -708,7 +714,7 @@ fun NowPlayingSheet(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(28.dp)
+                    .height(46.dp)
             )
 
             // Timestamps + Center Active Sound/FX/Sleep Pill
@@ -1569,24 +1575,165 @@ private fun CrossfadeCurveMiniIndicator(
     }
 }
 
+private class WaveBump(
+    val center: Float,
+    val wander: Float,
+    val wanderSpeed: Float,
+    val sigmaDp: Float,
+    val amp: Float,
+    val pulse: Float,
+    val pulseSpeed: Float,
+    val phase: Float
+)
+
+private class WaveLayerSpec(val bumps: List<WaveBump>)
+private const val WaveFlowSpeed = 1.15f
+
+private val WaveLayers = listOf(
+    WaveLayerSpec(
+        listOf(
+            WaveBump(center = 0.34f, wander = 0.10f, wanderSpeed = 1.9f, sigmaDp = 24f, amp = 0.70f, pulse = 0.25f, pulseSpeed = 3.1f, phase = 0.5f),
+            WaveBump(center = 0.70f, wander = 0.08f, wanderSpeed = 2.3f, sigmaDp = 20f, amp = 0.55f, pulse = 0.25f, pulseSpeed = 3.7f, phase = 2.0f)
+        )
+    ),
+    WaveLayerSpec(
+        listOf(
+            WaveBump(center = 0.50f, wander = 0.18f, wanderSpeed = 2.9f, sigmaDp = 28f, amp = 0.81f, pulse = 0.235f, pulseSpeed = 4.5f, phase = 0.0f),
+            WaveBump(center = 0.22f, wander = 0.08f, wanderSpeed = 2.1f, sigmaDp = 14f, amp = 0.38f, pulse = 0.35f, pulseSpeed = 4.1f, phase = 1.2f),
+            WaveBump(center = 0.82f, wander = 0.06f, wanderSpeed = 2.5f, sigmaDp = 14f, amp = 0.34f, pulse = 0.35f, pulseSpeed = 3.4f, phase = 4.0f)
+        )
+    ),
+    WaveLayerSpec(
+        listOf(
+            WaveBump(center = 0.50f, wander = 0.22f, wanderSpeed = 3.3f, sigmaDp = 20f, amp = 0.55f, pulse = 0.30f, pulseSpeed = 3.9f, phase = 2.2f),
+            WaveBump(center = 0.28f, wander = 0.10f, wanderSpeed = 2.6f, sigmaDp = 14f, amp = 0.40f, pulse = 0.30f, pulseSpeed = 4.6f, phase = 0.7f)
+        )
+    ),
+    WaveLayerSpec(
+        listOf(
+            WaveBump(center = 0.48f, wander = 0.20f, wanderSpeed = 3.6f, sigmaDp = 17f, amp = 0.62f, pulse = 0.30f, pulseSpeed = 4.4f, phase = 3.3f),
+            WaveBump(center = 0.72f, wander = 0.10f, wanderSpeed = 2.8f, sigmaDp = 13f, amp = 0.42f, pulse = 0.30f, pulseSpeed = 5.0f, phase = 5.1f)
+        )
+    )
+)
+
+private class WavePalette(
+    val shadow: Color,
+    val deep: Color,
+    val light: Color,
+    val glow: Color,
+    val line: Color
+)
+
+private fun tone(base: Color, hueShift: Float, sat: Float, value: Float): Color {
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(base.toArgb(), hsv)
+    hsv[0] = (hsv[0] + hueShift + 360f) % 360f
+    hsv[1] = sat.coerceIn(0f, 1f)
+    hsv[2] = value.coerceIn(0f, 1f)
+    return Color(android.graphics.Color.HSVToColor(hsv))
+}
+
+private fun buildWavePalette(accent: Color): WavePalette = WavePalette(
+    shadow = tone(accent, -6f, 0.90f, 0.52f).copy(alpha = 0.94f),
+    deep = tone(accent, 0f, 0.85f, 1.00f).copy(alpha = 0.94f),
+    light = lerp(tone(accent, 0f, 0.40f, 1.00f), Color.White, 0.58f).copy(alpha = 0.84f),
+    glow = tone(accent, 26f, 0.78f, 1.00f).copy(alpha = 0.84f),
+    line = tone(accent, 0f, 0.85f, 1.00f)
+)
+
+private fun smoothStep(x: Float): Float {
+    val c = x.coerceIn(0f, 1f)
+    return c * c * (3f - 2f * c)
+}
+
+private fun DrawScope.drawWaveLayer(
+    path: Path,
+    layer: WaveLayerSpec,
+    color: Color,
+    time: Float,
+    trackStart: Float,
+    thumbX: Float,
+    baseY: Float,
+    maxHeight: Float
+) {
+    val dp = 1.dp.toPx()
+    val playedWidth = thumbX - trackStart
+    if (playedWidth < 4f * dp || maxHeight < 0.5f) return
+    val widthDp = playedWidth / dp
+    val t = time * WaveFlowSpeed
+
+    val growIn = smoothStep((widthDp - 10f) / 90f)
+    val leftFade = 12f * dp
+    val rightFade = 16f * dp
+    val steps = (playedWidth / (2f * dp)).toInt().coerceIn(8, 320)
+
+    val n = layer.bumps.size
+    val centers = FloatArray(n)
+    val sigmas = FloatArray(n)
+    val amps = FloatArray(n)
+    for (i in 0 until n) {
+        val b = layer.bumps[i]
+        val c = (b.center + b.wander * sin(t * b.wanderSpeed + b.phase)).coerceIn(0.08f, 0.92f)
+        centers[i] = playedWidth * c
+        sigmas[i] = b.sigmaDp * dp
+        amps[i] = b.amp * (1f + b.pulse * sin(t * b.pulseSpeed + b.phase * 1.7f))
+    }
+
+    path.rewind()
+    path.moveTo(trackStart, baseY)
+    for (i in 0..steps) {
+        val dist = playedWidth * (i.toFloat() / steps.toFloat())
+        var raw = 0f
+        for (k in 0 until n) {
+            val d = dist - centers[k]
+            raw += amps[k] * exp(-(d * d) / (2f * sigmas[k] * sigmas[k]))
+        }
+        val shaped = if (raw < 0.8f) raw else 0.8f + 0.2f * tanh((raw - 0.8f) / 0.2f)
+        val envelope = smoothStep(dist / leftFade) * smoothStep((playedWidth - dist) / rightFade)
+        path.lineTo(trackStart + dist, baseY - shaped * envelope * growIn * maxHeight)
+    }
+    path.lineTo(thumbX, baseY)
+    path.close()
+
+    drawPath(
+        path = path,
+        brush = Brush.verticalGradient(
+            colors = listOf(color, color.copy(alpha = color.alpha * 0.85f)),
+            startY = baseY - maxHeight,
+            endY = baseY
+        )
+    )
+}
+
 /**
- * Sleek, Precision Obsidian-Violet Gradient Seekbar with subtle non-repeating shimmer glint.
+ * Playing Wave Seekbar with Smooth, Non-Repeating 4-Layer Organic Waves + Obsidian-Violet Gradient Track.
+ * Driven by the continuous monotonic [flowTimeProvider] (zero 1.9s loop snaps, zero recompositions).
  */
 @Composable
 private fun AuroraGradientSeekBar(
     progress: Float,
     isPlaying: Boolean,
+    accentColor: Color,
     flowTimeProvider: () -> Double,
+    bassProvider: () -> Float,
     isScrubbing: Boolean,
     onScrub: (Float) -> Unit,
     onScrubFinished: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val activeAmp by animateFloatAsState(
+        targetValue = if (isPlaying) 1f else 0f,
+        animationSpec = tween(durationMillis = 380),
+        label = "waveAmplitude"
+    )
     val thumbScale by animateFloatAsState(
         targetValue = if (isScrubbing) 1.28f else 1.0f,
         animationSpec = spring(dampingRatio = 0.65f, stiffness = 500f),
         label = "seekThumbScale"
     )
+    val palette = remember(accentColor) { buildWavePalette(accentColor) }
+    val wavePath = remember { Path() }
     var lastDragFraction by remember { mutableFloatStateOf(progress) }
     val latestOnScrub by rememberUpdatedState(onScrub)
     val latestOnFinished by rememberUpdatedState(onScrubFinished)
@@ -1595,7 +1742,7 @@ private fun AuroraGradientSeekBar(
         modifier = modifier
             .pointerInput(Unit) {
                 detectTapGestures { offset ->
-                    val pad = 8.dp.toPx()
+                    val pad = 10.dp.toPx()
                     val usable = (size.width - pad * 2f).coerceAtLeast(1f)
                     val frac = ((offset.x - pad) / usable).coerceIn(0f, 1f)
                     latestOnFinished(frac)
@@ -1604,7 +1751,7 @@ private fun AuroraGradientSeekBar(
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
-                        val pad = 8.dp.toPx()
+                        val pad = 10.dp.toPx()
                         val usable = (size.width - pad * 2f).coerceAtLeast(1f)
                         val frac = ((offset.x - pad) / usable).coerceIn(0f, 1f)
                         lastDragFraction = frac
@@ -1614,7 +1761,7 @@ private fun AuroraGradientSeekBar(
                     onDragCancel = { latestOnFinished(lastDragFraction) },
                     onHorizontalDrag = { change, _ ->
                         change.consume()
-                        val pad = 8.dp.toPx()
+                        val pad = 10.dp.toPx()
                         val usable = (size.width - pad * 2f).coerceAtLeast(1f)
                         val frac = ((change.position.x - pad) / usable).coerceIn(0f, 1f)
                         lastDragFraction = frac
@@ -1623,75 +1770,77 @@ private fun AuroraGradientSeekBar(
                 )
             }
     ) {
-        val pad = 8.dp.toPx()
+        val pad = 10.dp.toPx()
         val trackStart = pad
         val trackEnd = (size.width - pad).coerceAtLeast(trackStart + 1f)
         val trackWidth = trackEnd - trackStart
-        val centerY = size.height / 2f
+        // Anchor baseline slightly below vertical center so 15dp wave crests rise cleanly above the bar
+        val baseY = size.height * 0.64f
         val clampedProgress = progress.coerceIn(0f, 1f)
         val thumbX = trackStart + trackWidth * clampedProgress
-        val strokePx = 3.6.dp.toPx()
+        val strokePx = 3.8.dp.toPx()
+        val bassBoost = 1f + bassProvider() * 0.22f
+        val maxWaveHeight = 15.dp.toPx() * activeAmp * bassBoost
 
         // Inactive track
         drawLine(
-            color = Color.White.copy(alpha = 0.20f),
-            start = Offset(trackStart, centerY),
-            end = Offset(trackEnd, centerY),
+            color = Color.White.copy(alpha = 0.22f),
+            start = Offset(trackStart, baseY),
+            end = Offset(trackEnd, baseY),
             strokeWidth = strokePx,
             cap = StrokeCap.Round
         )
 
-        // Active gradient track (Neon Violet -> Magenta -> Electric Glow)
-        if (thumbX - trackStart > 1.5f) {
+        val playedWidth = (thumbX - trackStart).coerceAtLeast(0f)
+        if (playedWidth > 2f) {
+            val waveTime = flowTimeProvider().toFloat()
+            if (maxWaveHeight > 0.4f) {
+                val layerColors = arrayOf(palette.shadow, palette.deep, palette.glow, palette.light)
+                for (i in WaveLayers.indices) {
+                    drawWaveLayer(
+                        path = wavePath,
+                        layer = WaveLayers[i],
+                        color = layerColors[i],
+                        time = waveTime,
+                        trackStart = trackStart,
+                        thumbX = thumbX,
+                        baseY = baseY,
+                        maxHeight = maxWaveHeight
+                    )
+                }
+            }
+
+            // Played neon gradient baseline
             drawLine(
                 brush = Brush.horizontalGradient(
-                    colors = listOf(MusifyAccent, MusifyVioletGlow, MusifyMagenta),
+                    colors = listOf(MusifyAccent, palette.line, MusifyMagenta),
                     startX = trackStart,
                     endX = thumbX
                 ),
-                start = Offset(trackStart, centerY),
-                end = Offset(thumbX, centerY),
+                start = Offset(trackStart, baseY),
+                end = Offset(thumbX, baseY),
                 strokeWidth = strokePx,
                 cap = StrokeCap.Round
             )
-
-            // Subtle organic non-repeating light glint drifting along the played track
-            if (isPlaying) {
-                val ft = flowTimeProvider()
-                val glintFrac = (0.5f + 0.42f * sin(ft * 0.67).toFloat() * cos(ft * 0.41).toFloat()).coerceIn(0.06f, 0.94f)
-                val glintX = trackStart + (thumbX - trackStart) * glintFrac
-                val glintRadius = 18.dp.toPx()
-                drawLine(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.55f), Color.Transparent),
-                        startX = (glintX - glintRadius).coerceAtLeast(trackStart),
-                        endX = (glintX + glintRadius).coerceAtMost(thumbX)
-                    ),
-                    start = Offset((glintX - glintRadius).coerceAtLeast(trackStart), centerY),
-                    end = Offset((glintX + glintRadius).coerceAtMost(thumbX), centerY),
-                    strokeWidth = strokePx,
-                    cap = StrokeCap.Round
-                )
-            }
         }
 
-        // Crisp glowing thumb matching Musify obsidian-violet mockup
-        val thumbRadius = 6.5.dp.toPx() * thumbScale
+        // Crisp glowing thumb matching Musify obsidian-violet aesthetic
+        val thumbRadius = 6.8.dp.toPx() * thumbScale
         drawCircle(
-            color = MusifyVioletGlow.copy(alpha = if (isScrubbing) 0.46f else 0.30f),
-            radius = thumbRadius + 4.5.dp.toPx(),
-            center = Offset(thumbX, centerY)
+            color = accentColor.copy(alpha = if (isScrubbing) 0.48f else 0.34f),
+            radius = thumbRadius + 4.dp.toPx(),
+            center = Offset(thumbX, baseY)
         )
         drawCircle(
-            color = MusifyAccent,
+            color = accentColor,
             radius = thumbRadius,
-            center = Offset(thumbX, centerY)
+            center = Offset(thumbX, baseY)
         )
         drawCircle(
             color = Color.White,
             radius = thumbRadius,
-            center = Offset(thumbX, centerY),
-            style = Stroke(width = 2.2.dp.toPx())
+            center = Offset(thumbX, baseY),
+            style = Stroke(width = 2.3.dp.toPx())
         )
     }
 }
