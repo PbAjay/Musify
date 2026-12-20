@@ -46,7 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -93,14 +93,14 @@ fun LibraryScreen(
     onOpenPlayer: () -> Unit,
     onOpenStats: () -> Unit
 ) {
-    val likedSongs by vm.likedSongs.collectAsState()
-    val downloadedTracks by vm.downloadedTracks.collectAsState()
-    val localSongs by vm.localDeviceSongs.collectAsState()
-    val isScanningLocal by vm.isScanningLocalMusic.collectAsState()
-    val isImporting by vm.isImportingPlaylist.collectAsState()
-    val playlists by vm.playlists.collectAsState()
-    val history by vm.history.collectAsState()
-    val tasteProfile by vm.tasteProfile.collectAsState()
+    val likedSongs by vm.likedSongs.collectAsStateWithLifecycle()
+    val downloadedTracks by vm.downloadedTracks.collectAsStateWithLifecycle()
+    val localSongs by vm.localDeviceSongs.collectAsStateWithLifecycle()
+    val isScanningLocal by vm.isScanningLocalMusic.collectAsStateWithLifecycle()
+    val isImporting by vm.isImportingPlaylist.collectAsStateWithLifecycle()
+    val playlists by vm.playlists.collectAsStateWithLifecycle()
+    val history by vm.history.collectAsStateWithLifecycle()
+    val tasteProfile by vm.tasteProfile.collectAsStateWithLifecycle()
 
     var subView by remember { mutableStateOf(LibrarySubView.ROOT) }
     var openedPlaylist by remember { mutableStateOf<Playlist?>(null) }
