@@ -2,6 +2,7 @@ package com.ajayrajesh.musify
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -78,7 +79,9 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ajayrajesh.musify.ui.components.MiniPlayer
+import com.ajayrajesh.musify.ui.components.MusifyCommandPalette
 import com.ajayrajesh.musify.ui.components.NowPlayingSheet
+import com.ajayrajesh.musify.widget.MusifyWidgetStateStore
 import com.ajayrajesh.musify.ui.components.SplashScreen
 import com.ajayrajesh.musify.ui.components.VaultLockOverlay
 import com.ajayrajesh.musify.ui.screens.ArtistProfileScreen
@@ -104,6 +107,8 @@ import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
 
+    private val pendingLaunchAction = mutableStateOf<String?>(null)
+
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
@@ -112,12 +117,22 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         requestNotificationPermissionIfNeeded()
+        pendingLaunchAction.value = intent?.action
 
         setContent {
             MusifyTheme {
-                MusifyRootApp()
+                MusifyRootApp(
+                    launchAction = pendingLaunchAction.value,
+                    onConsumeLaunchAction = { pendingLaunchAction.value = null }
+                )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pendingLaunchAction.value = intent.action
     }
 
     private fun requestNotificationPermissionIfNeeded() {
@@ -136,7 +151,11 @@ class MainActivity : ComponentActivity() {
 private data class NavTab(val label: String, val icon: ImageVector)
 
 @Composable
-fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
+fun MusifyRootApp(
+    vm: MusifyViewModel = viewModel(),
+    launchAction: String? = null,
+    onConsumeLaunchAction: () -> Unit = {}
+) {
     val context = LocalContext.current
     var showSplash by remember { mutableStateOf(true) }
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -144,6 +163,36 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
     var showListeningStats by remember { mutableStateOf(false) }
     var showMiniSettings by remember { mutableStateOf(false) }
     var showDevNotifs by remember { mutableStateOf(false) }
+    var showCommandPalette by remember { mutableStateOf(false) }
+
+    LaunchedEffect(launchAction) {
+        when (launchAction) {
+            "com.ajayrajesh.musify.ACTION_OPEN_SEARCH" -> {
+                selectedTab = 1
+                showMiniSettings = false
+                showListeningStats = false
+                onConsumeLaunchAction()
+            }
+            "com.ajayrajesh.musify.ACTION_OPEN_LIBRARY" -> {
+                selectedTab = 2
+                showMiniSettings = false
+                showListeningStats = false
+                onConsumeLaunchAction()
+            }
+            "com.ajayrajesh.musify.ACTION_OPEN_STATS" -> {
+                showListeningStats = true
+                onConsumeLaunchAction()
+            }
+            MusifyWidgetStateStore.ACTION_OPEN_NOW_PLAYING -> {
+                showNowPlaying = true
+                onConsumeLaunchAction()
+            }
+            MusifyWidgetStateStore.ACTION_OPEN_RECOGNIZER -> {
+                showCommandPalette = true
+                onConsumeLaunchAction()
+            }
+        }
+    }
     val currentUser by vm.currentUser.collectAsStateWithLifecycle()
     val savedAccountCount by vm.savedAccountCount.collectAsStateWithLifecycle()
     val devNotifs by vm.devNotifications.collectAsStateWithLifecycle()
@@ -215,7 +264,7 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
     }
 
 
-    val canHandleSystemBack = showDevNotifs ||
+    val canHandleSystemBack = showCommandPalette || showDevNotifs ||
         (showNowPlaying && playerState.currentSong != null) ||
         openedArtistProfile != null ||
         showListeningStats ||
@@ -224,6 +273,7 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
 
     BackHandler(enabled = canHandleSystemBack) {
         when {
+            showCommandPalette -> showCommandPalette = false
             showDevNotifs -> showDevNotifs = false
             showNowPlaying && playerState.currentSong != null -> showNowPlaying = false
             openedArtistProfile != null -> vm.closeArtistProfile()
@@ -484,6 +534,39 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
                 vm = vm,
                 onDismiss = { showNowPlaying = false },
                 onOpenArtist = { artist -> vm.openArtistProfile(artist) }
+            )
+        }
+
+        if (!showSplash && currentUser != null && onboarding.completed && !showNowPlaying && !showMiniSettings && !showListeningStats && !showCommandPalette) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 10.dp, end = 12.dp)
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(MusifySurfaceElevated.copy(alpha = 0.85f))
+                    .border(1.dp, MusifyVioletGlow.copy(alpha = 0.45f), CircleShape)
+                    .clickable { showCommandPalette = true },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Bolt,
+                    contentDescription = "Quick Command Palette",
+                    tint = MusifyEmerald,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        if (showCommandPalette) {
+            MusifyCommandPalette(
+                vm = vm,
+                onDismiss = { showCommandPalette = false },
+                onNavigateTab = { selectedTab = it },
+                onOpenSettings = { showMiniSettings = true },
+                onOpenStats = { showListeningStats = true },
+                onOpenPlayer = { showNowPlaying = true }
             )
         }
 
