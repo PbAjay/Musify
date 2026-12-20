@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="musify_search"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_search">
+        <intent
+            android:action="com.ajayrajesh.musify.ACTION_OPEN_SEARCH"
+            android:targetClass="com.ajayrajesh.musify.MainActivity"
+            android:targetPackage="com.ajayrajesh.musify" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="musify_library"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_library">
+        <intent
+            android:action="com.ajayrajesh.musify.ACTION_OPEN_LIBRARY"
+            android:targetClass="com.ajayrajesh.musify.MainActivity"
+            android:targetPackage="com.ajayrajesh.musify" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="musify_stats"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_stats">
+        <intent
+            android:action="com.ajayrajesh.musify.ACTION_OPEN_STATS"
+            android:targetClass="com.ajayrajesh.musify.MainActivity"
+            android:targetPackage="com.ajayrajesh.musify" />
+    </shortcut>
+</shortcuts>
