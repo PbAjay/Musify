@@ -55,7 +55,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -141,21 +141,21 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
     var showListeningStats by remember { mutableStateOf(false) }
     var showMiniSettings by remember { mutableStateOf(false) }
     var showDevNotifs by remember { mutableStateOf(false) }
-    val currentUser by vm.currentUser.collectAsState()
-    val savedAccountCount by vm.savedAccountCount.collectAsState()
-    val devNotifs by vm.devNotifications.collectAsState()
+    val currentUser by vm.currentUser.collectAsStateWithLifecycle()
+    val savedAccountCount by vm.savedAccountCount.collectAsStateWithLifecycle()
+    val devNotifs by vm.devNotifications.collectAsStateWithLifecycle()
     var isVaultUnlocked by remember { mutableStateOf(!vm.hasVaultPin()) }
 
-    val onboarding by vm.onboarding.collectAsState()
-    val playerState by vm.playerState.collectAsState()
-    val openedArtistProfile by vm.openedArtistProfile.collectAsState()
-    val snackbarMessage by vm.snackbarMessage.collectAsState()
-    val availableUpdate by vm.availableUpdate.collectAsState()
-    val isDownloadingUpdate by vm.isDownloadingUpdate.collectAsState()
-    val updateProgress by vm.updateDownloadProgress.collectAsState()
-    val pendingDownload by vm.pendingDownloadRequest.collectAsState()
-    val downloadingTitle by vm.downloadingSongTitle.collectAsState()
-    val songDownloadProgress by vm.downloadProgress.collectAsState()
+    val onboarding by vm.onboarding.collectAsStateWithLifecycle()
+    val playerState by vm.playerState.collectAsStateWithLifecycle()
+    val openedArtistProfile by vm.openedArtistProfile.collectAsStateWithLifecycle()
+    val snackbarMessage by vm.snackbarMessage.collectAsStateWithLifecycle()
+    val availableUpdate by vm.availableUpdate.collectAsStateWithLifecycle()
+    val isDownloadingUpdate by vm.isDownloadingUpdate.collectAsStateWithLifecycle()
+    val updateProgress by vm.updateDownloadProgress.collectAsStateWithLifecycle()
+    val pendingDownload by vm.pendingDownloadRequest.collectAsStateWithLifecycle()
+    val downloadingTitle by vm.downloadingSongTitle.collectAsStateWithLifecycle()
+    val songDownloadProgress by vm.downloadProgress.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
 
