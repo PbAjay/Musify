@@ -64,16 +64,20 @@ class MusifyPlaybackService : MediaSessionService() {
 
         val hiResProcessorChain = object : AudioProcessorChain {
             override fun getAudioProcessors(): Array<AudioProcessor> =
-                arrayOf(MusifyAudioEnhancer.processor)
+                arrayOf(MusifyAudioEnhancer.skipSilenceProcessor, MusifyAudioEnhancer.processor)
 
             override fun applyPlaybackParameters(playbackParameters: PlaybackParameters): PlaybackParameters =
                 playbackParameters
 
-            override fun applySkipSilenceEnabled(skipSilenceEnabled: Boolean): Boolean = false
+            override fun applySkipSilenceEnabled(skipSilenceEnabled: Boolean): Boolean {
+                MusifyAudioEnhancer.setSkipSilenceEnabled(skipSilenceEnabled)
+                return skipSilenceEnabled
+            }
 
             override fun getMediaDuration(playoutDuration: Long): Long = playoutDuration
 
-            override fun getSkippedOutputFrameCount(): Long = 0L
+            override fun getSkippedOutputFrameCount(): Long =
+                MusifyAudioEnhancer.skipSilenceProcessor.skippedFrames
         }
 
         val hiResRenderersFactory = object : DefaultRenderersFactory(this) {
