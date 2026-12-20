@@ -78,6 +78,8 @@ import com.ajayrajesh.musify.audio.MusifyAudioEnhancer
 import com.ajayrajesh.musify.audio.core.MusifyNeuralCore
 import com.ajayrajesh.musify.audio.reconstruction.ReconstructionQualityLevel
 import com.ajayrajesh.musify.audio.reconstruction.ReconstructionStatus
+import com.ajayrajesh.musify.data.lyrics.LyricsOffsetStore
+import com.ajayrajesh.musify.data.lyrics.LyricsRomanizer
 import com.ajayrajesh.musify.model.AudioFxPreset
 import com.ajayrajesh.musify.model.LyricLine
 import com.ajayrajesh.musify.model.LyricsData
@@ -90,6 +92,7 @@ import com.ajayrajesh.musify.viewmodel.MusifyViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
@@ -609,6 +612,7 @@ fun NowPlayingSheet(
 
                         // Synced scrolling lyrics contained cleanly inside the rounded card
                         CardSyncedLyricsLayer(
+                            trackId = track.id,
                             lyrics = lyricsData,
                             positionMs = shownMs,
                             totalDurationMs = totalMs,
@@ -1920,6 +1924,7 @@ private fun computeTargetLyricIndex(
  */
 @Composable
 private fun CardSyncedLyricsLayer(
+    trackId: String,
     lyrics: LyricsData?,
     positionMs: Long,
     totalDurationMs: Long,
@@ -1928,16 +1933,30 @@ private fun CardSyncedLyricsLayer(
     onSeekToLineMs: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val ctx = LocalContext.current
+    val reducedMotion = rememberReducedMotionEnabled()
+    val offsetStore = remember(ctx) {
+        LyricsOffsetStore(File(ctx.filesDir, "musify_lyrics_offsets.tsv"))
+    }
+    var syncOffsetMs by remember(trackId) { mutableLongStateOf(offsetStore.getOffsetMs(trackId)) }
+    var romanizeEnabled by remember(trackId) { mutableStateOf(false) }
+
     val synced = remember(lyrics) {
         lyrics?.syncedLines?.filter { it.text.isNotBlank() }.orEmpty()
     }
-    val lines = remember(lyrics, synced) {
+    val rawLines = remember(lyrics, synced) {
         when {
             lyrics == null -> emptyList()
             lyrics.isInstrumental -> listOf("♪ Instrumental ♪")
             synced.isNotEmpty() -> synced.map { it.text }
             else -> lyrics.plainLyrics.lines().map { it.trim() }.filter { it.isNotBlank() }
         }
+    }
+    val canRomanize = remember(rawLines) {
+        rawLines.any { LyricsRomanizer.needsRomanization(it) }
+    }
+    val lines = remember(rawLines, romanizeEnabled) {
+        if (romanizeEnabled) LyricsRomanizer.romanizeLines(rawLines) else rawLines
     }
 
     if (lines.isEmpty()) {
@@ -1971,30 +1990,33 @@ private fun CardSyncedLyricsLayer(
 
     var anchorPosMs by remember(lyrics) { mutableLongStateOf(positionMs) }
     var anchorNanos by remember(lyrics) { mutableLongStateOf(System.nanoTime()) }
-    var displayIndex by remember(lyrics) {
-        mutableFloatStateOf(computeTargetLyricIndex(synced, lines.size, positionMs, totalDurationMs))
+    var displayIndex by remember(lyrics, syncOffsetMs) {
+        val adj = (positionMs + syncOffsetMs).coerceAtLeast(0L)
+        mutableFloatStateOf(computeTargetLyricIndex(synced, lines.size, adj, totalDurationMs))
     }
 
-    LaunchedEffect(positionMs, lyrics) {
+    LaunchedEffect(positionMs, lyrics, syncOffsetMs) {
         anchorPosMs = positionMs
         anchorNanos = System.nanoTime()
         if (!isPlaying) {
-            displayIndex = computeTargetLyricIndex(synced, lines.size, positionMs, totalDurationMs)
+            val adj = (positionMs + syncOffsetMs).coerceAtLeast(0L)
+            displayIndex = computeTargetLyricIndex(synced, lines.size, adj, totalDurationMs)
         }
     }
 
-    LaunchedEffect(lyrics, isPlaying, totalDurationMs) {
+    LaunchedEffect(lyrics, isPlaying, totalDurationMs, syncOffsetMs, reducedMotion) {
         if (!isPlaying) {
-            displayIndex = computeTargetLyricIndex(synced, lines.size, anchorPosMs, totalDurationMs)
+            val adj = (anchorPosMs + syncOffsetMs).coerceAtLeast(0L)
+            displayIndex = computeTargetLyricIndex(synced, lines.size, adj, totalDurationMs)
             return@LaunchedEffect
         }
         while (true) {
             withFrameNanos {
                 val elapsedMs = ((System.nanoTime() - anchorNanos) / 1_000_000L).coerceIn(0L, 900L)
-                val livePos = (anchorPosMs + elapsedMs).coerceIn(0L, totalDurationMs.coerceAtLeast(1L))
+                val livePos = (anchorPosMs + elapsedMs + syncOffsetMs).coerceIn(0L, totalDurationMs.coerceAtLeast(1L))
                 val target = computeTargetLyricIndex(synced, lines.size, livePos, totalDurationMs)
                 val diff = target - displayIndex
-                displayIndex = if (abs(diff) > 3.5f) target else displayIndex + diff * 0.14f
+                displayIndex = if (reducedMotion || abs(diff) > 3.5f) target else displayIndex + diff * 0.14f
             }
         }
     }
@@ -2016,10 +2038,16 @@ private fun CardSyncedLyricsLayer(
             val edgeFade = (1f - distNorm * distNorm).coerceIn(0f, 1f)
             val focus = (1f - abs(delta)).coerceIn(0f, 1f)
 
-            val alphaVal = ((0.38f + 0.62f * focus) * edgeFade).coerceIn(0f, 1f)
+            val alphaVal = ((0.36f + 0.64f * focus) * edgeFade).coerceIn(0f, 1f)
             if (alphaVal > 0.02f) {
-                val fontSizeSp = 14.5f + 4.0f * focus
+                val fontSizeSp = 14.5f + 4.2f * focus
                 val seekTimeMs = synced.getOrNull(i)?.timeMs
+                // Progressive Apple-style depth blur on distant inactive lines (Android 12+)
+                val depthBlurDp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !reducedMotion && focus < 0.72f) {
+                    ((1f - focus) * 2.6f).coerceIn(0f, 3.2f).dp
+                } else {
+                    0.dp
+                }
                 Text(
                     text = lines[i],
                     color = Color.White.copy(alpha = alphaVal),
@@ -2032,13 +2060,92 @@ private fun CardSyncedLyricsLayer(
                     modifier = Modifier
                         .fillMaxWidth()
                         .offset(y = yOffsetDp.dp)
+                        .then(if (depthBlurDp > 0.dp) Modifier.blur(depthBlurDp) else Modifier)
                         .then(
                             if (revealProgress > 0.7f && seekTimeMs != null) {
-                                Modifier.clickable { onSeekToLineMs(seekTimeMs) }
+                                Modifier.clickable {
+                                    onSeekToLineMs((seekTimeMs - syncOffsetMs).coerceAtLeast(0L))
+                                }
                             } else Modifier
                         )
                         .padding(horizontal = 6.dp)
                 )
+            }
+        }
+
+        // Compact bottom-left Lyrics Studio controls (±ms offset + offline Romanize toggle)
+        if (revealProgress > 0.75f && (synced.isNotEmpty() || canRomanize)) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (synced.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.Black.copy(alpha = 0.56f))
+                            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(50))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "−",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable {
+                                syncOffsetMs = offsetStore.nudgeOffsetMs(trackId, -100L)
+                            }
+                        )
+                        Text(
+                            text = if (syncOffsetMs == 0L) "0ms" else "${if (syncOffsetMs > 0) "+" else ""}${syncOffsetMs}ms",
+                            color = if (syncOffsetMs == 0L) Color.White.copy(alpha = 0.78f) else MusifyMintStatus,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable {
+                                offsetStore.clearOffset(trackId)
+                                syncOffsetMs = 0L
+                            }
+                        )
+                        Text(
+                            text = "+",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable {
+                                syncOffsetMs = offsetStore.nudgeOffsetMs(trackId, 100L)
+                            }
+                        )
+                    }
+                }
+                if (canRomanize) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                if (romanizeEnabled) MusifyMintStatus.copy(alpha = 0.28f)
+                                else Color.Black.copy(alpha = 0.56f)
+                            )
+                            .border(
+                                1.dp,
+                                if (romanizeEnabled) MusifyMintStatus.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.18f),
+                                RoundedCornerShape(50)
+                            )
+                            .clickable { romanizeEnabled = !romanizeEnabled }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "Aa",
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
             }
         }
     }
@@ -2071,119 +2178,12 @@ private suspend fun extractCoverPalette(
 }
 
 private fun extractPaletteFromBitmap(bitmap: Bitmap): CoverPalette {
-    val hsv = FloatArray(3)
-    val bins = 12
-    val binWeight = FloatArray(bins)
-    val binHueSin = FloatArray(bins)
-    val binHueCos = FloatArray(bins)
-    val binSatSum = FloatArray(bins)
-    val binValSum = FloatArray(bins)
-
-    var avgR = 0L
-    var avgG = 0L
-    var avgB = 0L
-    var totalPx = 0L
-
-    val stepX = (bitmap.width / 28).coerceAtLeast(1)
-    val stepY = (bitmap.height / 28).coerceAtLeast(1)
-
-    var y = 0
-    while (y < bitmap.height) {
-        var x = 0
-        while (x < bitmap.width) {
-            val px = bitmap.getPixel(x, y)
-            if (android.graphics.Color.alpha(px) > 180) {
-                avgR += android.graphics.Color.red(px)
-                avgG += android.graphics.Color.green(px)
-                avgB += android.graphics.Color.blue(px)
-                totalPx++
-
-                android.graphics.Color.colorToHSV(px, hsv)
-                val h = hsv[0]
-                val s = hsv[1]
-                val v = hsv[2]
-                if (v in 0.18f..0.97f && s >= 0.20f) {
-                    val bin = ((h / 30f).toInt()).coerceIn(0, bins - 1)
-                    val weight = (s * s * 2.2f + s * 0.6f) * (1f - abs(v - 0.62f) * 0.7f)
-                    val rad = (h * PI / 180.0)
-                    binWeight[bin] += weight
-                    binHueSin[bin] += sin(rad).toFloat() * weight
-                    binHueCos[bin] += cos(rad).toFloat() * weight
-                    binSatSum[bin] += s * weight
-                    binValSum[bin] += v * weight
-                }
-            }
-            x += stepX
-        }
-        y += stepY
-    }
-
-    var primaryBin = -1
-    var primaryWeight = 0f
-    for (b in 0 until bins) {
-        if (binWeight[b] > primaryWeight) {
-            primaryWeight = binWeight[b]
-            primaryBin = b
-        }
-    }
-
-    if (primaryBin < 0 || primaryWeight < 0.5f) {
-        // Monochrome / neutral cover art: softly tint obsidian with the average brightness/tone
-        if (totalPx > 0L) {
-            val r = (avgR / totalPx).toInt().coerceIn(0, 255)
-            val g = (avgG / totalPx).toInt().coerceIn(0, 255)
-            val b = (avgB / totalPx).toInt().coerceIn(0, 255)
-            android.graphics.Color.RGBToHSV(r, g, b, hsv)
-            val h = if (hsv[1] > 0.08f) hsv[0] else 265f
-            val p = Color(android.graphics.Color.HSVToColor(floatArrayOf(h, 0.36f, 0.72f)))
-            val sec = Color(android.graphics.Color.HSVToColor(floatArrayOf((h + 28f) % 360f, 0.32f, 0.64f)))
-            val deep = Color(android.graphics.Color.HSVToColor(floatArrayOf((h + 344f) % 360f, 0.42f, 0.38f)))
-            return CoverPalette(primary = p, secondary = sec, deep = deep, base = lerp(Color(0xFF06050A), deep, 0.16f))
-        }
-        return CoverPalette()
-    }
-
-    fun colorFromBin(bin: Int, satMin: Float, satMax: Float, valMin: Float, valMax: Float): Pair<Float, Color> {
-        val w = binWeight[bin].coerceAtLeast(1e-4f)
-        val hueRad = kotlin.math.atan2(binHueSin[bin].toDouble(), binHueCos[bin].toDouble())
-        val hueDeg = ((hueRad * 180.0 / PI).toFloat() + 360f) % 360f
-        val sat = (binSatSum[bin] / w).coerceIn(satMin, satMax)
-        val value = (binValSum[bin] / w).coerceIn(valMin, valMax)
-        return hueDeg to Color(android.graphics.Color.HSVToColor(floatArrayOf(hueDeg, sat, value)))
-    }
-
-    val (primaryHue, primaryColor) = colorFromBin(primaryBin, 0.54f, 0.92f, 0.60f, 0.94f)
-
-    // Pick the strongest secondary bin at least 2 sectors (~60 deg) away on the hue wheel
-    var secondaryBin = -1
-    var secondaryWeight = 0f
-    for (b in 0 until bins) {
-        val dist = minOf(abs(b - primaryBin), bins - abs(b - primaryBin))
-        if (dist >= 2 && binWeight[b] > secondaryWeight) {
-            secondaryWeight = binWeight[b]
-            secondaryBin = b
-        }
-    }
-
-    val secondaryColor = if (secondaryBin >= 0 && secondaryWeight >= primaryWeight * 0.18f) {
-        colorFromBin(secondaryBin, 0.50f, 0.88f, 0.58f, 0.92f).second
-    } else {
-        // Harmonious analogous secondary hue (+32 deg) if the cover has one dominant color
-        Color(android.graphics.Color.HSVToColor(floatArrayOf((primaryHue + 32f) % 360f, 0.72f, 0.84f)))
-    }
-
-    val deepColor = Color(
-        android.graphics.Color.HSVToColor(
-            floatArrayOf((primaryHue + 344f) % 360f, 0.76f, 0.44f)
-        )
-    )
-    val tintedObsidianBase = lerp(Color(0xFF06040C), deepColor, 0.16f)
-
+    val seed = OklchThemeEngine.extractFromBitmap(bitmap)
     return CoverPalette(
-        primary = primaryColor,
-        secondary = secondaryColor,
-        deep = deepColor,
-        base = tintedObsidianBase
+        primary = Color(seed.primaryArgb),
+        secondary = Color(seed.secondaryArgb),
+        deep = Color(seed.deepArgb),
+        base = Color(seed.surfaceDarkArgb)
     )
 }
 
