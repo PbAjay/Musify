@@ -12,12 +12,6 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ajayrajesh.musify.ai.TasteEngine
-import com.ajayrajesh.musify.ai.VibeMoodPreset
-import com.ajayrajesh.musify.audio.DeviceRoutePreference
-import com.ajayrajesh.musify.audio.OutputDeviceHistoryStore
-import com.ajayrajesh.musify.data.MusicPlatform
-import com.ajayrajesh.musify.data.SafeFilenameAndUrlParser
-import com.ajayrajesh.musify.security.ScheduledVaultBackupPlanner
 import com.ajayrajesh.musify.audio.MusifyAudioEnhancer
 import com.ajayrajesh.musify.audio.reconstruction.ReconstructionStatus
 import com.ajayrajesh.musify.audio.reconstruction.ReconstructionQualityLevel
@@ -44,7 +38,14 @@ import com.ajayrajesh.musify.security.MusifyCrashLogStore
 import com.ajayrajesh.musify.audio.studio.CrossfeedLevel
 import com.ajayrajesh.musify.data.NetworkDiagnosticReport
 import com.ajayrajesh.musify.data.PlaylistFolderStore
+import com.ajayrajesh.musify.data.BulkLinkAndPlaylistExporter
+import com.ajayrajesh.musify.data.ContentExclusionFilter
+import com.ajayrajesh.musify.data.DownloadHealthAuditor
+import com.ajayrajesh.musify.data.PlaylistExportFormat
 import com.ajayrajesh.musify.data.StreamClientHealthStore
+import com.ajayrajesh.musify.data.lyrics.CustomLyricsStore
+import com.ajayrajesh.musify.player.PersistentQueueAndTombstoneStore
+import com.ajayrajesh.musify.player.SavedPlaybackSession
 import com.ajayrajesh.musify.data.StreamNetworkDiagnostics
 import com.ajayrajesh.musify.data.UniversalPlaylistImporter
 import com.ajayrajesh.musify.data.VerifiedStreamPinStore
@@ -148,14 +149,39 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private val _localCrashLogs = MutableStateFlow(MusifyCrashLogStore.listReports(application))
     val localCrashLogs: StateFlow<List<LocalCrashReport>> = _localCrashLogs.asStateFlow()
 
-    private val outputDeviceHistory = OutputDeviceHistoryStore(
-        storageFile = File(application.filesDir, "musify_device_history.tsv")
+    private val persistentQueueStore = PersistentQueueAndTombstoneStore(
+        sessionFile = File(application.filesDir, "musify_last_session.json")
     )
-    private val autoBackupPlanner = ScheduledVaultBackupPlanner(
-        backupDir = File(application.filesDir, "auto_vault_backups")
+    private val contentExclusionFilter = ContentExclusionFilter(
+        storageFile = File(application.filesDir, "musify_excluded_artists.txt")
     )
-    private val _recentAudioRoutes = MutableStateFlow(outputDeviceHistory.recentRoutes())
-    val recentAudioRoutes: StateFlow<List<DeviceRoutePreference>> = _recentAudioRoutes.asStateFlow()
+    private val customLyricsStore = CustomLyricsStore(
+        storageDir = File(application.filesDir, "custom_lyrics")
+    )
+
+    private val _isOffline = MutableStateFlow(!isNetworkAvailable())
+    val isOffline: StateFlow<Boolean> = _isOffline.asStateFlow()
+
+    private val _smartResumeSession = MutableStateFlow(persistentQueueStore.loadSession())
+    val smartResumeSession: StateFlow<SavedPlaybackSession?> = _smartResumeSession.asStateFlow()
+
+    private val _nightListeningEnabled = MutableStateFlow(false)
+    val nightListeningEnabled: StateFlow<Boolean> = _nightListeningEnabled.asStateFlow()
+
+    private val _studioNoiseGateEnabled = MutableStateFlow(false)
+    val studioNoiseGateEnabled: StateFlow<Boolean> = _studioNoiseGateEnabled.asStateFlow()
+
+    private val _studioTubeWarmth = MutableStateFlow(0f)
+    val studioTubeWarmth: StateFlow<Float> = _studioTubeWarmth.asStateFlow()
+
+    private val _studioChorusMix = MutableStateFlow(0f)
+    val studioChorusMix: StateFlow<Float> = _studioChorusMix.asStateFlow()
+
+    private val _excludedArtists = MutableStateFlow(contentExclusionFilter.listExcludedArtists())
+    val excludedArtists: StateFlow<List<String>> = _excludedArtists.asStateFlow()
+
+    private val _aiSlopFilterEnabled = MutableStateFlow(false)
+    val aiSlopFilterEnabled: StateFlow<Boolean> = _aiSlopFilterEnabled.asStateFlow()
 
     private var dynamicPreloadedForId: String? = null
     private val playbackClockStallDetector = PlaybackClockStallDetector()
@@ -588,6 +614,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             streamClientHealth.invalidateNetworkScope(resolveNetworkScope())
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
+                    _isOffline.value = false
                     if (streamClientHealth.invalidateNetworkScope(resolveNetworkScope())) {
                         ytRepo.clearStreamUrlCache()
                         playbackClockStallDetector.reset()
@@ -613,6 +640,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 }
 
                 override fun onLost(network: Network) {
+                    _isOffline.value = !isNetworkAvailable()
                     streamClientHealth.invalidateNetworkScope(StreamClientHealthStore.NetworkScope.OFFLINE)
                     playbackClockStallDetector.reset()
                 }
@@ -746,7 +774,11 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         // Independent final admission gate: mixes, videos and podcasts never reach the AI ranker or the queue.
-        freshTracks.retainAll { YouTubeMetadataNormalizer.isQueueAdmissible(it) }
+        freshTracks.retainAll {
+            YouTubeMetadataNormalizer.isQueueAdmissible(it) &&
+                !persistentQueueStore.isDismissed(it.id) &&
+                !contentExclusionFilter.shouldFilterOut(it)
+        }
 
         return if (_aiUpcomingMode.value && _settings.value.personalAiEnabled) {
             tasteEngine.rankUpcomingCandidates(
@@ -776,8 +808,6 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         startBackgroundTickers()
         checkForAppUpdates(silent = true)
         refreshDevNotifications()
-        recordActiveOutputRouteAndRecallDsp()
-        maybeRunScheduledLocalAutoBackup()
         viewModelScope.launch(Dispatchers.IO) {
             _installedModelInfo.value = audioModelManager.initializeSavedOrBundledModel()
         }
@@ -1272,6 +1302,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     fun removeSongFromQueue(index: Int) {
         val state = _playerState.value
         if (index !in state.queue.indices || index == state.currentIndex) return
+        val removed = state.queue[index]
+        persistentQueueStore.markDismissed(removed.id)
         val updated = state.queue.toMutableList().apply { removeAt(index) }
         val newCurrentIdx = if (index < state.currentIndex) state.currentIndex - 1 else state.currentIndex
         _playerState.update { it.copy(queue = updated, currentIndex = newCurrentIdx) }
@@ -1335,62 +1367,177 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         _snackbarMessage.value = "Cleared $cleared local crash log(s)"
     }
 
-    fun launchVibeRadioMood(mood: VibeMoodPreset) {
+    fun resumeSmartSession() {
+        val session = _smartResumeSession.value ?: return
+        _smartResumeSession.value = null
+        playSong(
+            song = session.currentSong,
+            queueContext = session.queue,
+            contextLabel = session.contextLabel,
+            lockToPlaylist = false
+        )
+        if (session.positionMs > 5_000L) {
+            viewModelScope.launch {
+                delay(1_200L)
+                if (_playerState.value.currentSong?.id == session.currentSong.id) {
+                    seekTo(session.positionMs)
+                }
+            }
+        }
+    }
+
+    fun shufflePlayLikedOrHome() {
+        val pool = _likedSongs.value.ifEmpty {
+            _homeSections.value.flatMap { it.songs }.distinctBy { it.id }
+        }
+        if (pool.isEmpty()) {
+            _snackbarMessage.value = "Like some songs first to shuffle!"
+            return
+        }
+        val shuffled = pool.shuffled()
+        playSong(shuffled.first(), shuffled, contextLabel = if (_likedSongs.value.isNotEmpty()) "Liked Shuffle" else "Quick Shuffle")
+    }
+
+    fun setNightListeningEnabled(enabled: Boolean) {
+        _nightListeningEnabled.value = enabled
+        MusifyAudioEnhancer.setNightListeningEnabled(enabled)
+        _snackbarMessage.value = if (enabled) "Night Listening Mode ON (warm ceiling)" else "Night Listening Mode OFF"
+    }
+
+    fun setStudioNoiseGateEnabled(enabled: Boolean) {
+        _studioNoiseGateEnabled.value = enabled
+        MusifyAudioEnhancer.setPedalboardNoiseGateEnabled(enabled)
+        _snackbarMessage.value = if (enabled) "Pedalboard Noise Gate ON" else "Pedalboard Noise Gate OFF"
+    }
+
+    fun setStudioTubeWarmth(amount: Float) {
+        val clamped = amount.coerceIn(0f, 1f)
+        _studioTubeWarmth.value = clamped
+        MusifyAudioEnhancer.setPedalboardTubeWarmth(clamped)
+    }
+
+    fun setStudioChorusMix(mix: Float) {
+        val clamped = mix.coerceIn(0f, 0.75f)
+        _studioChorusMix.value = clamped
+        MusifyAudioEnhancer.setPedalboardStereoChorus(clamped)
+    }
+
+    fun excludeArtist(artistName: String) {
+        if (contentExclusionFilter.excludeArtist(artistName)) {
+            _excludedArtists.value = contentExclusionFilter.listExcludedArtists()
+            _snackbarMessage.value = "Excluded artist: $artistName"
+        }
+    }
+
+    fun unexcludeArtist(artistName: String) {
+        if (contentExclusionFilter.unexcludeArtist(artistName)) {
+            _excludedArtists.value = contentExclusionFilter.listExcludedArtists()
+            _snackbarMessage.value = "Restored artist: $artistName"
+        }
+    }
+
+    fun setAiSlopFilterEnabled(enabled: Boolean) {
+        _aiSlopFilterEnabled.value = enabled
+        contentExclusionFilter.aiSlopFilterEnabled = enabled
+        _snackbarMessage.value = if (enabled) "AI-Slop Content Filter ON" else "AI-Slop Content Filter OFF"
+    }
+
+    fun runDownloadHealthAuditAndRepair() {
         viewModelScope.launch {
-            _snackbarMessage.value = "Starting ${mood.label} Vibe Radio..."
-            val found = ytRepo.searchMusicOnly(mood.searchSeedQuery, _settings.value.youtubeApiKey)
-            if (found.isNotEmpty()) {
-                playSong(
-                    song = found.first(),
-                    queueContext = found,
-                    contextLabel = "Vibe Radio • ${mood.label}",
-                    lockToPlaylist = false
-                )
+            val report = withContext(Dispatchers.IO) {
+                DownloadHealthAuditor.audit(_downloadedTracks.value) { uri ->
+                    songDownloader.isPlayableLocally(uri)
+                }
+            }
+            if (report.allHealthy) {
+                _snackbarMessage.value = "Download Health OK: all ${report.totalScanned} offline files intact!"
             } else {
-                _snackbarMessage.value = "Couldn't load ${mood.label} tracks right now"
+                _downloadedTracks.value = report.healthyTracks
+                storage.saveDownloadedTracks(report.healthyTracks)
+                _snackbarMessage.value = "Repaired library: removed ${report.brokenCount} corrupted/missing download(s)"
             }
         }
     }
 
-    fun runLocalAutoBackupNow() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val ok = runCatching {
-                val json = storage.exportLibraryBackupJson()
-                val entry = autoBackupPlanner.writeBackup(json.toByteArray(Charsets.UTF_8))
-                autoBackupPlanner.verifyIntegrity(entry)
-            }.getOrDefault(false)
-            _snackbarMessage.value = if (ok) {
-                "Verified local auto-backup saved (${autoBackupPlanner.listBackups().size} snapshots)"
+    fun getRawCustomLyricsForTrack(trackId: String): String =
+        customLyricsStore.getRawCustomLyrics(trackId)
+
+    fun saveCustomLyricsForTrack(trackId: String, rawText: String) {
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) { customLyricsStore.saveCustomLyrics(trackId, rawText) }
+            if (saved != null) {
+                if (_playerState.value.currentSong?.id == trackId) {
+                    _lyrics.value = saved
+                }
+                _snackbarMessage.value = "Saved custom offline lyrics"
             } else {
-                "Local auto-backup failed"
+                _snackbarMessage.value = "Enter at least one line of lyrics"
             }
         }
     }
 
-    private fun maybeRunScheduledLocalAutoBackup() {
-        viewModelScope.launch(Dispatchers.IO) {
-            if (!autoBackupPlanner.isBackupDue()) return@launch
-            runCatching {
-                val json = storage.exportLibraryBackupJson()
-                if (json.length > 32) {
-                    autoBackupPlanner.writeBackup(json.toByteArray(Charsets.UTF_8))
+    fun clearCustomLyricsForTrack(trackId: String) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { customLyricsStore.deleteCustomLyrics(trackId) }
+            _playerState.value.currentSong?.takeIf { it.id == trackId }?.let { fetchLyricsForSong(it) }
+            _snackbarMessage.value = "Reset to automatic lyrics"
+        }
+    }
+
+    fun exportPlaylistToFile(name: String, songs: List<Song>, format: PlaylistExportFormat) {
+        if (songs.isEmpty()) {
+            _snackbarMessage.value = "Playlist is empty"
+            return
+        }
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val content = when (format) {
+                        PlaylistExportFormat.M3U8 -> BulkLinkAndPlaylistExporter.exportToM3u8(name, songs)
+                        PlaylistExportFormat.CSV -> BulkLinkAndPlaylistExporter.exportToCsv(songs)
+                    }
+                    val safeName = name.replace(Regex("""[^a-zA-Z0-9_-]+"""), "_").take(40).ifBlank { "Musify_Playlist" }
+                    val outDir = File(getApplication<Application>().cacheDir, "playlist_exports").apply { mkdirs() }
+                    val outFile = File(outDir, "${safeName}.${format.extension}")
+                    outFile.writeText(content, Charsets.UTF_8)
+                    outFile
                 }
+            }
+            res.onSuccess { file ->
+                val app = getApplication<Application>()
+                val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+                val share = Intent(Intent.ACTION_SEND).apply {
+                    type = format.mimeType
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, "$name (${format.label})")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                app.startActivity(Intent.createChooser(share, "Export ${format.label}").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                })
+                _snackbarMessage.value = "Exported '$name' as .${format.extension}"
+            }.onFailure {
+                _snackbarMessage.value = "Export failed: ${it.message ?: "Error"}"
             }
         }
     }
 
-    private fun recordActiveOutputRouteAndRecallDsp() {
-        runCatching {
-            val route = MusifyAudioEnhancer.getOutputDeviceLabel(getApplication())
-            val pref = outputDeviceHistory.recordRouteUsed(route)
-            _recentAudioRoutes.value = outputDeviceHistory.recentRoutes()
-            if (pref != null) {
-                if (pref.preferredAutoEqId != null && _activeAutoEqId.value == null) {
-                    selectAutoEqProfile(pref.preferredAutoEqId)
-                }
-                if (pref.preferredCrossfeed != CrossfeedLevel.OFF && _activeCrossfeedLevel.value == CrossfeedLevel.OFF) {
-                    setHeadphoneCrossfeed(pref.preferredCrossfeed, _binauralMonitorsEnabled.value)
-                }
+    private fun importBulkMusicLinks(urls: List<String>, playlistName: String) {
+        viewModelScope.launch {
+            _isImportingPlaylist.value = true
+            _snackbarMessage.value = "Capturing ${urls.size} bulk links..."
+            val collected = mutableListOf<Song>()
+            for (u in urls.take(30)) {
+                val found = runCatching { ytRepo.searchMusicOnly(u, _settings.value.youtubeApiKey).firstOrNull() }.getOrNull()
+                if (found != null) collected.add(found)
+            }
+            _isImportingPlaylist.value = false
+            if (collected.isNotEmpty()) {
+                createPlaylistWithSongs(playlistName.ifBlank { "Captured Links" }, collected)
+                _snackbarMessage.value = "Captured ${collected.size}/${urls.size} tracks into playlist"
+            } else {
+                _snackbarMessage.value = "Could not resolve any tracks from pasted links"
             }
         }
     }
@@ -1532,6 +1679,12 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 if (tickCount % 6 == 0) {
                     _dataUsage.value = dataTracker.sampleAndGetSnapshot()
+                }
+                if (tickCount % 18 == 0) {
+                    val st = _playerState.value
+                    st.currentSong?.let { cur ->
+                        persistentQueueStore.saveSession(cur, st.queue, st.currentIndex, st.positionMs, st.playingFromContext)
+                    }
                 }
             }
         }
@@ -1917,9 +2070,6 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         val profile = AutoEqProfileCatalog.findById(profileId)
         _activeAutoEqId.value = profile?.id
         MusifyAudioEnhancer.setAutoEqProfile(profile)
-        val curRoute = MusifyAudioEnhancer.getOutputDeviceLabel(getApplication())
-        outputDeviceHistory.saveDspForRoute(curRoute, profile?.id, _activeCrossfeedLevel.value)
-        _recentAudioRoutes.value = outputDeviceHistory.recentRoutes()
         _snackbarMessage.value = if (profile != null) "AutoEQ: ${profile.name}" else "AutoEQ: Off (Flat)"
     }
 
@@ -1927,9 +2077,6 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         _activeCrossfeedLevel.value = level
         _binauralMonitorsEnabled.value = binauralMonitors
         MusifyAudioEnhancer.setHeadphoneCrossfeed(level, binauralMonitors)
-        val curRoute = MusifyAudioEnhancer.getOutputDeviceLabel(getApplication())
-        outputDeviceHistory.saveDspForRoute(curRoute, _activeAutoEqId.value, level)
-        _recentAudioRoutes.value = outputDeviceHistory.recentRoutes()
         _snackbarMessage.value = if (level == CrossfeedLevel.OFF && !binauralMonitors) {
             "Headphone Crossfeed: Off"
         } else {
@@ -1963,13 +2110,17 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     fun importPlaylistFromTextOrUrl(rawInput: String, fallbackName: String = "Imported Playlist") {
         val trimmed = rawInput.trim()
         if (trimmed.isBlank() || _isImportingPlaylist.value) return
-        val parsedUrl = if (!trimmed.contains('\n')) SafeFilenameAndUrlParser.parseMusicUrl(trimmed) else null
-        if (parsedUrl != null) {
-            if (parsedUrl.platform == MusicPlatform.YOUTUBE || parsedUrl.platform == MusicPlatform.YOUTUBE_MUSIC) {
-                importPlaylistFromUrl(trimmed)
-            } else {
-                _snackbarMessage.value = "Detected ${parsedUrl.platform.name} link — export as CSV or M3U8 text to import all tracks cleanly."
-            }
+        val looksLikeUrl = trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true) ||
+            trimmed.contains("youtube.com/playlist", ignoreCase = true) ||
+            trimmed.contains("list=", ignoreCase = true)
+        val bulkUrls = BulkLinkAndPlaylistExporter.extractBulkUrls(trimmed)
+        if (bulkUrls.size == 1 && !trimmed.contains('\n')) {
+            importPlaylistFromUrl(bulkUrls.first())
+            return
+        }
+        if (bulkUrls.size > 1) {
+            importBulkMusicLinks(bulkUrls, fallbackName)
             return
         }
         viewModelScope.launch {
@@ -2428,6 +2579,9 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         val idx = newQueue.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
 
         activeTrackId = song.id
+        persistentQueueStore.clearDismissed(song.id)
+        _smartResumeSession.value = null
+        persistentQueueStore.saveSession(song, newQueue, idx, 0L, contextLabel)
         playbackClockStallDetector.reset()
         trackWallStartMs = System.currentTimeMillis()
         accumulatedActiveMs = 0L
@@ -2751,7 +2905,16 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         lyricsJob?.cancel()
         lyricsJob = viewModelScope.launch {
             _isLoadingLyrics.value = true
-            // Check AES-256 encrypted offline lyrics cache first!
+            // 1. Check user-edited custom offline lyrics first (Levyra CustomLyricsStore)!
+            val custom = withContext(Dispatchers.IO) { customLyricsStore.getCustomLyrics(song.id) }
+            if (custom != null) {
+                if (_playerState.value.currentSong?.id == song.id) {
+                    _lyrics.value = custom
+                    _isLoadingLyrics.value = false
+                }
+                return@launch
+            }
+            // 2. Check AES-256 encrypted offline lyrics cache!
             val cached = storage.getCachedLyrics(song.id)
             if (cached != null) {
                 if (_playerState.value.currentSong?.id == song.id) {
