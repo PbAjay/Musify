@@ -100,7 +100,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 private enum class NowPlayingModal {
-    NONE, MENU, QUEUE, CREDITS, TIMER, PLAYLIST_PICKER, DAC_DSP, DOWNLOAD_QUALITY, RECONSTRUCT_FLAC
+    NONE, MENU, QUEUE, CREDITS, TIMER, PLAYLIST_PICKER, DAC_DSP, DOWNLOAD_QUALITY, RECONSTRUCT_FLAC, CUSTOM_LYRICS
 }
 
 private val MusifyMintStatus = Color(0xFF2EE6A6)
@@ -1165,6 +1165,7 @@ fun NowPlayingSheet(
                     "Switch OFF / ALL / ONE"
                 ) { vm.cycleRepeatMode(); modal = NowPlayingModal.NONE }
                 SheetActionRow(Icons.Rounded.Timer, "Sleep timer", "Auto-pause playback") { modal = NowPlayingModal.TIMER }
+                SheetActionRow(Icons.Rounded.EditNote, "Edit custom offline lyrics", "Paste synced LRC or plain lyrics locally") { modal = NowPlayingModal.CUSTOM_LYRICS }
                 SheetActionRow(Icons.Rounded.Info, "Song credits & audio info", "Composer, lyricist, codec & bitrate") { modal = NowPlayingModal.CREDITS }
                 Spacer(Modifier.height(14.dp))
             }
@@ -1394,6 +1395,52 @@ fun NowPlayingSheet(
                     }
                     else -> TextButton(onClick = { vm.dismissReconstructionReport() }) {
                         Text("Close", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        )
+    }
+
+    if (modal == NowPlayingModal.CUSTOM_LYRICS) {
+        var customLrcDraft by remember(track.id) { mutableStateOf(vm.getRawCustomLyricsForTrack(track.id)) }
+        AlertDialog(
+            onDismissRequest = { modal = NowPlayingModal.NONE },
+            containerColor = MusifySurface,
+            title = { Text("Custom Offline Lyrics", color = Color.White, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Paste synced [mm:ss.xx] LRC or plain lyrics for '${track.title}'. Stored 100% locally.",
+                        color = MusifyTextMuted,
+                        fontSize = 12.sp
+                    )
+                    OutlinedTextField(
+                        value = customLrcDraft,
+                        onValueChange = { customLrcDraft = it },
+                        label = { Text("Lyrics / LRC") },
+                        maxLines = 8,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.saveCustomLyricsForTrack(track.id, customLrcDraft)
+                    modal = NowPlayingModal.NONE
+                }) {
+                    Text("Save", color = MusifyEmerald, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        vm.clearCustomLyricsForTrack(track.id)
+                        modal = NowPlayingModal.NONE
+                    }) {
+                        Text("Reset", color = MusifyMagenta)
+                    }
+                    TextButton(onClick = { modal = NowPlayingModal.NONE }) {
+                        Text("Cancel", color = MusifyTextMuted)
                     }
                 }
             }
@@ -2147,9 +2194,6 @@ private fun CardSyncedLyricsLayer(
                     fontSize = fontSizeSp.sp,
                     fontWeight = if (focus > 0.48f) FontWeight.ExtraBold else FontWeight.Medium,
                     textAlign = TextAlign.Center,
-                    style = androidx.compose.ui.text.TextStyle(
-                        textDirection = BidiTextGuard.textDirectionFor(lines[i])
-                    ),
                     lineHeight = (fontSizeSp + 6f).sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
