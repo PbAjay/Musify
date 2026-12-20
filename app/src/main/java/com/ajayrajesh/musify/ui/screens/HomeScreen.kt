@@ -98,6 +98,8 @@ import com.ajayrajesh.musify.audio.MusifyAudioEnhancer
 import com.ajayrajesh.musify.model.MixPreset
 import com.ajayrajesh.musify.model.Song
 import com.ajayrajesh.musify.ui.components.MusifyMediaArtCatalog
+import com.ajayrajesh.musify.ui.components.OpenSpotGreetingAndQuickActions
+import com.ajayrajesh.musify.ui.components.SmartResumeBannerCard
 import com.ajayrajesh.musify.ui.components.SongThreeDotSheets
 import com.ajayrajesh.musify.ui.components.SpecularSheenOverlay
 import com.ajayrajesh.musify.ui.components.Tactile3DCard
@@ -166,6 +168,9 @@ fun HomeScreen(
     val currentUser by vm.currentUser.collectAsStateWithLifecycle()
     val detectedEmotion by vm.detectedEmotion.collectAsStateWithLifecycle()
     val hasUnreadNotifs by vm.hasUnreadDevNotifs.collectAsStateWithLifecycle()
+    val likedSongs by vm.likedSongs.collectAsStateWithLifecycle()
+    val downloadedTracks by vm.downloadedTracks.collectAsStateWithLifecycle()
+    val smartResume by vm.smartResumeSession.collectAsStateWithLifecycle()
 
     var menuSong by remember { mutableStateOf<Song?>(null) }
 
@@ -372,6 +377,30 @@ fun HomeScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // OpenSpot Dynamic Greeting + Quick Actions + Levyra Smart Resume
+        item {
+            OpenSpotGreetingAndQuickActions(
+                listenerName = currentUser?.displayName ?: settings.listenerName,
+                likedCount = likedSongs.size,
+                downloadCount = downloadedTracks.size,
+                onShuffleLiked = {
+                    vm.shufflePlayLikedOrHome()
+                    onOpenPlayer()
+                },
+                onOpenExplore = { onOpenExplore(null) },
+                onOpenSettings = onOpenSettings
+            )
+            smartResume?.let { sess ->
+                SmartResumeBannerCard(
+                    session = sess,
+                    onResume = {
+                        vm.resumeSmartSession()
+                        onOpenPlayer()
+                    }
+                )
             }
         }
 
