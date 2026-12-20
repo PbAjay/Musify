@@ -2,6 +2,7 @@ package com.ajayrajesh.musify.ui.screens
 
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -14,6 +15,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -75,6 +77,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -235,6 +238,14 @@ fun HomeScreen(
 
     val pagerState = rememberPagerState(pageCount = { heroSlides.size })
 
+    val glowTransition = rememberInfiniteTransition(label = "homeGlow")
+    val glowDrift by glowTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Reverse),
+        label = "homeGlowDrift"
+    )
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -243,6 +254,18 @@ fun HomeScreen(
                     colors = listOf(Color(0xFF130828), Color(0xFF0A0616), MusifyBackground, MusifyBackground)
                 )
             )
+            .drawBehind {
+                val c = Offset(size.width * (0.25f + 0.5f * glowDrift), 0f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(MusifyAccent.copy(alpha = 0.22f), Color.Transparent),
+                        center = c,
+                        radius = size.width * 0.9f
+                    ),
+                    radius = size.width * 0.9f,
+                    center = c
+                )
+            }
             .statusBarsPadding(),
         contentPadding = PaddingValues(bottom = 32.dp)
     ) {
@@ -258,13 +281,14 @@ fun HomeScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                     Box(
                         modifier = Modifier
-                            .size(42.dp)
+                            .size(44.dp)
                             .depth3DSurface(
-                                shape = RoundedCornerShape(13.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 elevation = 8.dp,
+                                spotColor = MusifyAccent,
                                 rimColor = MusifyVioletGlow.copy(alpha = 0.45f)
                             )
-                            .clip(RoundedCornerShape(13.dp))
+                            .clip(RoundedCornerShape(14.dp))
                     ) {
                         Image(
                             painter = painterResource(id = R.drawable.ic_musify_brand_logo),
@@ -278,7 +302,7 @@ fun HomeScreen(
                         Text(
                             text = "Musify",
                             color = Color.White,
-                            fontSize = 22.sp,
+                            fontSize = 24.sp,
                             fontWeight = FontWeight.Black,
                             letterSpacing = (-0.5).sp,
                             maxLines = 1
@@ -298,8 +322,6 @@ fun HomeScreen(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(CircleShape)
-                            .background(MusifySurface)
-                            .border(1.dp, MusifyCardBorder, CircleShape)
                             .clickable { onOpenStats() },
                         contentAlignment = Alignment.Center
                     ) {
@@ -307,16 +329,18 @@ fun HomeScreen(
                             imageVector = Icons.Rounded.Notifications,
                             contentDescription = "Listening Stats",
                             tint = Color.White,
-                            modifier = Modifier.size(21.dp)
+                            modifier = Modifier.size(26.dp)
                         )
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(top = 8.dp, end = 8.dp)
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFFFF3366))
-                        )
+                        if (hasUnreadNotifs) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 6.dp, end = 7.dp)
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFFF3B30))
+                            )
+                        }
                     }
 
                     Box(
@@ -365,6 +389,8 @@ fun HomeScreen(
                     HeroMoodBannerCard(
                         slide = slide,
                         coverArtUrl = artUrl,
+                        pageCount = heroSlides.size,
+                        currentPage = pagerState.currentPage,
                         onPlayClick = {
                             val feedSongs = homeSections.getOrNull(page)?.songs
                                 ?: homeSections.firstOrNull()?.songs
@@ -380,27 +406,8 @@ fun HomeScreen(
                     )
                 }
 
-                Spacer(Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    repeat(heroSlides.size) { idx ->
-                        val active = pagerState.currentPage == idx
-                        Box(
-                            modifier = Modifier
-                                .padding(horizontal = 4.dp)
-                                .width(if (active) 22.dp else 7.dp)
-                                .height(7.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(if (active) MusifyAccent else Color.White.copy(alpha = 0.28f))
-                        )
-                    }
-                }
             }
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(20.dp))
         }
 
         // 3. Explore 3x2 Atmospheric Glass Grid
@@ -452,7 +459,7 @@ fun HomeScreen(
             Spacer(Modifier.height(12.dp))
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(categories) { cat ->
                     CategoryCircleBadge(
@@ -475,7 +482,7 @@ fun HomeScreen(
                 Spacer(Modifier.height(12.dp))
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(13.dp)
                 ) {
                     items(recentlyAddedSongs, key = { it.id }) { song ->
                         RecentlyAddedSquareCard(
@@ -773,13 +780,15 @@ private fun SectionHeaderRow(
 private fun HeroMoodBannerCard(
     slide: HeroSlideSpec,
     coverArtUrl: String?,
+    pageCount: Int,
+    currentPage: Int,
     onPlayClick: () -> Unit
 ) {
     Tactile3DCard(
         modifier = Modifier
             .fillMaxWidth()
-            .height(212.dp),
-        shape = RoundedCornerShape(24.dp),
+            .height(206.dp),
+        shape = RoundedCornerShape(26.dp),
         highlightGradient = Brush.linearGradient(listOf(slide.bgTop, slide.bgBottom)),
         rimColor = MusifyVioletGlow.copy(alpha = 0.38f),
         elevation = 12.dp,
@@ -833,12 +842,11 @@ private fun HeroMoodBannerCard(
                 model = coverArtUrl,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                alpha = 0.62f,
+                alpha = 0.78f,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .width(175.dp)
+                    .fillMaxWidth(0.66f)
                     .fillMaxSize()
-                    .clip(RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp))
             )
         }
 
@@ -859,6 +867,27 @@ private fun HeroMoodBannerCard(
 
         SpecularSheenOverlay(modifier = Modifier.matchParentSize(), topAlpha = 0.14f)
 
+        // Page indicator lives inside the banner (bottom-center)
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            repeat(pageCount) { idx ->
+                val active = currentPage == idx
+                val dotWidth by animateDpAsState(if (active) 24.dp else 7.dp, tween(260), label = "heroDotW")
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 4.dp)
+                        .width(dotWidth)
+                        .height(7.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(if (active) MusifyVioletGlow else Color.White.copy(alpha = 0.32f))
+                )
+            }
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -869,9 +898,9 @@ private fun HeroMoodBannerCard(
                 Text(
                     text = slide.line1,
                     color = Color.White,
-                    fontSize = 27.sp,
+                    fontSize = 30.sp,
                     fontWeight = FontWeight.Black,
-                    lineHeight = 31.sp,
+                    lineHeight = 34.sp,
                     letterSpacing = (-0.6).sp
                 )
                 Text(
@@ -883,8 +912,8 @@ private fun HeroMoodBannerCard(
                             append(slide.line2Highlight)
                         }
                     },
-                    fontSize = 27.sp,
-                    lineHeight = 31.sp,
+                    fontSize = 30.sp,
+                    lineHeight = 34.sp,
                     letterSpacing = (-0.6).sp
                 )
                 Spacer(Modifier.height(6.dp))
@@ -899,16 +928,16 @@ private fun HeroMoodBannerCard(
             // Glowing Neon Purple Circular Play Button
             Box(
                 modifier = Modifier
-                    .size(50.dp)
+                    .size(54.dp)
                     .depth3DSurface(
                         shape = CircleShape,
-                        elevation = 10.dp,
+                        elevation = 12.dp,
                         spotColor = MusifyAccent,
                         ambientColor = MusifyAccent,
-                        rimColor = Color.White.copy(alpha = 0.35f)
+                        rimColor = Color.White.copy(alpha = 0.30f)
                     )
                     .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(MusifyAccent, MusifyVioletGlow)))
+                    .background(Brush.linearGradient(listOf(Color(0xFF8A12FF), MusifyAccent)))
                     .clickable { onPlayClick() },
                 contentAlignment = Alignment.Center
             ) {
@@ -931,8 +960,8 @@ private fun ExploreGlassCard(
     onClick: () -> Unit
 ) {
     Tactile3DCard(
-        modifier = modifier.height(92.dp),
-        shape = RoundedCornerShape(16.dp),
+        modifier = modifier.height(82.dp),
+        shape = RoundedCornerShape(18.dp),
         highlightGradient = Brush.linearGradient(listOf(tile.gradStart, tile.gradEnd)),
         rimColor = tile.glowColor.copy(alpha = 0.34f),
         elevation = 7.dp,
@@ -945,7 +974,7 @@ private fun ExploreGlassCard(
                 model = coverUrl,
                 contentDescription = tile.title,
                 contentScale = ContentScale.Crop,
-                alpha = 0.46f,
+                alpha = 0.60f,
                 modifier = Modifier.matchParentSize()
             )
         }
@@ -965,27 +994,27 @@ private fun ExploreGlassCard(
                 .matchParentSize()
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color.Black.copy(alpha = 0.12f), Color.Black.copy(alpha = 0.62f))
+                        listOf(Color.Black.copy(alpha = 0.05f), Color.Black.copy(alpha = 0.55f))
                     )
                 )
         )
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(11.dp),
+                .padding(horizontal = 12.dp, vertical = 9.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Icon(
                 imageVector = tile.icon,
                 contentDescription = tile.title,
-                tint = Color.White.copy(alpha = 0.92f),
-                modifier = Modifier.size(22.dp)
+                tint = Color(0xFFC77DFF),
+                modifier = Modifier.size(24.dp)
             )
             Text(
                 text = tile.title,
                 color = Color.White,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.ExtraBold,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1004,7 +1033,7 @@ private fun CategoryCircleBadge(
 
     Column(
         modifier = Modifier
-            .width(66.dp)
+            .width(58.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -1014,12 +1043,12 @@ private fun CategoryCircleBadge(
     ) {
         Box(
             modifier = Modifier
-                .size(58.dp)
+                .size(50.dp)
                 .depth3DSurface(
                     shape = CircleShape,
-                    elevation = 7.dp,
+                    elevation = 6.dp,
                     spotColor = spec.accent,
-                    rimColor = spec.accent.copy(alpha = 0.45f)
+                    rimColor = spec.accent.copy(alpha = 0.40f)
                 )
                 .clip(CircleShape)
                 .background(
@@ -1033,21 +1062,22 @@ private fun CategoryCircleBadge(
                 imageVector = spec.icon,
                 contentDescription = spec.label,
                 tint = spec.accent,
-                modifier = Modifier.size(26.dp)
+                modifier = Modifier.size(24.dp)
             )
         }
         Spacer(Modifier.height(7.dp))
         Text(
             text = spec.label,
-            color = Color.White.copy(alpha = 0.88f),
+            color = Color.White.copy(alpha = 0.80f),
             fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RecentlyAddedSquareCard(
     song: Song,
@@ -1060,23 +1090,28 @@ private fun RecentlyAddedSquareCard(
 
     Column(
         modifier = Modifier
-            .width(114.dp)
+            .width(84.dp)
             .graphicsLayer {
                 cameraDistance = 14f * density
                 scaleX = scale
                 scaleY = scale
             }
-            .clickable(interactionSource = interactionSource, indication = null) { onClick() }
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+                onLongClick = onMoreClick
+            )
     ) {
         Box(
             modifier = Modifier
-                .size(114.dp)
+                .size(84.dp)
                 .depth3DSurface(
-                    shape = RoundedCornerShape(16.dp),
-                    elevation = 8.dp,
+                    shape = RoundedCornerShape(14.dp),
+                    elevation = 7.dp,
                     rimColor = MusifyCardBorder
                 )
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(MusifySurface)
         ) {
             AsyncImage(
@@ -1088,36 +1123,21 @@ private fun RecentlyAddedSquareCard(
             SpecularSheenOverlay(modifier = Modifier.matchParentSize(), topAlpha = 0.12f)
         }
         Spacer(Modifier.height(7.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = song.title,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = song.artist,
-                    color = MusifyTextMuted,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            IconButton(
-                onClick = onMoreClick,
-                modifier = Modifier.size(24.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = "More options",
-                    tint = MusifyTextMuted,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        }
+        Text(
+            text = song.title,
+            color = Color.White,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = song.artist,
+            color = MusifyTextMuted,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
