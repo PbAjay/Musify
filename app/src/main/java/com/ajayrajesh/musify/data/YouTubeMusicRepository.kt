@@ -93,6 +93,26 @@ class YouTubeMusicRepository {
     private val prefetchGate = Semaphore(2)
     private val artistPortraitCache = ConcurrentHashMap<String, String>()
 
+    @Volatile
+    private var clientHealthStore: StreamClientHealthStore? = null
+
+    @Volatile
+    private var verifiedPinStore: VerifiedStreamPinStore? = null
+
+    /** Attaches Phase 1/3 persistent reliability & verified-stream-pin stores cleanly. */
+    fun attachReliabilityStores(
+        healthStore: StreamClientHealthStore?,
+        pinStore: VerifiedStreamPinStore? = null
+    ) {
+        clientHealthStore = healthStore
+        verifiedPinStore = pinStore
+    }
+
+    /** Clears cached stream URLs cleanly when network scope changes (e.g. Wi-Fi <-> 5G). */
+    fun clearStreamUrlCache() {
+        bundleCache.clear()
+    }
+
     suspend fun searchMusicOnly(
         rawQuery: String,
         optionalApiKey: String = ""
@@ -936,11 +956,17 @@ class YouTubeMusicRepository {
         verifyHttpOk: Boolean = false,
         skipNewPipe: Boolean = false
     ): StreamBundle? {
-        val cleanId = extractVideoId(song.youtubeUrl) ?: song.id.takeIf { it.length == 11 }
+        val pinnedVid = verifiedPinStore?.getPinned(song.id)?.videoId?.takeIf { it.length == 11 }
+        val cleanId = pinnedVid ?: extractVideoId(song.youtubeUrl) ?: song.id.takeIf { it.length == 11 }
+        val targetSong = if (pinnedVid != null && pinnedVid != song.id) {
+            song.copy(youtubeUrl = "https://www.youtube.com/watch?v=$pinnedVid")
+        } else {
+            song
+        }
 
         // Layer 1: NewPipeExtractor v0.27.1 FIRST (skipped automatically on retries after a NewPipe failure!)
         if (!skipNewPipe) {
-            val direct = filterPlayableStreams(fetchBundleViaNewPipe(song), excludeUrls, verifyHttpOk = true)
+            val direct = filterPlayableStreams(fetchBundleViaNewPipe(targetSong), excludeUrls, verifyHttpOk = true)
             if (direct != null) {
                 cacheBundle(song.id, direct)
                 return direct
@@ -1106,7 +1132,17 @@ class YouTubeMusicRepository {
             )
         )
 
-        for (spec in clients) {
+        val health = clientHealthStore
+        val orderedClients = if (health != null) {
+            val rankedNames = health.rankClients(clients.map { it.name })
+            val byName = clients.associateBy { it.name }
+            rankedNames.mapNotNull { byName[it] }
+        } else {
+            clients
+        }
+
+        for (spec in orderedClients) {
+            var specSucceeded = false
             try {
                 val payload = JsonObject().apply {
                     addProperty("videoId", videoId)
@@ -1201,9 +1237,16 @@ class YouTubeMusicRepository {
                         related = emptyList()
                     )
                     val verified = filterPlayableStreams(candidateBundle, excludeUrls, verifyHttpOk)
-                    if (verified != null) return verified
+                    if (verified != null) {
+                        specSucceeded = true
+                        health?.recordSuccess(spec.name)
+                        return verified
+                    }
                 }
             } catch (_: Exception) {
+            }
+            if (!specSucceeded) {
+                health?.recordFailure(spec.name)
             }
         }
         return null
@@ -1276,17 +1319,18 @@ class YouTubeMusicRepository {
         for (q in queries) {
             val candidates = searchMusicOnly(q)
                 .filter { it.id !in seenMirrorIds && it.id.length == 11 }
-                .sortedByDescending { cand ->
-                    val hay = "${cand.title} ${cand.artist}".lowercase()
-                    var score = 0
-                    score += titleTokens.count { hay.contains(it) } * 12
-                    score += artistTokens.count { hay.contains(it) } * 8
-                    if (song.durationSec > 0 && cand.durationSec > 0) {
-                        val diff = abs(song.durationSec - cand.durationSec)
-                        if (diff <= 12) score += 15 else if (diff <= 30) score += 6
-                    }
-                    score
+                .map { cand ->
+                    val eval = TrackVersionMatcher.evaluateCandidate(
+                        queryTitle = song.title,
+                        queryArtist = song.artist,
+                        expectedDurationSec = song.durationSec,
+                        candidate = StreamCandidateMeta(cand.id, cand.title, cand.artist, cand.durationSec)
+                    )
+                    cand to eval
                 }
+                .filterNot { (_, eval) -> eval.tributeMismatch }
+                .sortedByDescending { (_, eval) -> eval.score }
+                .map { (cand, _) -> cand }
                 .take(3)
 
             for (mirror in candidates) {
