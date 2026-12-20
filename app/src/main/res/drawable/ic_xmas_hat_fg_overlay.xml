@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Soft shadow cast under the fluffy brim where the Santa hat rests on the note -->
+    <path
+        android:fillColor="#5506020E"
+        android:pathData="M39.5,38.4 C45.2,37.8 53.0,39.4 58.2,42.3 C58.6,43.8 57.2,44.8 55.6,44.4 C50.4,42.2 44.2,41.0 39.2,40.8 C38.0,40.4 38.2,38.6 39.5,38.4 Z" />
+
+    <!-- Main crimson Santa hat body with rich 3D vertical shading -->
+    <path android:pathData="M40.8,37.4 C41.6,28.8 47.4,24.4 53.8,26.0 C58.4,27.2 60.4,32.6 56.6,40.2 C51.6,37.8 45.6,37.0 40.8,37.4 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="41"
+                android:startY="25"
+                android:endX="58"
+                android:endY="41">
+                <item android:color="#FFFF3B57" android:offset="0.0" />
+                <item android:color="#FFE51E3A" android:offset="0.52" />
+                <item android:color="#FF9B0C22" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Soft drooping tail of the Santa hat curving left toward the pom-pom (inside 66dp safe zone!) -->
+    <path android:pathData="M49.2,25.5 C43.2,24.0 36.8,26.8 34.4,31.6 C37.2,31.2 40.6,31.4 43.2,33.4 C45.0,30.2 47.4,27.6 49.2,25.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="49"
+                android:startY="25"
+                android:endX="34"
+                android:endY="33">
+                <item android:color="#FFE51E3A" android:offset="0.0" />
+                <item android:color="#FFB31028" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle glossy velvet highlight along the upper crown of the hat -->
+    <path
+        android:fillColor="#44FFFFFF"
+        android:pathData="M45.2,28.0 C48.4,26.6 52.8,27.0 54.8,29.0 C51.6,28.4 48.0,28.6 45.2,28.0 Z" />
+
+    <!-- Fluffy snowy white fur trim brim hugging the top of the music note -->
+    <path android:pathData="M39.4,36.2 C45.4,35.4 53.2,37.2 58.4,40.4 C59.8,41.2 59.6,43.5 57.6,43.8 C52.2,41.4 45.2,39.8 39.2,40.2 C37.4,40.0 37.4,36.6 39.4,36.2 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="38"
+                android:startY="35"
+                android:endX="58"
+                android:endY="44">
+                <item android:color="#FFFFFFFF" android:offset="0.0" />
+                <item android:color="#FFE6EEF9" android:offset="0.72" />
+                <item android:color="#FFC9D7EC" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Fluffy round snowy pom-pom at the drooping tip (center 33.8, 32.6 -> r=29.4dp from center, 100% safe!) -->
+    <path
+        android:fillColor="#FFCFDDF0"
+        android:pathData="M34.2,33.2 m-3.2,0 a3.2,3.2 0 1,0 6.4,0 a3.2,3.2 0 1,0 -6.4,0" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M33.8,32.5 m-3.0,0 a3.0,3.0 0 1,0 6.0,0 a3.0,3.0 0 1,0 -6.0,0" />
+
+    <!-- Festive green holly leaves + twin ruby berries on the right brim -->
+    <path
+        android:fillColor="#FF1DB954"
+        android:pathData="M53.0,39.2 C54.6,37.0 57.2,37.0 58.6,38.4 C57.2,39.8 55.2,40.4 53.0,39.2 Z" />
+    <path
+        android:fillColor="#FF148A3D"
+        android:pathData="M52.8,39.5 C54.4,41.4 56.8,42.2 58.4,41.2 C57.2,39.8 55.0,39.2 52.8,39.5 Z" />
+    <path
+        android:fillColor="#FFFF2A48"
+        android:pathData="M53.6,39.6 m-1.15,0 a1.15,1.15 0 1,0 2.3,0 a1.15,1.15 0 1,0 -2.3,0" />
+    <path
+        android:fillColor="#FFFFD54F"
+        android:pathData="M55.5,40.4 m-0.85,0 a0.85,0.85 0 1,0 1.7,0 a0.85,0.85 0 1,0 -1.7,0" />
+
+    <!-- Tiny golden sparkle near the top of the hat -->
+    <path
+        android:fillColor="#FFFFE066"
+        android:pathData="M62.5,27.0 L63.3,29.3 L65.6,30.1 L63.3,30.9 L62.5,33.2 L61.7,30.9 L59.4,30.1 L61.7,29.3 Z" />
+</vector>
