@@ -151,6 +151,18 @@ class MusifyDspProcessor : BaseAudioProcessor() {
     private var smoothedDryRms: Double = 0.0
     private var smoothedWetRms: Double = 0.0
     private var abGainMatchLinear: Double = 1.0
+    private val silenceWatchdog = DspSilenceSelfHealWatchdog()
+    private var lastParamsSignature: Int = 0
+
+    /** Number of times the DSP watchdog detected silent/poisoned wet output and self-healed. */
+    @Volatile
+    var silenceHealCount: Int = 0
+        private set
+
+    /** True while clean dry passthrough is enforced after a mid-song DSP silence/NaN fault. */
+    @Volatile
+    var silenceAutoBypassActive: Boolean = false
+        private set
 
     fun setAppContext(context: Context) {
         appContext = context.applicationContext
@@ -178,6 +190,8 @@ class MusifyDspProcessor : BaseAudioProcessor() {
 
     fun notifyTrackChanged() {
         pendingTrackReset.set(true)
+        silenceAutoBypassActive = false
+        silenceWatchdog.reset()
     }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
@@ -227,7 +241,11 @@ class MusifyDspProcessor : BaseAudioProcessor() {
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
-        if (pendingTrackReset.getAndSet(false)) { rack.reset() }
+        if (pendingTrackReset.getAndSet(false)) {
+            rack.reset()
+            silenceAutoBypassActive = false
+            silenceWatchdog.reset()
+        }
         pendingParams.getAndSet(null)?.let { applyParams(it.first, it.second) }
 
         val remaining = inputBuffer.remaining()
@@ -258,17 +276,21 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         val inBuf = inputBuffer.order(ByteOrder.LITTLE_ENDIAN)
 
         val startNs = System.nanoTime()
+        val inputStartPos = inBuf.position()
         val anyActive = active.enabled &&
             active.spatialMode != SpatialAudioMode.OFF &&
-            !MusifyNeuralCore.autoBypassActive
+            !MusifyNeuralCore.autoBypassActive &&
+            !silenceAutoBypassActive
         val targetWet = if (anyActive) 1.0 else 0.0
         val wetStep = 1.0 / (sampleRate * 0.025).coerceAtLeast(1.0)
+        val safePreGain = safeFinite(preGain).coerceIn(0.0625, 16.0)
 
         var sumSq = 0.0
         var drySumSq = 0.0
         var bassSq = 0.0
         var midSq = 0.0
         var trebleSq = 0.0
+        var nonFiniteWetCount = 0
 
         for (i in 0 until frameCount) {
             var raw16L: Short = 0
@@ -307,7 +329,9 @@ class MusifyDspProcessor : BaseAudioProcessor() {
                 }
             }
 
-            if (wet < targetWet) {
+            if (silenceAutoBypassActive) {
+                wet = 0.0
+            } else if (wet < targetWet) {
                 wet = (wet + wetStep).coerceAtMost(targetWet)
             } else if (wet > targetWet) {
                 wet = (wet - wetStep).coerceAtLeast(targetWet)
@@ -321,20 +345,28 @@ class MusifyDspProcessor : BaseAudioProcessor() {
                 outL = dryL
                 outR = dryR
             } else {
-                frame[0] = dryL * preGain
-                frame[1] = dryR * preGain
+                frame[0] = dryL * safePreGain
+                frame[1] = dryR * safePreGain
                 rack.processPreEq(frame)
                 rack.processPostEq(frame)
-                outL = dryL + (frame[0] - dryL) * wet
-                outR = dryR + (frame[1] - dryR) * wet
+                val wetL = frame[0]
+                val wetR = frame[1]
+                if (!wetL.isFinite() || !wetR.isFinite()) {
+                    nonFiniteWetCount++
+                    outL = dryL
+                    outR = dryR
+                } else {
+                    outL = safeFinite(dryL + (wetL - dryL) * wet).coerceIn(-1.0, 1.0)
+                    outR = safeFinite(dryR + (wetR - dryR) * wet).coerceIn(-1.0, 1.0)
+                }
             }
 
             val dryMono = (dryL + dryR) * 0.5
             drySumSq += dryMono * dryMono
             val mono = (outL + outR) * 0.5
             sumSq += mono * mono
-            lowPassMeter += (mono - lowPassMeter) * 0.032
-            midPassMeter += (mono - midPassMeter) * 0.24
+            lowPassMeter = safeFinite(lowPassMeter + (mono - lowPassMeter) * 0.032)
+            midPassMeter = safeFinite(midPassMeter + (mono - midPassMeter) * 0.24)
             val midSample = midPassMeter - lowPassMeter
             val trebleSample = mono - midPassMeter
             bassSq += lowPassMeter * lowPassMeter
@@ -367,42 +399,171 @@ class MusifyDspProcessor : BaseAudioProcessor() {
             }
         }
 
+        val bufDryRms = safeFinite(sqrt((drySumSq / frameCount).coerceAtLeast(0.0)))
+        var bufWetRms = safeFinite(sqrt((sumSq / frameCount).coerceAtLeast(0.0)))
+
+        // Real-time DSP silence / NaN self-heal watchdog: if audible dry audio collapses to silence
+        // (or non-finite bursts hit), immediately reset the rack, engage dry passthrough, and
+        // rewrite THIS buffer from dry input so not even one chunk stays silent.
+        if (anyActive && silenceWatchdog.observeBuffer(bufDryRms, bufWetRms, frameCount, sampleRate, nonFiniteWetCount)) {
+            rack.reset()
+            wet = 0.0
+            silenceAutoBypassActive = true
+            silenceHealCount++
+            resetMeterState()
+            out.clear()
+            inBuf.position(inputStartPos)
+            val healedStats = writeDryFallbackBuffer(inBuf, out, frameCount)
+            bufWetRms = healedStats.rms
+            bassSq = healedStats.bassSq
+            midSq = healedStats.midSq
+            trebleSq = healedStats.trebleSq
+        }
+
         inputBuffer.position(inputBuffer.limit())
 
-        val bufDryRms = sqrt(drySumSq / frameCount)
-        val bufWetRms = sqrt(sumSq / frameCount)
-        if (anyActive && bufDryRms > 0.005 && bufWetRms > 0.005) {
-            smoothedDryRms = if (smoothedDryRms == 0.0) bufDryRms else smoothedDryRms * 0.92 + bufDryRms * 0.08
-            smoothedWetRms = if (smoothedWetRms == 0.0) bufWetRms else smoothedWetRms * 0.92 + bufWetRms * 0.08
+        if (anyActive && !silenceAutoBypassActive && bufDryRms > 0.005 && bufWetRms > 0.005) {
+            smoothedDryRms = safeFinite(if (smoothedDryRms == 0.0) bufDryRms else smoothedDryRms * 0.92 + bufDryRms * 0.08)
+            smoothedWetRms = safeFinite(if (smoothedWetRms == 0.0) bufWetRms else smoothedWetRms * 0.92 + bufWetRms * 0.08)
             if (smoothedDryRms > 0.005) {
-                abGainMatchLinear = (smoothedWetRms / smoothedDryRms).coerceIn(0.70, 1.45)
+                abGainMatchLinear = safeFinite(smoothedWetRms / smoothedDryRms).coerceIn(0.70, 1.45)
             }
         }
 
-        val rms = bufWetRms.toFloat().coerceIn(0f, 1f)
-        val bassNorm = (sqrt(bassSq / frameCount).toFloat() * 3.0f).coerceIn(0f, 1f)
-        val midNorm = (sqrt(midSq / frameCount).toFloat() * 3.2f).coerceIn(0f, 1f)
-        val trebleNorm = (sqrt(trebleSq / frameCount).toFloat() * 3.6f).coerceIn(0f, 1f)
+        val rms = safeFloat(bufWetRms).coerceIn(0f, 1f)
+        val bassNorm = safeFloat(sqrt((bassSq / frameCount).coerceAtLeast(0.0)) * 3.0).coerceIn(0f, 1f)
+        val midNorm = safeFloat(sqrt((midSq / frameCount).coerceAtLeast(0.0)) * 3.2).coerceIn(0f, 1f)
+        val trebleNorm = safeFloat(sqrt((trebleSq / frameCount).coerceAtLeast(0.0)) * 3.6).coerceIn(0f, 1f)
 
-        liveEnergy = liveEnergy * 0.65f + (rms * 2.2f).coerceIn(0f, 1f) * 0.35f
-        liveBassPulse = liveBassPulse * 0.56f + bassNorm * 0.44f
-        liveMidPulse = liveMidPulse * 0.60f + midNorm * 0.40f
-        liveTreblePulse = liveTreblePulse * 0.58f + trebleNorm * 0.42f
+        liveEnergy = (safeFloat(liveEnergy.toDouble()) * 0.65f + (rms * 2.2f).coerceIn(0f, 1f) * 0.35f).coerceIn(0f, 1f)
+        liveBassPulse = (safeFloat(liveBassPulse.toDouble()) * 0.56f + bassNorm * 0.44f).coerceIn(0f, 1f)
+        liveMidPulse = (safeFloat(liveMidPulse.toDouble()) * 0.60f + midNorm * 0.40f).coerceIn(0f, 1f)
+        liveTreblePulse = (safeFloat(liveTreblePulse.toDouble()) * 0.58f + trebleNorm * 0.42f).coerceIn(0f, 1f)
 
         // Real-time beat-onset transient detector: spikes crisply on kicks & snares above moving floor
-        bassSlowFloor = if (bassSlowFloor == 0f) bassNorm else bassSlowFloor * 0.90f + bassNorm * 0.10f
-        midSlowFloor = if (midSlowFloor == 0f) midNorm else midSlowFloor * 0.90f + midNorm * 0.10f
+        val prevBassFloor = safeFloat(bassSlowFloor.toDouble())
+        val prevMidFloor = safeFloat(midSlowFloor.toDouble())
+        bassSlowFloor = if (prevBassFloor == 0f) bassNorm else prevBassFloor * 0.90f + bassNorm * 0.10f
+        midSlowFloor = if (prevMidFloor == 0f) midNorm else prevMidFloor * 0.90f + midNorm * 0.10f
         val bassFlux = ((bassNorm - bassSlowFloor * 1.07f) * 3.8f).coerceIn(0f, 1f)
         val midFlux = ((midNorm - midSlowFloor * 1.12f) * 1.5f).coerceIn(0f, 1f)
         val onset = (bassFlux + midFlux * 0.45f).coerceIn(0f, 1f)
-        liveBeatHit = maxOf(onset, liveBeatHit * 0.72f).coerceIn(0f, 1f)
+        liveBeatHit = maxOf(onset, safeFloat(liveBeatHit.toDouble()) * 0.72f).coerceIn(0f, 1f)
 
         out.flip()
         MusifyNeuralCore.recordBufferMetrics(System.nanoTime() - startNs, frameCount, sampleRate)
     }
 
+    private data class DryFallbackStats(
+        val rms: Double,
+        val bassSq: Double,
+        val midSq: Double,
+        val trebleSq: Double
+    )
+
+    private fun writeDryFallbackBuffer(inBuf: ByteBuffer, out: ByteBuffer, frameCount: Int): DryFallbackStats {
+        var sumSq = 0.0
+        var bassSq = 0.0
+        var midSq = 0.0
+        var trebleSq = 0.0
+        for (i in 0 until frameCount) {
+            var raw16L: Short = 0
+            var raw16R: Short = 0
+            var raw24L = 0
+            var raw24R = 0
+            val dryL: Double
+            val dryR: Double
+            when (inputEncoding) {
+                C.ENCODING_PCM_FLOAT -> {
+                    dryL = readFloatSample(inBuf)
+                    dryR = if (channels == 2) readFloatSample(inBuf) else dryL
+                }
+                C.ENCODING_PCM_24BIT -> {
+                    raw24L = readPcm24LeRaw(inBuf)
+                    dryL = raw24L.toDouble() / 8_388_608.0
+                    if (channels == 2) {
+                        raw24R = readPcm24LeRaw(inBuf)
+                        dryR = raw24R.toDouble() / 8_388_608.0
+                    } else {
+                        raw24R = raw24L
+                        dryR = dryL
+                    }
+                }
+                else -> {
+                    raw16L = inBuf.short
+                    dryL = raw16L / 32768.0
+                    if (channels == 2) {
+                        raw16R = inBuf.short
+                        dryR = raw16R / 32768.0
+                    } else {
+                        raw16R = raw16L
+                        dryR = dryL
+                    }
+                }
+            }
+            val mono = (dryL + dryR) * 0.5
+            sumSq += mono * mono
+            lowPassMeter = safeFinite(lowPassMeter + (mono - lowPassMeter) * 0.032)
+            midPassMeter = safeFinite(midPassMeter + (mono - midPassMeter) * 0.24)
+            val midSample = midPassMeter - lowPassMeter
+            val trebleSample = mono - midPassMeter
+            bassSq += lowPassMeter * lowPassMeter
+            midSq += midSample * midSample
+            trebleSq += trebleSample * trebleSample
+
+            when (outputEncoding) {
+                C.ENCODING_PCM_24BIT -> {
+                    if (inputEncoding == C.ENCODING_PCM_24BIT) {
+                        writePcm24Le(out, raw24L)
+                        if (channels == 2) writePcm24Le(out, raw24R)
+                    } else {
+                        writePcm24Le(out, (dryL.coerceIn(-1.0, 1.0) * 8_388_607.0).toInt())
+                        if (channels == 2) writePcm24Le(out, (dryR.coerceIn(-1.0, 1.0) * 8_388_607.0).toInt())
+                    }
+                }
+                C.ENCODING_PCM_FLOAT -> {
+                    out.putFloat(safeFloat(dryL))
+                    if (channels == 2) out.putFloat(safeFloat(dryR))
+                }
+                else -> {
+                    if (inputEncoding == C.ENCODING_PCM_16BIT) {
+                        out.putShort(raw16L)
+                        if (channels == 2) out.putShort(raw16R)
+                    } else {
+                        out.putShort((dryL.coerceIn(-1.0, 1.0) * 32_767.0).toInt().toShort())
+                        if (channels == 2) out.putShort((dryR.coerceIn(-1.0, 1.0) * 32_767.0).toInt().toShort())
+                    }
+                }
+            }
+        }
+        return DryFallbackStats(
+            rms = safeFinite(sqrt((sumSq / frameCount).coerceAtLeast(0.0))),
+            bassSq = safeFinite(bassSq),
+            midSq = safeFinite(midSq),
+            trebleSq = safeFinite(trebleSq)
+        )
+    }
+
+    private fun resetMeterState() {
+        liveEnergy = 0f
+        liveBassPulse = 0f
+        liveMidPulse = 0f
+        liveTreblePulse = 0f
+        liveBeatHit = 0f
+        lowPassMeter = 0.0
+        midPassMeter = 0.0
+        bassSlowFloor = 0.0f
+        midSlowFloor = 0.0f
+        smoothedDryRms = 0.0
+        smoothedWetRms = 0.0
+        abGainMatchLinear = 1.0
+    }
+
+    private fun safeFinite(x: Double): Double =
+        if (x.isFinite()) x else 0.0
+
     private fun safeFloat(x: Double): Float =
-        if (x.isNaN() || x.isInfinite()) 0f else x.coerceIn(-1.0, 1.0).toFloat()
+        if (!x.isFinite()) 0f else x.coerceIn(-1.0, 1.0).toFloat()
 
     private fun readFloatSample(buf: ByteBuffer): Double {
         val v = buf.float.toDouble()
@@ -423,45 +584,47 @@ class MusifyDspProcessor : BaseAudioProcessor() {
     }
 
     private fun applyParams(params: DspParams, calibration: HardwareCalibration = OutputHardwareOptimizer.currentCalibration()) {
+        val signature = computeParamsSignature(params)
+        if (signature != lastParamsSignature) {
+            lastParamsSignature = signature
+            silenceAutoBypassActive = false
+            silenceWatchdog.reset()
+        }
         active = params
-        preGain = 10.0.pow(params.preGainDb.toDouble() / 20.0)
+        val clampedPreGainDb = params.preGainDb.toDouble().takeIf { it.isFinite() }?.coerceIn(-24.0, 24.0) ?: 0.0
+        preGain = safeFinite(10.0.pow(clampedPreGainDb / 20.0)).coerceIn(0.0625, 16.0)
         rack.updateParams(params, calibration)
         if (!params.enabled || params.spatialMode == SpatialAudioMode.OFF) {
             wet = 0.0
             rack.reset()
+            silenceAutoBypassActive = false
+            silenceWatchdog.reset()
         }
+    }
+
+    private fun computeParamsSignature(params: DspParams): Int {
+        var h = params.enabled.hashCode()
+        h = 31 * h + params.spatialMode.hashCode()
+        h = 31 * h + params.qualityTier.hashCode()
+        h = 31 * h + params.preGainDb.toBits()
+        h = 31 * h + params.bassAmount.toBits()
+        h = 31 * h + params.exciterAmount.toBits()
+        h = 31 * h + params.eqDb.contentHashCode()
+        return h
     }
 
     override fun onFlush() {
         rack.reset()
-        liveEnergy = 0f
-        liveBassPulse = 0f
-        liveMidPulse = 0f
-        liveTreblePulse = 0f
-        liveBeatHit = 0f
-        lowPassMeter = 0.0
-        midPassMeter = 0.0
-        bassSlowFloor = 0.0f
-        midSlowFloor = 0.0f
-        smoothedDryRms = 0.0
-        smoothedWetRms = 0.0
-        abGainMatchLinear = 1.0
+        silenceAutoBypassActive = false
+        silenceWatchdog.reset()
+        resetMeterState()
     }
 
     override fun onReset() {
         rack.reset()
         wet = 0.0
-        liveEnergy = 0f
-        liveBassPulse = 0f
-        liveMidPulse = 0f
-        liveTreblePulse = 0f
-        liveBeatHit = 0f
-        lowPassMeter = 0.0
-        midPassMeter = 0.0
-        bassSlowFloor = 0.0f
-        midSlowFloor = 0.0f
-        smoothedDryRms = 0.0
-        smoothedWetRms = 0.0
-        abGainMatchLinear = 1.0
+        silenceAutoBypassActive = false
+        silenceWatchdog.reset()
+        resetMeterState()
     }
 }
