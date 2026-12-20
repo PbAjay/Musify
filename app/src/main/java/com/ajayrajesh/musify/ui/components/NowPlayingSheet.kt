@@ -138,14 +138,16 @@ fun NowPlayingSheet(
         val h = track.id.hashCode()
         ((h and 0x7FFF) / 32768f) * 60f
     }
-    var flowTimeSec by remember { mutableDoubleStateOf(trackSeed.toDouble()) }
-    var flowSpeed by remember { mutableFloatStateOf(0.25f) }
-    var bassPulse by remember { mutableFloatStateOf(0f) }
-    var energyPulse by remember { mutableFloatStateOf(0f) }
-
+    // State objects read ONLY inside GPU draw / graphicsLayer lambdas -> 0 recompositions/sec, butter-smooth 60 FPS!
+    val flowTimeState = remember { mutableDoubleStateOf(trackSeed.toDouble()) }
+    val bassPulseState = remember { mutableFloatStateOf(0f) }
+    val energyPulseState = remember { mutableFloatStateOf(0f) }
     val isActivelyPlaying = state.isPlaying && !state.isLoadingStream
-    LaunchedEffect(isActivelyPlaying) {
+    val playingRef = rememberUpdatedState(isActivelyPlaying)
+
+    LaunchedEffect(Unit) {
         var lastNanos = 0L
+        var currentSpeed = 0.55f
         while (true) {
             withFrameNanos { frameNanos ->
                 val dt = if (lastNanos == 0L) {
@@ -155,14 +157,18 @@ fun NowPlayingSheet(
                 }
                 lastNanos = frameNanos
 
-                val targetBass = if (isActivelyPlaying) MusifyAudioEnhancer.processor.liveBassPulse else 0f
-                val targetEnergy = if (isActivelyPlaying) MusifyAudioEnhancer.processor.liveEnergy else 0f
-                bassPulse += (targetBass - bassPulse) * (dt * 7.5f).coerceIn(0.05f, 0.35f)
-                energyPulse += (targetEnergy - energyPulse) * (dt * 5.0f).coerceIn(0.04f, 0.25f)
+                val playing = playingRef.value
+                val targetBass = if (playing) MusifyAudioEnhancer.processor.liveBassPulse else 0f
+                val targetEnergy = if (playing) MusifyAudioEnhancer.processor.liveEnergy else 0f
+                val b = bassPulseState.floatValue + (targetBass - bassPulseState.floatValue) * (dt * 7.5f).coerceIn(0.05f, 0.35f)
+                val e = energyPulseState.floatValue + (targetEnergy - energyPulseState.floatValue) * (dt * 5.0f).coerceIn(0.04f, 0.25f)
+                bassPulseState.floatValue = b
+                energyPulseState.floatValue = e
 
-                val targetSpeed = if (isActivelyPlaying) 1.0f + energyPulse * 0.42f else 0.18f
-                flowSpeed += (targetSpeed - flowSpeed) * (dt * 3.0f).coerceIn(0.02f, 0.20f)
-                flowTimeSec += (dt * flowSpeed).toDouble()
+                // Visibly smooth organic drift even while paused (0.48x), lively & expressive while playing (1.15x..1.75x)
+                val targetSpeed = if (playing) 1.15f + e * 0.60f else 0.48f
+                currentSpeed += (targetSpeed - currentSpeed) * (dt * 3.2f).coerceIn(0.02f, 0.22f)
+                flowTimeState.doubleValue += (dt * currentSpeed).toDouble()
             }
         }
     }
@@ -187,12 +193,8 @@ fun NowPlayingSheet(
         animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
         label = "coverBlur"
     )
-    val cardScale by animateFloatAsState(
-        targetValue = when {
-            lyricsOnTop -> 1.0f
-            isActivelyPlaying -> 1.0f + (bassPulse * 0.014f).coerceAtMost(0.018f)
-            else -> 0.968f
-        },
+    val baseCardScale by animateFloatAsState(
+        targetValue = if (lyricsOnTop || isActivelyPlaying) 1.0f else 0.968f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessLow
@@ -230,12 +232,12 @@ fun NowPlayingSheet(
                 }
             }
     ) {
-        // Full-bleed smooth non-repeating obsidian-violet silk aurora background
+        // Full-bleed 60 FPS draw-phase smooth non-repeating obsidian-violet liquid glow
         ObsidianAuroraCanvas(
-            flowTimeSec = flowTimeSec,
+            flowTimeProvider = { flowTimeState.doubleValue },
             themeAccent = themeAccent,
-            bassPulse = bassPulse,
-            energyPulse = energyPulse,
+            bassProvider = { bassPulseState.floatValue },
+            energyProvider = { energyPulseState.floatValue },
             seedOffset = trackSeed,
             modifier = Modifier.fillMaxSize()
         )
@@ -310,22 +312,23 @@ fun NowPlayingSheet(
                         .build()
                 }
 
-                // Soft breathing aura right behind the card
-                val auraAlpha = (0.14f + bassPulse * 0.24f + lyricsReveal * 0.08f).coerceIn(0.10f, 0.44f)
+                // Soft breathing aura right behind the card (draw-phase animated — zero recomposition)
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(0.96f)
+                        .fillMaxWidth(0.98f)
                         .aspectRatio(1f)
                         .graphicsLayer {
+                            val bp = bassPulseState.floatValue
                             translationX = swipeVisualOffset * 0.6f
-                            scaleX = 1.03f + bassPulse * 0.04f
-                            scaleY = 1.03f + bassPulse * 0.04f
+                            scaleX = 1.03f + bp * 0.055f
+                            scaleY = 1.03f + bp * 0.055f
+                            alpha = (0.52f + bp * 0.40f + lyricsReveal * 0.14f).coerceIn(0.40f, 1.0f)
                         }
                         .background(
                             Brush.radialGradient(
                                 colors = listOf(
-                                    lerp(MusifyAccent, themeAccent, 0.55f).copy(alpha = auraAlpha),
-                                    MusifyMagenta.copy(alpha = auraAlpha * 0.35f),
+                                    lerp(MusifyAccent, themeAccent, 0.52f).copy(alpha = 0.42f),
+                                    MusifyMagenta.copy(alpha = 0.16f),
                                     Color.Transparent
                                 )
                             ),
@@ -339,9 +342,14 @@ fun NowPlayingSheet(
                         .fillMaxWidth(0.90f)
                         .aspectRatio(1f)
                         .graphicsLayer {
+                            val liveScale = if (lyricsOnTop) {
+                                baseCardScale
+                            } else {
+                                baseCardScale + (bassPulseState.floatValue * 0.014f).coerceAtMost(0.018f)
+                            }
                             translationX = swipeVisualOffset
-                            scaleX = cardScale
-                            scaleY = cardScale
+                            scaleX = liveScale
+                            scaleY = liveScale
                         }
                         .shadow(
                             elevation = 24.dp,
@@ -523,7 +531,7 @@ fun NowPlayingSheet(
             AuroraGradientSeekBar(
                 progress = progress,
                 isPlaying = isActivelyPlaying,
-                flowTimeSec = flowTimeSec,
+                flowTimeProvider = { flowTimeState.doubleValue },
                 isScrubbing = scrubbing,
                 onScrub = { frac ->
                     scrubbing = true
@@ -625,15 +633,22 @@ fun NowPlayingSheet(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier.size(76.dp)
                 ) {
-                    // Subtle soft violet halo behind the Play/Pause button when active
+                    // Subtle soft violet halo behind the Play/Pause button (draw-phase animated)
                     if (isActivelyPlaying) {
                         Box(
                             modifier = Modifier
-                                .size((68f + bassPulse * 10f).dp)
+                                .size(74.dp)
+                                .graphicsLayer {
+                                    val bp = bassPulseState.floatValue
+                                    val s = 0.94f + bp * 0.16f
+                                    scaleX = s
+                                    scaleY = s
+                                    alpha = (0.62f + bp * 0.38f).coerceIn(0.50f, 1.0f)
+                                }
                                 .background(
                                     Brush.radialGradient(
                                         listOf(
-                                            MusifyVioletGlow.copy(alpha = (0.28f + bassPulse * 0.22f).coerceIn(0f, 0.50f)),
+                                            MusifyVioletGlow.copy(alpha = 0.45f),
                                             Color.Transparent
                                         )
                                     ),
@@ -1048,66 +1063,67 @@ fun NowPlayingSheet(
 }
 
 /**
- * Seamless, Non-Repeating Obsidian-Violet Atmospheric Mesh Glow.
+ * Seamless, Non-Repeating Obsidian-Violet Liquid Mesh Glow (60 FPS Draw-Phase Only).
  *
- * Renders 6 overlapping, ultra-soft multi-stop radial plumes with zero hard borders, zero
- * polygon edges, and zero separation bands. Driven by a continuous monotonic clock with
- * mutually irrational frequency ratios so the ambient lighting drifts organically forever
- * without looping or snapping.
+ * Renders 5 sculpted, completely borderless multi-stop radial light pools (zero hard edges,
+ * zero diagonal lines or separation bands) gliding continuously along Lissajous paths with
+ * mutually irrational frequency ratios so the motion is unmistakably visible, silky smooth,
+ * and never loops or repeats.
  */
 @Composable
 private fun ObsidianAuroraCanvas(
-    flowTimeSec: Double,
+    flowTimeProvider: () -> Double,
     themeAccent: Color,
-    bassPulse: Float,
-    energyPulse: Float,
+    bassProvider: () -> Float,
+    energyProvider: () -> Float,
     seedOffset: Float,
     modifier: Modifier = Modifier
 ) {
-    // Harmonize Musify's obsidian-violet identity gently with the current track's artwork accent
-    val primaryViolet = remember(themeAccent) { lerp(MusifyAccent, themeAccent, 0.26f) }
-    val glowViolet = remember(themeAccent) { lerp(MusifyVioletGlow, themeAccent, 0.22f) }
-    val orchidMagenta = remember(themeAccent) { lerp(MusifyMagenta, themeAccent, 0.16f) }
-    val deepIndigo = remember(themeAccent) { lerp(MusifyVioletDeep, themeAccent, 0.24f) }
-    val artMist = remember(themeAccent) { lerp(themeAccent, MusifyVioletGlow, 0.42f) }
+    // Rich obsidian-violet palette subtly tinted by the current song's artwork
+    val electricViolet = remember(themeAccent) { lerp(MusifyAccent, themeAccent, 0.28f) }
+    val neonGlow = remember(themeAccent) { lerp(MusifyVioletGlow, themeAccent, 0.24f) }
+    val orchidMagenta = remember(themeAccent) { lerp(MusifyMagenta, themeAccent, 0.20f) }
+    val artworkMist = remember(themeAccent) { lerp(themeAccent, MusifyVioletGlow, 0.36f) }
+    val deepRoyal = remember(themeAccent) { lerp(MusifyVioletDeep, themeAccent, 0.25f) }
 
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
         if (w <= 1f || h <= 1f) return@Canvas
 
-        // Smooth seamless obsidian base
+        // Deep obsidian canvas base
         drawRect(
             brush = Brush.verticalGradient(
                 colorStops = arrayOf(
-                    0.00f to Color(0xFF0A0615),
-                    0.45f to Color(0xFF070510),
-                    0.80f to Color(0xFF06040D),
-                    1.00f to Color(0xFF040308)
+                    0.00f to Color(0xFF090512),
+                    0.50f to Color(0xFF06040E),
+                    1.00f to Color(0xFF030207)
                 )
             )
         )
 
-        val t = flowTimeSec
-        val breath = 1f + bassPulse * 0.16f + energyPulse * 0.09f
-        val radBreath = 1f + bassPulse * 0.07f + energyPulse * 0.04f
+        val t = flowTimeProvider()
+        val bass = bassProvider()
+        val energy = energyProvider()
+        val breath = 1f + bass * 0.22f + energy * 0.12f
+        val radBreath = 1f + bass * 0.08f + energy * 0.05f
 
-        fun drawSoftPlume(
+        fun drawLiquidPool(
             cx: Float,
             cy: Float,
             radius: Float,
             coreColor: Color,
-            midColor: Color,
+            haloColor: Color,
             peakAlpha: Float
         ) {
-            val a = peakAlpha.coerceIn(0f, 0.50f)
+            val a = peakAlpha.coerceIn(0f, 0.68f)
             drawCircle(
                 brush = Brush.radialGradient(
                     colorStops = arrayOf(
                         0.00f to coreColor.copy(alpha = a),
-                        0.28f to coreColor.copy(alpha = a * 0.72f),
-                        0.56f to midColor.copy(alpha = a * 0.34f),
-                        0.82f to midColor.copy(alpha = a * 0.10f),
+                        0.26f to coreColor.copy(alpha = a * 0.76f),
+                        0.54f to haloColor.copy(alpha = a * 0.36f),
+                        0.80f to haloColor.copy(alpha = a * 0.10f),
                         1.00f to Color.Transparent
                     ),
                     center = Offset(cx, cy),
@@ -1118,87 +1134,75 @@ private fun ObsidianAuroraCanvas(
             )
         }
 
-        // Plume 1: Large electric-violet mist gliding smoothly across upper-left to center
-        val p1x = w * (0.24f + 0.28f * sin(t * 0.097 + seedOffset).toFloat() + 0.12f * cos(t * 0.157 + 0.6).toFloat())
-        val p1y = h * (0.22f + 0.16f * cos(t * 0.123 + 1.1).toFloat() + 0.07f * sin(t * 0.073).toFloat())
-        drawSoftPlume(
+        // Pool 1: Sculpted electric-violet glow sweeping gracefully across top & upper-left
+        val p1x = w * (0.34f + 0.42f * sin(t * 0.371 + seedOffset).toFloat() + 0.12f * cos(t * 0.601 + 0.7).toFloat())
+        val p1y = h * (0.20f + 0.15f * cos(t * 0.443 + 1.2).toFloat() + 0.06f * sin(t * 0.271).toFloat())
+        drawLiquidPool(
             cx = p1x,
             cy = p1y,
-            radius = w * 1.15f * radBreath,
-            coreColor = primaryViolet,
-            midColor = deepIndigo,
-            peakAlpha = 0.34f * breath
+            radius = w * 0.76f * radBreath,
+            coreColor = electricViolet,
+            haloColor = deepRoyal,
+            peakAlpha = 0.56f * breath
         )
 
-        // Plume 2: Soft neon orchid-magenta haze drifting across right & mid-upper field
-        val p2x = w * (0.80f + 0.24f * cos(t * 0.113 + 2.3 + seedOffset).toFloat() + 0.10f * sin(t * 0.183).toFloat())
-        val p2y = h * (0.38f + 0.18f * sin(t * 0.101 + 0.9).toFloat() + 0.06f * cos(t * 0.167).toFloat())
-        drawSoftPlume(
+        // Pool 2: Vivid neon orchid-magenta mist weaving across right & behind the artwork
+        val p2x = w * (0.70f + 0.38f * cos(t * 0.419 + 2.1 + seedOffset).toFloat() + 0.11f * sin(t * 0.677).toFloat())
+        val p2y = h * (0.36f + 0.19f * sin(t * 0.353 + 0.8).toFloat() + 0.06f * cos(t * 0.571).toFloat())
+        drawLiquidPool(
             cx = p2x,
             cy = p2y,
-            radius = w * 1.05f * radBreath,
+            radius = w * 0.70f * radBreath,
             coreColor = orchidMagenta,
-            midColor = primaryViolet,
-            peakAlpha = 0.26f * breath
+            haloColor = electricViolet,
+            peakAlpha = 0.48f * breath
         )
 
-        // Plume 3: Track-artwork tinted center-aura weaving softly behind the album cover
-        val p3x = w * (0.50f + 0.20f * sin(t * 0.083 + 3.7 + seedOffset).toFloat() + 0.09f * cos(t * 0.134).toFloat())
-        val p3y = h * (0.34f + 0.12f * cos(t * 0.109 + 2.1).toFloat() + 0.05f * sin(t * 0.179).toFloat())
-        drawSoftPlume(
+        // Pool 3: Artwork-tinted luminous mist drifting organically behind the cover card
+        val p3x = w * (0.50f + 0.34f * sin(t * 0.311 + 3.9 + seedOffset).toFloat() + 0.10f * cos(t * 0.503).toFloat())
+        val p3y = h * (0.33f + 0.16f * cos(t * 0.389 + 2.4).toFloat() + 0.05f * sin(t * 0.631).toFloat())
+        drawLiquidPool(
             cx = p3x,
             cy = p3y,
-            radius = w * 0.96f * radBreath,
-            coreColor = artMist,
-            midColor = primaryViolet,
-            peakAlpha = 0.24f * breath
+            radius = w * 0.64f * radBreath,
+            coreColor = artworkMist,
+            haloColor = electricViolet,
+            peakAlpha = 0.44f * breath
         )
 
-        // Plume 4: Deep indigo-violet atmospheric swell in the mid-left background
-        val p4x = w * (0.14f + 0.22f * cos(t * 0.071 + 4.4).toFloat() + 0.10f * sin(t * 0.115 + seedOffset).toFloat())
-        val p4y = h * (0.52f + 0.14f * sin(t * 0.089 + 1.8).toFloat())
-        drawSoftPlume(
+        // Pool 4: Soft luminous violet highlight floating along upper-right / crown
+        val p4x = w * (0.56f + 0.40f * cos(t * 0.487 + 1.5).toFloat() + 0.10f * sin(t * 0.293 + seedOffset).toFloat())
+        val p4y = h * (0.14f + 0.12f * sin(t * 0.521 + 2.8).toFloat())
+        drawLiquidPool(
             cx = p4x,
             cy = p4y,
-            radius = w * 1.12f * radBreath,
-            coreColor = deepIndigo,
-            midColor = primaryViolet,
-            peakAlpha = 0.30f * breath
+            radius = w * 0.58f * radBreath,
+            coreColor = neonGlow,
+            haloColor = electricViolet,
+            peakAlpha = 0.38f * breath
         )
 
-        // Plume 5: Soft luminous violet crown mist near the top bar
-        val p5x = w * (0.52f + 0.30f * cos(t * 0.127 + 1.4).toFloat() + 0.08f * sin(t * 0.205 + seedOffset).toFloat())
-        val p5y = h * (0.09f + 0.09f * sin(t * 0.149 + 2.7).toFloat())
-        drawSoftPlume(
+        // Pool 5: Deep indigo-violet atmospheric undertow below the cover card
+        val p5x = w * (0.38f + 0.36f * sin(t * 0.263 + 5.1).toFloat() + 0.12f * cos(t * 0.431 + seedOffset).toFloat())
+        val p5y = h * (0.56f + 0.11f * cos(t * 0.337 + 0.5).toFloat())
+        drawLiquidPool(
             cx = p5x,
             cy = p5y,
-            radius = w * 0.88f * radBreath,
-            coreColor = glowViolet,
-            midColor = primaryViolet,
-            peakAlpha = 0.22f * breath
+            radius = w * 0.72f * radBreath,
+            coreColor = deepRoyal,
+            haloColor = electricViolet,
+            peakAlpha = 0.42f * breath
         )
 
-        // Plume 6: Gentle ambient undertow beneath the artwork, seamlessly fading into obsidian
-        val p6x = w * (0.62f + 0.24f * sin(t * 0.067 + 5.2).toFloat() + 0.09f * cos(t * 0.109 + seedOffset).toFloat())
-        val p6y = h * (0.62f + 0.10f * cos(t * 0.083 + 0.5).toFloat())
-        drawSoftPlume(
-            cx = p6x,
-            cy = p6y,
-            radius = w * 0.94f * radBreath,
-            coreColor = primaryViolet,
-            midColor = deepIndigo,
-            peakAlpha = 0.16f * breath
-        )
-
-        // Smooth vertical obsidian grounding vignette so title, seekbar & controls stay ultra-crisp
+        // Smooth bottom obsidian grounding vignette so title, seekbar & controls stay ultra-crisp
         drawRect(
             brush = Brush.verticalGradient(
                 colorStops = arrayOf(
-                    0.00f to Color.Black.copy(alpha = 0.18f),
+                    0.00f to Color.Black.copy(alpha = 0.16f),
                     0.22f to Color.Transparent,
                     0.58f to Color.Black.copy(alpha = 0.14f),
                     0.82f to Color(0xFF06040D).copy(alpha = 0.78f),
-                    1.00f to Color(0xFF05030A).copy(alpha = 0.95f)
+                    1.00f to Color(0xFF040308).copy(alpha = 0.95f)
                 )
             )
         )
@@ -1212,7 +1216,7 @@ private fun ObsidianAuroraCanvas(
 private fun AuroraGradientSeekBar(
     progress: Float,
     isPlaying: Boolean,
-    flowTimeSec: Double,
+    flowTimeProvider: () -> Double,
     isScrubbing: Boolean,
     onScrub: (Float) -> Unit,
     onScrubFinished: (Float) -> Unit,
@@ -1293,7 +1297,8 @@ private fun AuroraGradientSeekBar(
 
             // Subtle organic non-repeating light glint drifting along the played track
             if (isPlaying) {
-                val glintFrac = (0.5f + 0.42f * sin(flowTimeSec * 0.47).toFloat() * cos(flowTimeSec * 0.29).toFloat()).coerceIn(0.06f, 0.94f)
+                val ft = flowTimeProvider()
+                val glintFrac = (0.5f + 0.42f * sin(ft * 0.67).toFloat() * cos(ft * 0.41).toFloat()).coerceIn(0.06f, 0.94f)
                 val glintX = trackStart + (thumbX - trackStart) * glintFrac
                 val glintRadius = 18.dp.toPx()
                 drawLine(
