@@ -112,41 +112,60 @@ object MusifyVaultCrypto {
      * Decrypts ENC1: payloads via AndroidKeyStore AES-256-GCM.
      * Transparently passes through legacy v1.3.x plaintext strings for zero-data-loss migration.
      */
-    fun decryptString(stored: String): String {
-        if (!stored.startsWith(ENC_PREFIX)) return stored
+    /** Strict authenticated decryption. Authentication/key failures remain failures, never empty data. */
+    fun decryptStringStrict(stored: String): Result<String> {
+        if (!stored.startsWith(ENC_PREFIX)) return Result.success(stored)
         return runCatching {
             val raw = Base64.decode(stored.removePrefix(ENC_PREFIX), Base64.NO_WRAP)
-            if (raw.size <= GCM_IV_LEN) return ""
+            require(raw.size > GCM_IV_LEN + 16) { "Encrypted value is truncated" }
             val iv = raw.copyOfRange(0, GCM_IV_LEN)
             val cipherBytes = raw.copyOfRange(GCM_IV_LEN, raw.size)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateMasterKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
             String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
-        }.getOrDefault("")
+        }.fold(
+            onSuccess = { Result.success(it) },
+            onFailure = { Result.failure(VaultEncryptionException("Encrypted value could not be authenticated or decrypted", it)) }
+        )
     }
+
+    /** Compatibility API for legacy callers. Security-sensitive reads should use decryptStringStrict. */
+    fun decryptString(stored: String): String = decryptStringStrict(stored).getOrDefault("")
 
     fun isEncryptedPayload(stored: String?): Boolean = stored?.startsWith(ENC_PREFIX) == true
 
     fun getOrCreateAudioVaultKey(context: Context): ByteArray {
-        cachedAudioKeyBytes?.let { return it }
+        cachedAudioKeyBytes?.let { return it.copyOf() }
         synchronized(this) {
-            cachedAudioKeyBytes?.let { return it }
+            cachedAudioKeyBytes?.let { return it.copyOf() }
             val prefs = context.applicationContext.getSharedPreferences(VAULT_PREFS, Context.MODE_PRIVATE)
             val existing = prefs.getString(KEY_WRAPPED_AUDIO_KEY, null)
-            if (!existing.isNullOrBlank()) {
-                val decoded = runCatching {
-                    Base64.decode(decryptString(existing), Base64.NO_WRAP)
-                }.getOrNull()
-                if (decoded != null && decoded.size == 32) {
-                    cachedAudioKeyBytes = decoded
-                    return decoded
+            if (existing != null) {
+                // Never silently replace an unreadable wrapped key: doing so would permanently
+                // orphan every existing .msfy file encrypted with the original key.
+                if (existing.isBlank()) throw VaultEncryptionException("Stored audio vault key is empty")
+                val plain = decryptStringStrict(existing).getOrElse { throw it }
+                val decoded = runCatching { Base64.decode(plain, Base64.NO_WRAP) }
+                    .getOrElse { throw VaultEncryptionException("Stored audio vault key is malformed", it) }
+                if (decoded.size != 32) {
+                    decoded.fill(0)
+                    throw VaultEncryptionException("Stored audio vault key has an invalid length")
                 }
+                cachedAudioKeyBytes = decoded
+                return decoded.copyOf()
             }
             val fresh = ByteArray(32).also { secureRandom.nextBytes(it) }
-            val wrapped = encryptString(Base64.encodeToString(fresh, Base64.NO_WRAP))
-            prefs.edit().putString(KEY_WRAPPED_AUDIO_KEY, wrapped).apply()
-            cachedAudioKeyBytes = fresh
-            return fresh
+            try {
+                val wrapped = encryptString(Base64.encodeToString(fresh, Base64.NO_WRAP))
+                if (!prefs.edit().putString(KEY_WRAPPED_AUDIO_KEY, wrapped).commit()) {
+                    throw VaultEncryptionException("Could not persist the audio vault key")
+                }
+                cachedAudioKeyBytes = fresh.copyOf()
+                return fresh.copyOf()
+            } catch (e: Exception) {
+                fresh.fill(0)
+                throw if (e is VaultEncryptionException) e else VaultEncryptionException("Could not initialize audio vault key", e)
+            }
         }
     }
 
@@ -353,9 +372,48 @@ object MusifyVaultCrypto {
         return SecretKeySpec(encoded, "AES")
     }
 
+    /** Store a PIN using a per-PIN random salt and PBKDF2; never use a fixed salt. */
     fun hashPin(pin: String): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-            .digest("musify_pin_salt_v1:$pin".toByteArray(Charsets.UTF_8))
-        return Base64.encodeToString(digest, Base64.NO_WRAP)
+        require(pin.length == 4 && pin.all(Char::isDigit)) { "PIN must contain exactly four digits" }
+        val salt = ByteArray(16).also { secureRandom.nextBytes(it) }
+        val iterations = 210_000
+        val spec = PBEKeySpec(pin.toCharArray(), salt, iterations, 256)
+        val derived = try {
+            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+        }
+        return listOf("pbkdf2_pin_v1", iterations.toString(), salt.toHex(), derived.toHex()).joinToString("\$")
+    }
+
+    /** Supports legacy fixed-salt SHA-256 PINs and upgrades them on the next save. */
+    fun verifyPin(pin: String, encoded: String): Boolean {
+        if (pin.length != 4 || !pin.all(Char::isDigit)) return false
+        if (!encoded.startsWith("pbkdf2_pin_v1\$")) {
+            val legacy = MessageDigest.getInstance("SHA-256")
+                .digest("musify_pin_salt_v1:$pin".toByteArray(Charsets.UTF_8))
+            val expected = runCatching { Base64.decode(encoded, Base64.NO_WRAP) }.getOrNull() ?: return false
+            return MessageDigest.isEqual(legacy, expected)
+        }
+        val parts = encoded.split('$')
+        if (parts.size != 4 || parts[0] != "pbkdf2_pin_v1") return false
+        val iterations = parts[1].toIntOrNull()?.takeIf { it in 100_000..600_000 } ?: return false
+        val salt = parts[2].hexToBytesOrNull() ?: return false
+        val expected = parts[3].hexToBytesOrNull() ?: return false
+        if (salt.size != 16 || expected.size != 32) return false
+        val spec = PBEKeySpec(pin.toCharArray(), salt, iterations, 256)
+        val actual = try {
+            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+        }
+        return MessageDigest.isEqual(actual, expected)
+    }
+
+    private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
+
+    private fun String.hexToBytesOrNull(): ByteArray? {
+        if (length % 2 != 0 || any { it.digitToIntOrNull(16) == null }) return null
+        return runCatching { chunked(2).map { it.toInt(16).toByte() }.toByteArray() }.getOrNull()
     }
 }
