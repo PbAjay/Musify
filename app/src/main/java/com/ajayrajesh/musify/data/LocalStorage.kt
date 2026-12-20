@@ -70,7 +70,17 @@ class LocalStorage(context: Context) {
 
     private fun readDecrypted(key: String): String? {
         val raw = prefs.getString(key, null) ?: return null
-        return MusifyVaultCrypto.decryptString(raw).takeIf { it.isNotBlank() }
+        // An authentication failure must never crash app start-up (callers treat null as "use defaults"),
+        // but the undecryptable blob is preserved once so a transient Keystore failure can't destroy
+        // a recoverable library when defaults are written back.
+        return MusifyVaultCrypto.decryptStringStrict(raw).fold(
+            onSuccess = { it.takeIf { v -> v.isNotBlank() } },
+            onFailure = {
+                val backupKey = "unreadable_backup_$key"
+                if (!prefs.contains(backupKey)) prefs.edit().putString(backupKey, raw).apply()
+                null
+            }
+        )
     }
 
     private fun writeEncrypted(key: String, plainJson: String): Boolean {
@@ -172,7 +182,7 @@ class LocalStorage(context: Context) {
     fun getCachedLyrics(songId: String): LyricsData? {
         if (songId.isBlank()) return null
         val raw = lyricsPrefs.getString("lyr_$songId", null) ?: return null
-        val json = MusifyVaultCrypto.decryptString(raw)
+        val json = MusifyVaultCrypto.decryptStringStrict(raw).getOrNull() ?: return null // cache: miss, not crash
         if (json.isBlank()) return null
         return runCatching { gson.fromJson(json, LyricsData::class.java) }.getOrNull()
     }
