@@ -26,14 +26,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import androidx.compose.ui.layout.ContentScale
 import com.ajayrajesh.musify.BuildConfig
 import com.ajayrajesh.musify.R
-import com.ajayrajesh.musify.audio.MusifyAudioEnhancer
 import com.ajayrajesh.musify.data.DataUsageTracker
 import com.ajayrajesh.musify.model.AudioQuality
 import com.ajayrajesh.musify.model.EnhancerLevel
@@ -554,21 +552,8 @@ private fun SettingsTopicRow(
 @Composable
 private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
     val settings by vm.settings.collectAsStateWithLifecycle()
-    val playerState by vm.playerState.collectAsStateWithLifecycle()
-    val outputDevice by MusifyAudioEnhancer.activeOutputLabel.collectAsStateWithLifecycle()
-    val diag by com.ajayrajesh.musify.audio.core.MusifyNeuralCore.diagnostics.collectAsStateWithLifecycle()
     val losslessCacheBytes by vm.losslessCacheBytes.collectAsStateWithLifecycle()
     val losslessCacheCount by vm.losslessCacheCount.collectAsStateWithLifecycle()
-    val installedModel by vm.installedModelInfo.collectAsStateWithLifecycle()
-    val verifiedRemote by vm.verifiedRemoteServer.collectAsStateWithLifecycle()
-    val flacServer by vm.flacServerStatus.collectAsStateWithLifecycle()
-    var remoteUrlInput by remember(settings.remoteNeuralServerUrl) { mutableStateOf(settings.remoteNeuralServerUrl) }
-    var remoteTokenInput by remember(settings.remoteNeuralApiToken) { mutableStateOf(settings.remoteNeuralApiToken) }
-    val modelFilePicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) vm.importNeuralModelFromUri(uri)
-    }
 
     Column(
         modifier = Modifier
@@ -577,105 +562,6 @@ private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(MusifySurface)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            val credits = playerState.currentCredits
-            val srcRateKhz = if (diag.sourceSampleRateHz == 44_100) "44.1" else "${diag.sourceSampleRateHz / 1000}"
-            val outRateKhz = if (diag.outputSampleRateHz == 44_100) "44.1" else "${diag.outputSampleRateHz / 1000}"
-
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("SOURCE QUALITY", color = MusifyTextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    text = if (credits != null) "${diag.sourceCodec} • ${diag.sourceBitrateKbps} kbps • $srcRateKhz kHz" else "Waiting for track...",
-                    color = Color.White,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = diag.sourceFormatNote,
-                    color = MusifyTextMuted,
-                    fontSize = 10.sp
-                )
-            }
-
-            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("MUSIFY PROCESSING", color = MusifyTextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    text = diag.engineStatus.label,
-                    color = if (diag.neuralChunksBlended > 0L) MusifyEmerald else Color.White,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = "${diag.processingFormat} • ${diag.hardwareProfileLabel}",
-                    color = MusifyTextMuted,
-                    fontSize = 11.sp
-                )
-            }
-
-            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("OUTPUT QUALITY", color = MusifyEmerald, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    text = when {
-                        diag.flacContainerActive && diag.flacStatusLabel.contains("your server", ignoreCase = true) -> diag.sourceCodec
-                        diag.flacContainerActive -> "24-bit / 44.1 kHz FLAC (Lossless)"
-                        else -> "${diag.outputBitDepthLabel} / $outRateKhz kHz"
-                    },
-                    color = Color.White,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Text(
-                    text = "Requested: ${diag.requestedOutputFormat}",
-                    color = MusifyTextMuted,
-                    fontSize = 10.sp
-                )
-                Text(
-                    text = "Negotiated: ${diag.outputEncodingLabel} • $outputDevice",
-                    color = MusifyTextMuted,
-                    fontSize = 11.sp
-                )
-                Text(
-                    text = "Confirmed AudioTrack: ${diag.confirmedOutputFormat}",
-                    color = if (diag.hasConfirmedAudioTrack) MusifyEmerald else MusifyTextMuted,
-                    fontSize = 11.sp,
-                    fontWeight = if (diag.hasConfirmedAudioTrack) FontWeight.SemiBold else FontWeight.Normal
-                )
-                if (diag.flacStatusLabel.isNotBlank()) {
-                    Text(
-                        text = diag.flacStatusLabel,
-                        color = if (diag.flacContainerActive) MusifyEmerald else MusifyAccent,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-                if (diag.isBluetoothReencoded) {
-                    Text(
-                        text = "Bluetooth wireless link may re-encode PCM (SBC/AAC/LDAC).",
-                        color = MusifyTextMuted,
-                        fontSize = 10.sp
-                    )
-                }
-                if (diag.usbMixerNote.isNotBlank()) {
-                    Text(
-                        text = diag.usbMixerNote,
-                        color = MusifyEmerald,
-                        fontSize = 10.sp
-                    )
-                }
-            }
-        }
-
         QualitySelectionCard(
             title = "Wi-Fi streaming quality",
             description = "Choose audio quality when connected to Wi-Fi.",
@@ -747,146 +633,6 @@ private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
 
 
 
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(MusifySurface)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text("Advanced: Neural AI Model & Remote Server (Optional)", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            Text(
-                text = when {
-                    installedModel != null -> "On-Device LiteRT [${installedModel!!.verificationStage.label}]: ${installedModel!!.modelName} (${installedModel!!.chunkFrames}f • SHA-256 ${installedModel!!.sha256.take(12)}…)"
-                    verifiedRemote != null -> "Remote Neural Server Verified: ${verifiedRemote!!.modelName} v${verifiedRemote!!.modelVersion} (${verifiedRemote!!.supportedSampleRates.joinToString("/")} Hz)"
-                    else -> "Optional: Leave blank to use Musify’s built-in Adaptive DSP + 24-bit FLAC engine. Connect a self-hosted PC/Colab Apollo server (server/musify_neural_server.py in repo) or import a verified .tflite model for neural restoration."
-                },
-                color = if (installedModel != null || verifiedRemote != null) MusifyEmerald else MusifyTextMuted,
-                fontSize = 12.sp,
-                lineHeight = 17.sp
-            )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(
-                    onClick = { modelFilePicker.launch(arrayOf("*/*")) },
-                    colors = ButtonDefaults.buttonColors(containerColor = MusifyAccent),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(if (installedModel != null) "Replace .tflite" else "Import .tflite Model", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                }
-                if (installedModel != null) {
-                    OutlinedButton(
-                        onClick = { vm.removeImportedNeuralModel() },
-                        modifier = Modifier.weight(0.7f)
-                    ) {
-                        Text("Remove", color = MusifyMagenta, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    }
-                }
-            }
-            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-            OutlinedTextField(
-                value = remoteUrlInput,
-                onValueChange = { remoteUrlInput = it },
-                label = { Text("Optional Remote Neural Server (https://…)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = remoteTokenInput,
-                onValueChange = { remoteTokenInput = it },
-                label = { Text("Server API Bearer Token (required)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(
-                    onClick = { vm.saveAndVerifyRemoteNeuralServer(remoteUrlInput, remoteTokenInput) },
-                    colors = ButtonDefaults.buttonColors(containerColor = MusifyEmerald),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Verify & Save Server", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                }
-                if (settings.remoteNeuralServerUrl.isNotBlank()) {
-                    OutlinedButton(
-                        onClick = {
-                            remoteUrlInput = ""
-                            remoteTokenInput = ""
-                            vm.saveAndVerifyRemoteNeuralServer("", "")
-                        },
-                        modifier = Modifier.weight(0.6f)
-                    ) {
-                        Text("Clear", color = MusifyTextMuted, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    }
-                }
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(MusifySurface)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            var flacUrlInput by remember { mutableStateOf("") }
-            var flacUserInput by remember { mutableStateOf("") }
-            var flacPassInput by remember { mutableStateOf("") }
-            Text("Genuine FLAC Server (Navidrome / Subsonic)", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            Text(
-                text = if (flacServer.configured) {
-                    flacServer.summary + ". In Lossless, tracks found on this server as real FLAC files stream untouched; the format shown comes from the server."
-                } else {
-                    "Optional. Connect your own server to stream real FLAC files in Lossless. Tracks not found there use the normal Lossless pipeline. Use an https:// address."
-                },
-                color = if (flacServer.configured) MusifyEmerald else MusifyTextMuted,
-                fontSize = 12.sp,
-                lineHeight = 17.sp
-            )
-            OutlinedTextField(
-                value = flacUrlInput,
-                onValueChange = { flacUrlInput = it },
-                label = { Text("Server URL (https://…)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = flacUserInput,
-                onValueChange = { flacUserInput = it },
-                label = { Text("Username") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = flacPassInput,
-                onValueChange = { flacPassInput = it },
-                label = { Text("Password (not stored)") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth()
-            )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(
-                    onClick = {
-                        vm.saveFlacServer(flacUrlInput, flacUserInput, flacPassInput)
-                        flacPassInput = ""
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MusifyEmerald),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Verify & Save", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                }
-                if (flacServer.configured) {
-                    OutlinedButton(
-                        onClick = { vm.clearFlacServer() },
-                        modifier = Modifier.weight(0.6f)
-                    ) {
-                        Text("Remove", color = MusifyMagenta, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    }
-                }
-            }
-        }
 
         Column(
             modifier = Modifier
