@@ -4,10 +4,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -32,7 +32,7 @@ class LookaheadAiChunkScheduler(
         val pcm: FloatArray
     )
 
-    private val workerScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val workerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val inputQueue = ArrayBlockingQueue<ChunkTicket>(MAX_QUEUED_CHUNKS)
     private val outputQueue = ArrayBlockingQueue<ChunkTicket>(MAX_QUEUED_CHUNKS)
     private val freePool = ArrayBlockingQueue<FloatArray>(BUFFER_POOL_SIZE)
@@ -95,16 +95,18 @@ class LookaheadAiChunkScheduler(
         }
         refillPool(chunkFloatSize)
         val frames = (expectedFloatSize / 2).coerceAtLeast(1)
-        chunkDeadlineNs = ((frames.toDouble() / sampleRate.coerceAtLeast(ENGINE_MIN_SAMPLE_RATE)) * 1_000_000_000.0)
-            .toLong().coerceAtLeast(1_000_000L)
+        val chunkDurationNs = ((frames.toDouble() / sampleRate.coerceAtLeast(ENGINE_MIN_SAMPLE_RATE)) * 1_000_000_000.0).toLong()
+        // Allow 2x chunk duration (min 40 ms) so OS/CI thread-wakeup jitter never falsely drops
+        // fast chunks, while genuinely slow/stalled inference still gets discarded cleanly.
+        chunkDeadlineNs = (chunkDurationNs * 2L).coerceAtLeast(MIN_DEADLINE_NS)
         running.set(true)
         workerJob = workerScope.launch {
             while (isActive && running.get()) {
-                val ticket = inputQueue.poll()
-                if (ticket == null) {
-                    delay(3L)
-                    continue
-                }
+                val ticket = try {
+                    inputQueue.poll(25L, TimeUnit.MILLISECONDS)
+                } catch (_: InterruptedException) {
+                    break
+                } ?: continue
                 if (ticket.epoch != currentEpoch.get()) {
                     droppedLateChunks++
                     recycleChunk(ticket.pcm)
@@ -226,5 +228,6 @@ class LookaheadAiChunkScheduler(
     companion object {
         const val MAX_QUEUED_CHUNKS = 6
         const val BUFFER_POOL_SIZE = MAX_QUEUED_CHUNKS + 4 // Guaranteed >= queue depth + active reader/writer
+        private const val MIN_DEADLINE_NS = 40_000_000L // 40 ms minimum lookahead slack
     }
 }
