@@ -1,5 +1,6 @@
 package com.ajayrajesh.musify.widget
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -140,6 +141,7 @@ class MusifyRecognizerTileService : TileService() {
         }
     }
 
+    @SuppressLint("StartActivityAndCollapseDeprecated")
     override fun onClick() {
         super.onClick()
         val launch = packageManager.getLaunchIntentForPackage(packageName)?.apply {
