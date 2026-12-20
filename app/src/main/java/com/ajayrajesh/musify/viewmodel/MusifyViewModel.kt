@@ -319,13 +319,21 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         onStreamError = { message -> handlePlayerError(message) },
         onBufferingChanged = { buffering ->
             _playerState.update { state ->
-                if (state.currentSong == null) state else state.copy(isLoadingStream = buffering)
+                if (state.currentSong == null) {
+                    state
+                } else if (!buffering && playJob?.isActive == true) {
+                    // Keep loading spinner steady while playSong() / retry extraction is still running
+                    state
+                } else {
+                    state.copy(isLoadingStream = buffering)
+                }
             }
         }
     )
 
     private var lastErrorRetryTrackId: String? = null
     private var errorRetryCountForTrack: Int = 0
+    private val failedStreamUrlsForTrack = LinkedHashSet<String>()
 
     /**
      * ExoPlayer failed to play the current stream (expired/403 URL, bad format, ...).
@@ -404,22 +412,28 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         if (lastErrorRetryTrackId != song.id) {
             lastErrorRetryTrackId = song.id
             errorRetryCountForTrack = 0
+            failedStreamUrlsForTrack.clear()
         }
+        lastPlayedStreamUrl?.takeIf { it.isNotBlank() }?.let { failedStreamUrlsForTrack.add(it) }
         if (errorRetryCountForTrack < 3) {
             errorRetryCountForTrack++
             val attempt = errorRetryCountForTrack
-            Log.w("MusifyPlayback", "[song=${song.id}] playback error -> retry attempt $attempt/3 (mirrorRescue=${attempt >= 3})")
-            val failedUrl = lastPlayedStreamUrl
+            val useMirror = attempt >= 2
+            val skipNewPipe = attempt >= 1
+            val excludedSnapshot = failedStreamUrlsForTrack.toSet()
+            Log.w("MusifyPlayback", "[song=${song.id}] playback error ($message) -> retry $attempt/3 (skipNewPipe=$skipNewPipe, mirror=$useMirror)")
             _playerState.update { it.copy(isLoadingStream = true) }
             playJob?.cancel()
             playJob = viewModelScope.launch {
                 try {
-                    if (attempt > 1) delay(500L * (attempt - 1)) // brief backoff so a network blip can recover
+                    if (attempt > 1) delay(350L)
                     val resolved = ytRepo.extractFreshAudioStream(
                         song = song,
                         quality = getActiveStreamQuality(),
-                        excludeUrl = failedUrl,
-                        forceMirrorRescue = (attempt >= 3)
+                        excludeUrl = lastPlayedStreamUrl,
+                        forceMirrorRescue = useMirror,
+                        excludeUrls = excludedSnapshot,
+                        skipNewPipe = skipNewPipe
                     )
                     if (playRequestSeq.get() != reqToken || _playerState.value.currentSong?.id != song.id) {
                         return@launch
@@ -427,7 +441,11 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                     if (resolved != null) {
                         lastPlayedStreamUrl = resolved.streamUrl
                         MusifyNeuralCore.updateSourceFormat(resolved.credits.audioCodec, resolved.credits.bitrateKbps, isOfflineVault = false)
-                        playerController.playAudioStream(resolved.song, resolved.streamUrl, song.thumbnailUrl, initialVolume = 1f, startPositionMs = resumePositionMs)
+                        // Keep original song.id on the MediaItem so togglePlayPause() never mismatches after mirror rescue!
+                        val playbackSong = song.copy(
+                            durationSec = if (resolved.song.durationSec > 0L) resolved.song.durationSec else song.durationSec
+                        )
+                        playerController.playAudioStream(playbackSong, resolved.streamUrl, song.thumbnailUrl, initialVolume = 1f, startPositionMs = resumePositionMs)
                         playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
                         return@launch
                     }
@@ -1932,6 +1950,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         crossfadePrefetchedForId = null
         lastErrorRetryTrackId = null
         errorRetryCountForTrack = 0
+        failedStreamUrlsForTrack.clear()
         fadeInJob?.cancel()
         crossfadeOutJob?.cancel()
         losslessUpgradeJob?.cancel()
@@ -2219,7 +2238,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             if (playRequestSeq.get() != reqToken) return@launch
             val startVol = if (isAutoCrossfade && _settings.value.crossfadeSeconds > 0) 0.05f else 1f
             startCrossfadeTailForSwap { playRequestSeq.get() == reqToken }
-            playerController.playAudioStream(resolved.song, resolved.streamUrl, song.thumbnailUrl, initialVolume = startVol)
+            playerController.playAudioStream(enrichedSong, resolved.streamUrl, song.thumbnailUrl, initialVolume = startVol)
             playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
             triggerFadeInIfCrossfadeEnabled(isAutoCrossfade = isAutoCrossfade, trackId = resolved.song.id)
             fetchLyricsForSong(resolved.song)
