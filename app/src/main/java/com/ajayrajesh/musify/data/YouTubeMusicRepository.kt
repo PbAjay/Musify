@@ -540,14 +540,20 @@ class YouTubeMusicRepository {
         song: Song,
         quality: AudioQuality = AudioQuality.LOSSLESS_DAC,
         excludeUrl: String? = null,
-        forceMirrorRescue: Boolean = false
+        forceMirrorRescue: Boolean = false,
+        excludeUrls: Set<String> = emptySet(),
+        skipNewPipe: Boolean = false
     ): ResolvedAudio? = withContext(Dispatchers.IO) {
-        // Fast path: if we already have other streams in cache for this track (e.g. OPUS vs M4A),
-        // test and switch to a different working stream immediately without full re-extraction!
-        if (!forceMirrorRescue && !excludeUrl.isNullOrBlank()) {
+        val allExcluded = buildSet {
+            if (!excludeUrl.isNullOrBlank()) add(excludeUrl)
+            addAll(excludeUrls)
+        }
+        // Fast path: if we already have another unfailed stream in cache for this track,
+        // test and switch immediately without full re-extraction!
+        if (!forceMirrorRescue && !skipNewPipe && allExcluded.isNotEmpty()) {
             val cached = bundleCache[song.id]
             if (cached != null && isFresh(cached)) {
-                val alt = filterPlayableStreams(cached, excludeUrl, verifyHttpOk = true)
+                val alt = filterPlayableStreams(cached, allExcluded, verifyHttpOk = true)
                 if (alt != null) {
                     cacheBundle(song.id, alt)
                     val resolvedAlt = buildResolved(alt, quality)
@@ -559,12 +565,13 @@ class YouTubeMusicRepository {
         bundleCache.remove(song.id)
         val cleanId = extractVideoId(song.youtubeUrl) ?: song.id.takeIf { it.length == 11 }
         val bundle = if (forceMirrorRescue) {
-            rescueUnplayableSongViaMirror(song, cleanId, excludeUrl)?.also { cacheBundle(song.id, it) }
+            rescueUnplayableSongViaMirror(song, cleanId, allExcluded)?.also { cacheBundle(song.id, it) }
         } else {
             fetchBundleWithFullRescue(
                 song = song,
-                excludeUrl = excludeUrl,
-                verifyHttpOk = true
+                excludeUrls = allExcluded,
+                verifyHttpOk = true,
+                skipNewPipe = skipNewPipe
             )
         } ?: return@withContext null
         buildResolved(bundle, quality)
@@ -800,7 +807,7 @@ class YouTubeMusicRepository {
             val reqBuilder = Request.Builder()
                 .url(stream.url)
                 .header("User-Agent", stream.userAgent)
-                .header("Range", "bytes=0-16383")
+                .header("Range", "bytes=0-32767")
                 .get()
             if (stream.userAgent.contains("Mozilla", ignoreCase = true) &&
                 stream.url.contains("googlevideo.com", ignoreCase = true)
@@ -822,9 +829,16 @@ class YouTubeMusicRepository {
                 if (ct.contains("text/html") || ct.contains("application/json")) {
                     return ProbeOutcome.HARD_REJECT
                 }
-                val probeBuf = ByteArray(1024)
-                val n = resp.body?.byteStream()?.read(probeBuf) ?: -1
-                if (n > 0) ProbeOutcome.OK else ProbeOutcome.TRANSIENT_ERROR
+                // Confirm at least 16 KB flows within probe timeout (catches severely throttled streams!)
+                val probeBuf = ByteArray(8192)
+                val input = resp.body?.byteStream() ?: return ProbeOutcome.TRANSIENT_ERROR
+                var totalRead = 0
+                while (totalRead < 16_384) {
+                    val n = input.read(probeBuf)
+                    if (n <= 0) break
+                    totalRead += n
+                }
+                if (totalRead >= 4096) ProbeOutcome.OK else ProbeOutcome.TRANSIENT_ERROR
             }
         } catch (_: Exception) {
             ProbeOutcome.TRANSIENT_ERROR
@@ -833,12 +847,12 @@ class YouTubeMusicRepository {
 
     private fun filterPlayableStreams(
         bundle: StreamBundle?,
-        excludeUrl: String?,
+        excludeUrls: Set<String> = emptySet(),
         verifyHttpOk: Boolean
     ): StreamBundle? {
         if (bundle == null) return null
-        var list = if (!excludeUrl.isNullOrBlank()) {
-            bundle.streams.filterNot { it.url == excludeUrl }
+        var list = if (excludeUrls.isNotEmpty()) {
+            bundle.streams.filterNot { it.url in excludeUrls }
         } else {
             bundle.streams
         }
@@ -918,21 +932,24 @@ class YouTubeMusicRepository {
      */
     private suspend fun fetchBundleWithFullRescue(
         song: Song,
-        excludeUrl: String? = null,
-        verifyHttpOk: Boolean = false
+        excludeUrls: Set<String> = emptySet(),
+        verifyHttpOk: Boolean = false,
+        skipNewPipe: Boolean = false
     ): StreamBundle? {
         val cleanId = extractVideoId(song.youtubeUrl) ?: song.id.takeIf { it.length == 11 }
 
-        // Layer 1: NewPipeExtractor v0.27.1 FIRST (properly deobfuscated, zero n-throttling!)
-        val direct = filterPlayableStreams(fetchBundleViaNewPipe(song), excludeUrl, verifyHttpOk = true)
-        if (direct != null) {
-            cacheBundle(song.id, direct)
-            return direct
+        // Layer 1: NewPipeExtractor v0.27.1 FIRST (skipped automatically on retries after a NewPipe failure!)
+        if (!skipNewPipe) {
+            val direct = filterPlayableStreams(fetchBundleViaNewPipe(song), excludeUrls, verifyHttpOk = true)
+            if (direct != null) {
+                cacheBundle(song.id, direct)
+                return direct
+            }
         }
 
-        // Layer 2: Verified Multi-Client Innertube Fallback (always verifies bytes flow!)
+        // Layer 2: Verified Multi-Client Innertube Fallback (ANDROID_VR / TVHTML5 / IOS / ANDROID_MUSIC)
         if (!cleanId.isNullOrBlank()) {
-            val innertube = fetchBundleViaInnertube(cleanId, song, excludeUrl = excludeUrl, verifyHttpOk = true)
+            val innertube = fetchBundleViaInnertube(cleanId, song, excludeUrls = excludeUrls, verifyHttpOk = true)
             if (innertube != null) {
                 cacheBundle(song.id, innertube)
                 return innertube
@@ -940,7 +957,7 @@ class YouTubeMusicRepository {
         }
 
         // Layer 3: Automatic Mirror Video-ID Rescue (NewPipe first, then verified Innertube)
-        val rescued = rescueUnplayableSongViaMirror(song, cleanId, excludeUrl)
+        val rescued = rescueUnplayableSongViaMirror(song, cleanId, excludeUrls)
         if (rescued != null) {
             cacheBundle(song.id, rescued)
             return rescued
@@ -1052,7 +1069,7 @@ class YouTubeMusicRepository {
     private fun fetchBundleViaInnertube(
         videoId: String,
         originalSong: Song,
-        excludeUrl: String? = null,
+        excludeUrls: Set<String> = emptySet(),
         verifyHttpOk: Boolean = true
     ): StreamBundle? {
         val clients = listOf(
@@ -1183,7 +1200,7 @@ class YouTubeMusicRepository {
                         uploadDate = "Unknown",
                         related = emptyList()
                     )
-                    val verified = filterPlayableStreams(candidateBundle, excludeUrl, verifyHttpOk)
+                    val verified = filterPlayableStreams(candidateBundle, excludeUrls, verifyHttpOk)
                     if (verified != null) return verified
                 }
             } catch (_: Exception) {
@@ -1235,7 +1252,7 @@ class YouTubeMusicRepository {
         }
     }
 
-    private suspend fun rescueUnplayableSongViaMirror(song: Song, brokenVideoId: String?, excludeUrl: String? = null): StreamBundle? {
+    private suspend fun rescueUnplayableSongViaMirror(song: Song, brokenVideoId: String?, excludeUrls: Set<String> = emptySet()): StreamBundle? {
         val cleanTitle = cleanTrackTitle(song.title)
             .replace(Regex("\\([^)]*\\)|\\[[^]]*]"), " ")
             .replace(Regex("\\s+"), " ")
@@ -1276,10 +1293,10 @@ class YouTubeMusicRepository {
                 seenMirrorIds.add(mirror.id)
                 val mirrorUrl = "https://www.youtube.com/watch?v=${mirror.id}"
 
-                val np = filterPlayableStreams(fetchBundleViaNewPipe(song, overrideUrl = mirrorUrl), excludeUrl, verifyHttpOk = true)
+                val np = filterPlayableStreams(fetchBundleViaNewPipe(song, overrideUrl = mirrorUrl), excludeUrls, verifyHttpOk = true)
                 if (np != null) return np
 
-                val itube = fetchBundleViaInnertube(mirror.id, song, excludeUrl = excludeUrl, verifyHttpOk = true)
+                val itube = fetchBundleViaInnertube(mirror.id, song, excludeUrls = excludeUrls, verifyHttpOk = true)
                 if (itube != null) return itube
             }
         }
