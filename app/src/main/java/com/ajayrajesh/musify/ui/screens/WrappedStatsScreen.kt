@@ -29,7 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -58,7 +58,7 @@ fun WrappedStatsScreen(
     onBack: () -> Unit,
     onOpenPlayer: () -> Unit
 ) {
-    val history by vm.history.collectAsState()
+    val history by vm.history.collectAsStateWithLifecycle()
     val stats = remember(history) { vm.computeListeningStats() }
     val pastWeeks = remember(history) { vm.computePastWeeks() }
 
