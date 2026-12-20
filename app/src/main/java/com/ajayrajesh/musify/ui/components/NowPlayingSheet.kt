@@ -94,15 +94,20 @@ import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.exp
 import kotlin.math.sin
-import kotlin.math.tanh
 
 private enum class NowPlayingModal {
     NONE, MENU, QUEUE, CREDITS, TIMER, PLAYLIST_PICKER, DAC_DSP, DOWNLOAD_QUALITY, RECONSTRUCT_FLAC
 }
 
 private val MusifyMintStatus = Color(0xFF2EE6A6)
+
+private data class CoverPalette(
+    val primary: Color = MusifyAccent,
+    val secondary: Color = MusifyMagenta,
+    val deep: Color = MusifyVioletDeep,
+    val base: Color = Color(0xFF07050F)
+)
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -131,11 +136,12 @@ fun NowPlayingSheet(
         liveOutputLabel.ifBlank { MusifyAudioEnhancer.getOutputDeviceLabel(ctx) }
     }
 
-    var extractedColor by remember { mutableStateOf(MusifyAccent) }
+    var extractedPalette by remember { mutableStateOf(CoverPalette()) }
     LaunchedEffect(track.id, track.thumbnailUrl) {
-        val color = extractArtworkThemeColor(ctx, track.thumbnailUrl)
-        if (color != null) {
-            extractedColor = color
+        val candidates = buildArtworkFallbackChain(track.thumbnailUrl, track.id)
+        val pal = extractCoverPalette(ctx, candidates)
+        if (pal != null) {
+            extractedPalette = pal
         }
     }
     val crossfadeState = state.crossfade
@@ -144,12 +150,11 @@ fun NowPlayingSheet(
         crossfadeOutgoing != null &&
         crossfadeOutgoing.id != track.id
 
-    var outgoingExtractedColor by remember { mutableStateOf(MusifyAccent) }
+    var outgoingPalette by remember { mutableStateOf(CoverPalette()) }
     LaunchedEffect(crossfadeOutgoing?.id, crossfadeOutgoing?.thumbnailUrl) {
-        val outUrl = crossfadeOutgoing?.thumbnailUrl.orEmpty()
-        if (outUrl.isNotBlank()) {
-            extractArtworkThemeColor(ctx, outUrl)?.let { outgoingExtractedColor = it }
-        }
+        val out = crossfadeOutgoing ?: return@LaunchedEffect
+        val candidates = buildArtworkFallbackChain(out.thumbnailUrl, out.id)
+        extractCoverPalette(ctx, candidates)?.let { outgoingPalette = it }
     }
 
     // 60 FPS smooth interpolation of ViewModel's 60ms audio fade steps (never looks stepped!)
@@ -166,16 +171,43 @@ fun NowPlayingSheet(
         sin(smoothCrossfadeProgress.toDouble() * PI).toFloat().coerceIn(0f, 1f)
     } else 0f
 
-    val rawThemeAccent by animateColorAsState(
-        targetValue = extractedColor,
-        animationSpec = tween(durationMillis = 800, easing = FastOutSlowInEasing),
-        label = "songThemeAccent"
+    val animPrimary by animateColorAsState(
+        targetValue = extractedPalette.primary,
+        animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+        label = "coverPrimary"
     )
-    val themeAccent = if (isCrossfading) {
-        lerp(outgoingExtractedColor, rawThemeAccent, smoothCrossfadeProgress)
+    val animSecondary by animateColorAsState(
+        targetValue = extractedPalette.secondary,
+        animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+        label = "coverSecondary"
+    )
+    val animDeep by animateColorAsState(
+        targetValue = extractedPalette.deep,
+        animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+        label = "coverDeep"
+    )
+    val animBase by animateColorAsState(
+        targetValue = extractedPalette.base,
+        animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+        label = "coverBase"
+    )
+
+    val activeCoverPalette = if (isCrossfading) {
+        CoverPalette(
+            primary = lerp(outgoingPalette.primary, animPrimary, smoothCrossfadeProgress),
+            secondary = lerp(outgoingPalette.secondary, animSecondary, smoothCrossfadeProgress),
+            deep = lerp(outgoingPalette.deep, animDeep, smoothCrossfadeProgress),
+            base = lerp(outgoingPalette.base, animBase, smoothCrossfadeProgress)
+        )
     } else {
-        rawThemeAccent
+        CoverPalette(
+            primary = animPrimary,
+            secondary = animSecondary,
+            deep = animDeep,
+            base = animBase
+        )
     }
+    val themeAccent = activeCoverPalette.primary
 
     // Continuous, monotonic, non-repeating organic flow clock + smooth audio-reactive envelope.
     // Never resets or loops abruptly: when paused, flow glides gently down to a calm 0.18x drift.
@@ -185,8 +217,12 @@ fun NowPlayingSheet(
     }
     // State objects read ONLY inside GPU draw / graphicsLayer lambdas -> 0 recompositions/sec, butter-smooth 60 FPS!
     val flowTimeState = remember { mutableDoubleStateOf(trackSeed.toDouble()) }
+    val wavePhaseState = remember { mutableDoubleStateOf(0.0) }
     val bassPulseState = remember { mutableFloatStateOf(0f) }
+    val midPulseState = remember { mutableFloatStateOf(0f) }
+    val treblePulseState = remember { mutableFloatStateOf(0f) }
     val energyPulseState = remember { mutableFloatStateOf(0f) }
+    val beatHitState = remember { mutableFloatStateOf(0f) }
     val isActivelyPlaying = state.isPlaying && !state.isLoadingStream
     val playingRef = rememberUpdatedState(isActivelyPlaying)
 
@@ -203,17 +239,36 @@ fun NowPlayingSheet(
                 lastNanos = frameNanos
 
                 val playing = playingRef.value
-                val targetBass = if (playing) MusifyAudioEnhancer.processor.liveBassPulse else 0f
-                val targetEnergy = if (playing) MusifyAudioEnhancer.processor.liveEnergy else 0f
-                val b = bassPulseState.floatValue + (targetBass - bassPulseState.floatValue) * (dt * 7.5f).coerceIn(0.05f, 0.35f)
-                val e = energyPulseState.floatValue + (targetEnergy - energyPulseState.floatValue) * (dt * 5.0f).coerceIn(0.04f, 0.25f)
-                bassPulseState.floatValue = b
-                energyPulseState.floatValue = e
+                val proc = MusifyAudioEnhancer.processor
+                val targetBass = if (playing) proc.liveBassPulse else 0f
+                val targetMid = if (playing) proc.liveMidPulse else 0f
+                val targetTreble = if (playing) proc.liveTreblePulse else 0f
+                val targetEnergy = if (playing) proc.liveEnergy else 0f
+                val targetBeat = if (playing) proc.liveBeatHit else 0f
 
-                // Visibly smooth organic drift even while paused (0.48x), lively & expressive while playing (1.15x..1.75x)
-                val targetSpeed = if (playing) 0.92f + e * 0.50f else 0.40f
+                // Fast crisp attack on beat hits, smooth graceful release so waves feel musical, never jittery
+                val b = bassPulseState.floatValue + (targetBass - bassPulseState.floatValue) * (dt * 9.5f).coerceIn(0.06f, 0.42f)
+                val m = midPulseState.floatValue + (targetMid - midPulseState.floatValue) * (dt * 8.5f).coerceIn(0.05f, 0.38f)
+                val tr = treblePulseState.floatValue + (targetTreble - treblePulseState.floatValue) * (dt * 9.0f).coerceIn(0.06f, 0.40f)
+                val e = energyPulseState.floatValue + (targetEnergy - energyPulseState.floatValue) * (dt * 6.0f).coerceIn(0.04f, 0.28f)
+                val beatRate = if (targetBeat > beatHitState.floatValue) dt * 22.0f else dt * 7.5f
+                val bh = beatHitState.floatValue + (targetBeat - beatHitState.floatValue) * beatRate.coerceIn(0.06f, 0.65f)
+
+                bassPulseState.floatValue = b
+                midPulseState.floatValue = m
+                treblePulseState.floatValue = tr
+                energyPulseState.floatValue = e
+                beatHitState.floatValue = bh
+
+                // Background fluid speed: smooth calm drift while paused, expressive with music while playing
+                val targetSpeed = if (playing) 0.92f + e * 0.48f + bh * 0.22f else 0.40f
                 currentSpeed += (targetSpeed - currentSpeed) * (dt * 3.2f).coerceIn(0.02f, 0.22f)
                 flowTimeState.doubleValue += (dt * currentSpeed).toDouble()
+
+                // Seekbar wave phase: glides seamlessly at musical tempo, gently surges on every beat
+                if (playing) {
+                    wavePhaseState.doubleValue += (dt * (3.6f + e * 2.8f + bh * 2.4f)).toDouble()
+                }
             }
         }
     }
@@ -280,8 +335,8 @@ fun NowPlayingSheet(
         // Full-bleed 60 FPS draw-phase smooth non-repeating obsidian-violet liquid glow
         ObsidianAuroraCanvas(
             flowTimeProvider = { flowTimeState.doubleValue },
-            themeAccent = themeAccent,
-            bassProvider = { (bassPulseState.floatValue + crossfadeMidGlow * 0.35f).coerceAtMost(1f) },
+            coverPalette = activeCoverPalette,
+            bassProvider = { (bassPulseState.floatValue + beatHitState.floatValue * 0.35f + crossfadeMidGlow * 0.35f).coerceAtMost(1f) },
             energyProvider = { (energyPulseState.floatValue + crossfadeMidGlow * 0.45f).coerceAtMost(1f) },
             seedOffset = trackSeed,
             modifier = Modifier.fillMaxSize()
@@ -372,8 +427,8 @@ fun NowPlayingSheet(
                         .background(
                             Brush.radialGradient(
                                 colors = listOf(
-                                    lerp(MusifyAccent, themeAccent, 0.52f).copy(alpha = 0.42f),
-                                    MusifyMagenta.copy(alpha = 0.16f),
+                                    activeCoverPalette.primary.copy(alpha = 0.44f),
+                                    activeCoverPalette.secondary.copy(alpha = 0.18f),
                                     Color.Transparent
                                 )
                             ),
@@ -695,13 +750,17 @@ fun NowPlayingSheet(
 
             Spacer(Modifier.height(4.dp))
 
-            // Playing Wave Seekbar with Smooth Non-Repeating 4-Layer Wave Flow + Gradient Track
-            AuroraGradientSeekBar(
+            // Decent, Structured & Beat-Synced Harmonic Wave Seekbar
+            StructuredBeatWaveSeekBar(
                 progress = progress,
                 isPlaying = isActivelyPlaying,
-                accentColor = lerp(MusifyAccent, themeAccent, 0.42f),
-                flowTimeProvider = { flowTimeState.doubleValue },
+                coverPalette = activeCoverPalette,
+                wavePhaseProvider = { wavePhaseState.doubleValue },
+                energyProvider = { energyPulseState.floatValue },
                 bassProvider = { bassPulseState.floatValue },
+                midProvider = { midPulseState.floatValue },
+                trebleProvider = { treblePulseState.floatValue },
+                beatHitProvider = { beatHitState.floatValue },
                 isScrubbing = scrubbing,
                 onScrub = { frac ->
                     scrubbing = true
@@ -714,7 +773,7 @@ fun NowPlayingSheet(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(46.dp)
+                    .height(38.dp)
             )
 
             // Timestamps + Center Active Sound/FX/Sleep Pill
@@ -1278,10 +1337,11 @@ uniform float2 iResolution;
 uniform float iTime;
 uniform float iBass;
 uniform float iSeed;
+uniform float3 iBase;
 uniform float3 iColorA;
 uniform float3 iColorB;
 uniform float3 iColorC;
-uniform float3 iColorArt;
+uniform float3 iColorHighlight;
 
 half4 main(float2 fragCoord) {
     float2 uv = fragCoord / max(iResolution, float2(1.0, 1.0));
@@ -1303,23 +1363,20 @@ half4 main(float2 fragCoord) {
     float f2 = 0.5 + 0.5 * cos((p.x - ry * 0.80) * 3.2 - (p.y + rx * 0.70) * 2.6 - iTime * 0.54 + iSeed);
     float f3 = 0.5 + 0.5 * sin((p.x * 1.8 - p.y * 2.4) + (rx + ry) * 1.15 + iTime * 0.41);
 
-    // Sculpt luminous peaks separated by rich dark obsidian valleys (zero hard lines or steps)
-    float w1 = pow(clamp(f1, 0.0001, 1.0), 2.1);
-    float w2 = pow(clamp(f2, 0.0001, 1.0), 2.4);
-    float w3 = pow(clamp(f3, 0.0001, 1.0), 2.7);
+    float w1 = pow(clamp(f1, 0.0001, 1.0), 2.15);
+    float w2 = pow(clamp(f2, 0.0001, 1.0), 2.45);
+    float w3 = pow(clamp(f3, 0.0001, 1.0), 2.85);
 
-    float3 base = float3(0.024, 0.015, 0.048);
-    float3 accentBlend = mix(iColorC, iColorArt, 0.36);
-    float boost = 1.0 + iBass * 0.28;
+    float boost = 1.0 + iBass * 0.24;
+    float3 rgb = iBase
+               + iColorA * (w1 * 0.50 * boost)
+               + iColorB * (w2 * 0.34 * boost)
+               + mix(iColorC, iColorHighlight, 0.42) * (w3 * 0.32 * boost);
 
-    float3 rgb = base
-               + iColorA * (w1 * 0.56 * boost)
-               + iColorB * (w2 * 0.38 * boost)
-               + accentBlend * (w3 * 0.36 * boost);
-
-    // Smooth vertical obsidian grounding at bottom so title, seekbar & controls stay razor-sharp
+    // Smooth vertical dark grounding at bottom so title, seekbar & controls stay razor-sharp
     float bottomFade = smoothstep(0.90, 0.54, uv.y);
-    rgb = mix(base, rgb, bottomFade);
+    float3 darkFloor = mix(float3(0.020, 0.016, 0.028), iBase, 0.55);
+    rgb = mix(darkFloor, rgb, bottomFade);
 
     // Subtle top status-bar vignette
     float topSoft = smoothstep(0.0, 0.14, uv.y);
@@ -1341,20 +1398,22 @@ private class LiquidAuroraGpuRenderer {
         t: Float,
         bass: Float,
         seed: Float,
+        base: Color,
         colA: Color,
         colB: Color,
         colC: Color,
-        colArt: Color
+        colHighlight: Color
     ): Boolean {
         val sh = shader ?: return false
         sh.setFloatUniform("iResolution", w, h)
         sh.setFloatUniform("iTime", t)
         sh.setFloatUniform("iBass", bass)
         sh.setFloatUniform("iSeed", seed)
+        sh.setFloatUniform("iBase", base.red, base.green, base.blue)
         sh.setFloatUniform("iColorA", colA.red, colA.green, colA.blue)
         sh.setFloatUniform("iColorB", colB.red, colB.green, colB.blue)
         sh.setFloatUniform("iColorC", colC.red, colC.green, colC.blue)
-        sh.setFloatUniform("iColorArt", colArt.red, colArt.green, colArt.blue)
+        sh.setFloatUniform("iColorHighlight", colHighlight.red, colHighlight.green, colHighlight.blue)
         paint.shader = sh
         nativeCanvas.drawRect(0f, 0f, w, h, paint)
         return true
@@ -1362,17 +1421,15 @@ private class LiquidAuroraGpuRenderer {
 }
 
 /**
- * True 60 FPS Non-Repeating Obsidian-Violet Liquid Motion Background.
+ * True 60 FPS Cover-Adaptive Liquid Motion Background.
  *
- * - Android 13+ (API 33+): Real GPU AGSL domain-warped fluid shader (`LiquidAuroraGpuRenderer`)
- *   producing silky, continuous, borderless liquid currents with zero hard separation lines.
- * - Android 8-12 fallback: High-contrast sculpted radial plasma orbs gliding across deep obsidian.
- * - Both paths add 14 ultra-soft drifting bokeh stardust motes for unmistakable smooth motion.
+ * Keeps the exact smooth non-repeating AGSL fluid currents, now dynamically colored from the
+ * active track's album cover (primary, secondary, deep shadow & tinted obsidian base).
  */
 @Composable
 private fun ObsidianAuroraCanvas(
     flowTimeProvider: () -> Double,
-    themeAccent: Color,
+    coverPalette: CoverPalette,
     bassProvider: () -> Float,
     energyProvider: () -> Float,
     seedOffset: Float,
@@ -1382,10 +1439,13 @@ private fun ObsidianAuroraCanvas(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) LiquidAuroraGpuRenderer() else null
     }
 
-    val colElectric = remember(themeAccent) { lerp(MusifyAccent, themeAccent, 0.18f) }
-    val colMagenta = remember(themeAccent) { lerp(MusifyMagenta, themeAccent, 0.14f) }
-    val colRoyal = remember { Color(0xFF4F38F5) }
-    val colArtGlow = remember(themeAccent) { lerp(themeAccent, MusifyVioletGlow, 0.25f) }
+    val colPrimary = coverPalette.primary
+    val colSecondary = coverPalette.secondary
+    val colDeep = coverPalette.deep
+    val colBase = coverPalette.base
+    val colHighlight = remember(colPrimary, colSecondary) {
+        lerp(lerp(colPrimary, colSecondary, 0.5f), Color.White, 0.24f)
+    }
 
     Canvas(modifier = modifier) {
         val w = size.width
@@ -1406,33 +1466,34 @@ private fun ObsidianAuroraCanvas(
                     t = t.toFloat(),
                     bass = bass,
                     seed = seedOffset,
-                    colA = colElectric,
-                    colB = colMagenta,
-                    colC = colRoyal,
-                    colArt = colArtGlow
+                    base = colBase,
+                    colA = colPrimary,
+                    colB = colSecondary,
+                    colC = colDeep,
+                    colHighlight = colHighlight
                 )
             }
         }
 
         if (!renderedGpu) {
-            // High-contrast API 26-32 fallback: compact sculpted pools with real dark obsidian valleys
+            // Cover-colored API 26-32 fallback with smooth dark obsidian valleys
             drawRect(
                 brush = Brush.verticalGradient(
                     colorStops = arrayOf(
-                        0.00f to Color(0xFF070410),
-                        0.55f to Color(0xFF05030B),
+                        0.00f to colBase,
+                        0.55f to lerp(colBase, Color(0xFF05030B), 0.55f),
                         1.00f to Color(0xFF030207)
                     )
                 )
             )
-            val breath = 1f + bass * 0.24f + energy * 0.12f
+            val breath = 1f + bass * 0.22f + energy * 0.12f
             fun drawOrb(cx: Float, cy: Float, rad: Float, c: Color, peak: Float) {
-                val a = peak.coerceIn(0f, 0.72f)
+                val a = peak.coerceIn(0f, 0.68f)
                 drawCircle(
                     brush = Brush.radialGradient(
                         colorStops = arrayOf(
                             0.00f to c.copy(alpha = a),
-                            0.35f to c.copy(alpha = a * 0.55f),
+                            0.35f to c.copy(alpha = a * 0.54f),
                             0.72f to c.copy(alpha = a * 0.14f),
                             1.00f to Color.Transparent
                         ),
@@ -1447,43 +1508,43 @@ private fun ObsidianAuroraCanvas(
                 cx = w * (0.50f + 0.46f * sin(t * 0.53 + seedOffset).toFloat()),
                 cy = h * (0.18f + 0.14f * cos(t * 0.67 + 1.1).toFloat()),
                 rad = w * 0.44f,
-                c = colElectric,
-                peak = 0.62f * breath
+                c = colPrimary,
+                peak = 0.58f * breath
             )
             drawOrb(
                 cx = w * (0.50f + 0.44f * cos(t * 0.61 + 2.4 + seedOffset).toFloat()),
                 cy = h * (0.40f + 0.18f * sin(t * 0.49 + 0.5).toFloat()),
                 rad = w * 0.42f,
-                c = colMagenta,
-                peak = 0.52f * breath
+                c = colSecondary,
+                peak = 0.48f * breath
             )
             drawOrb(
                 cx = w * (0.50f + 0.40f * sin(t * 0.43 + 4.1).toFloat()),
                 cy = h * (0.54f + 0.12f * cos(t * 0.57 + seedOffset).toFloat()),
                 rad = w * 0.38f,
-                c = colRoyal,
+                c = colDeep,
                 peak = 0.46f * breath
             )
             drawOrb(
                 cx = w * (0.50f + 0.36f * cos(t * 0.37 + 0.8).toFloat()),
                 cy = h * (0.28f + 0.16f * sin(t * 0.71 + 2.9).toFloat()),
                 rad = w * 0.36f,
-                c = colArtGlow,
-                peak = 0.42f * breath
+                c = colHighlight,
+                peak = 0.36f * breath
             )
             drawRect(
                 brush = Brush.verticalGradient(
                     colorStops = arrayOf(
                         0.00f to Color.Transparent,
                         0.58f to Color.Transparent,
-                        0.84f to Color(0xFF05030B).copy(alpha = 0.82f),
+                        0.84f to lerp(colBase, Color(0xFF05030B), 0.75f).copy(alpha = 0.84f),
                         1.00f to Color(0xFF030207).copy(alpha = 0.96f)
                     )
                 )
             )
         }
 
-        // 14 ultra-soft luminous bokeh motes drifting smoothly upward on non-repeating currents
+        // 14 soft bokeh motes tinted gently by the album cover palette
         val moteCount = 14
         for (i in 0 until moteCount) {
             val fi = i.toFloat()
@@ -1497,18 +1558,17 @@ private fun ObsidianAuroraCanvas(
             val cx = w * (baseX + swayX).coerceIn(0.02f, 0.98f)
             val cy = h * yFrac
 
-            // Smooth fade-in at bottom and fade-out near top
             val fadeTop = (yFrac / 0.16f).coerceIn(0f, 1f)
             val fadeBot = ((0.84f - yFrac) / 0.22f).coerceIn(0f, 1f)
             val twinkle = 0.55f + 0.45f * sin(t * (0.9 + (i % 3) * 0.41) + fi * 1.9).toFloat()
-            val moteAlpha = (0.34f * fadeTop * fadeBot * twinkle * (1f + bass * 0.35f)).coerceIn(0f, 0.52f)
+            val moteAlpha = (0.32f * fadeTop * fadeBot * twinkle * (1f + bass * 0.32f)).coerceIn(0f, 0.48f)
             if (moteAlpha < 0.02f) continue
 
             val moteRad = (4.5f + (i % 4) * 2.8f).dp.toPx() * (1f + bass * 0.12f)
             val moteColor = when (i % 3) {
                 0 -> Color.White
-                1 -> MusifyVioletGlow
-                else -> colArtGlow
+                1 -> colHighlight
+                else -> colSecondary
             }
             drawCircle(
                 brush = Brush.radialGradient(
@@ -1575,148 +1635,34 @@ private fun CrossfadeCurveMiniIndicator(
     }
 }
 
-private class WaveBump(
-    val center: Float,
-    val wander: Float,
-    val wanderSpeed: Float,
-    val sigmaDp: Float,
-    val amp: Float,
-    val pulse: Float,
-    val pulseSpeed: Float,
-    val phase: Float
-)
-
-private class WaveLayerSpec(val bumps: List<WaveBump>)
-private const val WaveFlowSpeed = 1.15f
-
-private val WaveLayers = listOf(
-    WaveLayerSpec(
-        listOf(
-            WaveBump(center = 0.34f, wander = 0.10f, wanderSpeed = 1.9f, sigmaDp = 24f, amp = 0.70f, pulse = 0.25f, pulseSpeed = 3.1f, phase = 0.5f),
-            WaveBump(center = 0.70f, wander = 0.08f, wanderSpeed = 2.3f, sigmaDp = 20f, amp = 0.55f, pulse = 0.25f, pulseSpeed = 3.7f, phase = 2.0f)
-        )
-    ),
-    WaveLayerSpec(
-        listOf(
-            WaveBump(center = 0.50f, wander = 0.18f, wanderSpeed = 2.9f, sigmaDp = 28f, amp = 0.81f, pulse = 0.235f, pulseSpeed = 4.5f, phase = 0.0f),
-            WaveBump(center = 0.22f, wander = 0.08f, wanderSpeed = 2.1f, sigmaDp = 14f, amp = 0.38f, pulse = 0.35f, pulseSpeed = 4.1f, phase = 1.2f),
-            WaveBump(center = 0.82f, wander = 0.06f, wanderSpeed = 2.5f, sigmaDp = 14f, amp = 0.34f, pulse = 0.35f, pulseSpeed = 3.4f, phase = 4.0f)
-        )
-    ),
-    WaveLayerSpec(
-        listOf(
-            WaveBump(center = 0.50f, wander = 0.22f, wanderSpeed = 3.3f, sigmaDp = 20f, amp = 0.55f, pulse = 0.30f, pulseSpeed = 3.9f, phase = 2.2f),
-            WaveBump(center = 0.28f, wander = 0.10f, wanderSpeed = 2.6f, sigmaDp = 14f, amp = 0.40f, pulse = 0.30f, pulseSpeed = 4.6f, phase = 0.7f)
-        )
-    ),
-    WaveLayerSpec(
-        listOf(
-            WaveBump(center = 0.48f, wander = 0.20f, wanderSpeed = 3.6f, sigmaDp = 17f, amp = 0.62f, pulse = 0.30f, pulseSpeed = 4.4f, phase = 3.3f),
-            WaveBump(center = 0.72f, wander = 0.10f, wanderSpeed = 2.8f, sigmaDp = 13f, amp = 0.42f, pulse = 0.30f, pulseSpeed = 5.0f, phase = 5.1f)
-        )
-    )
-)
-
-private class WavePalette(
-    val shadow: Color,
-    val deep: Color,
-    val light: Color,
-    val glow: Color,
-    val line: Color
-)
-
-private fun tone(base: Color, hueShift: Float, sat: Float, value: Float): Color {
-    val hsv = FloatArray(3)
-    android.graphics.Color.colorToHSV(base.toArgb(), hsv)
-    hsv[0] = (hsv[0] + hueShift + 360f) % 360f
-    hsv[1] = sat.coerceIn(0f, 1f)
-    hsv[2] = value.coerceIn(0f, 1f)
-    return Color(android.graphics.Color.HSVToColor(hsv))
-}
-
-private fun buildWavePalette(accent: Color): WavePalette = WavePalette(
-    shadow = tone(accent, -6f, 0.90f, 0.52f).copy(alpha = 0.94f),
-    deep = tone(accent, 0f, 0.85f, 1.00f).copy(alpha = 0.94f),
-    light = lerp(tone(accent, 0f, 0.40f, 1.00f), Color.White, 0.58f).copy(alpha = 0.84f),
-    glow = tone(accent, 26f, 0.78f, 1.00f).copy(alpha = 0.84f),
-    line = tone(accent, 0f, 0.85f, 1.00f)
-)
-
 private fun smoothStep(x: Float): Float {
     val c = x.coerceIn(0f, 1f)
     return c * c * (3f - 2f * c)
 }
 
-private fun DrawScope.drawWaveLayer(
-    path: Path,
-    layer: WaveLayerSpec,
-    color: Color,
-    time: Float,
-    trackStart: Float,
-    thumbX: Float,
-    baseY: Float,
-    maxHeight: Float
-) {
-    val dp = 1.dp.toPx()
-    val playedWidth = thumbX - trackStart
-    if (playedWidth < 4f * dp || maxHeight < 0.5f) return
-    val widthDp = playedWidth / dp
-    val t = time * WaveFlowSpeed
-
-    val growIn = smoothStep((widthDp - 10f) / 90f)
-    val leftFade = 12f * dp
-    val rightFade = 16f * dp
-    val steps = (playedWidth / (2f * dp)).toInt().coerceIn(8, 320)
-
-    val n = layer.bumps.size
-    val centers = FloatArray(n)
-    val sigmas = FloatArray(n)
-    val amps = FloatArray(n)
-    for (i in 0 until n) {
-        val b = layer.bumps[i]
-        val c = (b.center + b.wander * sin(t * b.wanderSpeed + b.phase)).coerceIn(0.08f, 0.92f)
-        centers[i] = playedWidth * c
-        sigmas[i] = b.sigmaDp * dp
-        amps[i] = b.amp * (1f + b.pulse * sin(t * b.pulseSpeed + b.phase * 1.7f))
-    }
-
-    path.rewind()
-    path.moveTo(trackStart, baseY)
-    for (i in 0..steps) {
-        val dist = playedWidth * (i.toFloat() / steps.toFloat())
-        var raw = 0f
-        for (k in 0 until n) {
-            val d = dist - centers[k]
-            raw += amps[k] * exp(-(d * d) / (2f * sigmas[k] * sigmas[k]))
-        }
-        val shaped = if (raw < 0.8f) raw else 0.8f + 0.2f * tanh((raw - 0.8f) / 0.2f)
-        val envelope = smoothStep(dist / leftFade) * smoothStep((playedWidth - dist) / rightFade)
-        path.lineTo(trackStart + dist, baseY - shaped * envelope * growIn * maxHeight)
-    }
-    path.lineTo(thumbX, baseY)
-    path.close()
-
-    drawPath(
-        path = path,
-        brush = Brush.verticalGradient(
-            colors = listOf(color, color.copy(alpha = color.alpha * 0.85f)),
-            startY = baseY - maxHeight,
-            endY = baseY
-        )
-    )
-}
-
 /**
- * Playing Wave Seekbar with Smooth, Non-Repeating 4-Layer Organic Waves + Obsidian-Violet Gradient Track.
- * Driven by the continuous monotonic [flowTimeProvider] (zero 1.9s loop snaps, zero recompositions).
+ * Decent, Structured & Beat-Synced Harmonic Wave Seekbar.
+ *
+ * - Clean, uniform sinusoidal wavelength (`18 dp`) that tapers smoothly to zero at both
+ *   `trackStart` and `thumbX` so the wave joins the glowing thumb with zero jagged edges.
+ * - Amplitude and crest motion respond directly to real-time DSP audio telemetry:
+ *     * `beatHit` (kick/snare onset transients) -> crisp rhythmic wave swell
+ *     * `bass` & `energy` -> overall groove height (calm on quiet intros, lively on drops)
+ *     * `mid` & `treble` -> delicate secondary harmonic weave
+ * - Harmonized with the active album cover's extracted palette and driven by a monotonic
+ *   phase accumulator (zero 1.9s loop snaps, zero per-frame allocations).
  */
 @Composable
-private fun AuroraGradientSeekBar(
+private fun StructuredBeatWaveSeekBar(
     progress: Float,
     isPlaying: Boolean,
-    accentColor: Color,
-    flowTimeProvider: () -> Double,
+    coverPalette: CoverPalette,
+    wavePhaseProvider: () -> Double,
+    energyProvider: () -> Float,
     bassProvider: () -> Float,
+    midProvider: () -> Float,
+    trebleProvider: () -> Float,
+    beatHitProvider: () -> Float,
     isScrubbing: Boolean,
     onScrub: (Float) -> Unit,
     onScrubFinished: (Float) -> Unit,
@@ -1724,19 +1670,31 @@ private fun AuroraGradientSeekBar(
 ) {
     val activeAmp by animateFloatAsState(
         targetValue = if (isPlaying) 1f else 0f,
-        animationSpec = tween(durationMillis = 380),
+        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
         label = "waveAmplitude"
     )
     val thumbScale by animateFloatAsState(
-        targetValue = if (isScrubbing) 1.28f else 1.0f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 500f),
+        targetValue = if (isScrubbing) 1.26f else 1.0f,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = 520f),
         label = "seekThumbScale"
     )
-    val palette = remember(accentColor) { buildWavePalette(accentColor) }
-    val wavePath = remember { Path() }
+
+    val primaryWavePath = remember { Path() }
+    val echoWavePath = remember { Path() }
+    val ribbonFillPath = remember { Path() }
     var lastDragFraction by remember { mutableFloatStateOf(progress) }
     val latestOnScrub by rememberUpdatedState(onScrub)
     val latestOnFinished by rememberUpdatedState(onScrubFinished)
+
+    val waveStartColor = remember(coverPalette.primary) {
+        lerp(coverPalette.primary, Color.White, 0.14f)
+    }
+    val waveEndColor = remember(coverPalette.secondary) {
+        lerp(coverPalette.secondary, Color.White, 0.22f)
+    }
+    val wavePeakColor = remember(coverPalette.primary, coverPalette.secondary) {
+        lerp(lerp(coverPalette.primary, coverPalette.secondary, 0.5f), Color.White, 0.48f)
+    }
 
     Canvas(
         modifier = modifier
@@ -1770,77 +1728,162 @@ private fun AuroraGradientSeekBar(
                 )
             }
     ) {
-        val pad = 10.dp.toPx()
+        val dp = 1.dp.toPx()
+        val pad = 10f * dp
         val trackStart = pad
         val trackEnd = (size.width - pad).coerceAtLeast(trackStart + 1f)
         val trackWidth = trackEnd - trackStart
-        // Anchor baseline slightly below vertical center so 15dp wave crests rise cleanly above the bar
-        val baseY = size.height * 0.64f
+        val centerY = size.height / 2f
         val clampedProgress = progress.coerceIn(0f, 1f)
         val thumbX = trackStart + trackWidth * clampedProgress
-        val strokePx = 3.8.dp.toPx()
-        val bassBoost = 1f + bassProvider() * 0.22f
-        val maxWaveHeight = 15.dp.toPx() * activeAmp * bassBoost
+        val strokePx = 3.2f * dp
 
-        // Inactive track
-        drawLine(
-            color = Color.White.copy(alpha = 0.22f),
-            start = Offset(trackStart, baseY),
-            end = Offset(trackEnd, baseY),
-            strokeWidth = strokePx,
-            cap = StrokeCap.Round
-        )
-
-        val playedWidth = (thumbX - trackStart).coerceAtLeast(0f)
-        if (playedWidth > 2f) {
-            val waveTime = flowTimeProvider().toFloat()
-            if (maxWaveHeight > 0.4f) {
-                val layerColors = arrayOf(palette.shadow, palette.deep, palette.glow, palette.light)
-                for (i in WaveLayers.indices) {
-                    drawWaveLayer(
-                        path = wavePath,
-                        layer = WaveLayers[i],
-                        color = layerColors[i],
-                        time = waveTime,
-                        trackStart = trackStart,
-                        thumbX = thumbX,
-                        baseY = baseY,
-                        maxHeight = maxWaveHeight
-                    )
-                }
-            }
-
-            // Played neon gradient baseline
+        // 1. Clean straight unplayed track to the right of the thumb
+        if (trackEnd - thumbX > 1f) {
             drawLine(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(MusifyAccent, palette.line, MusifyMagenta),
-                    startX = trackStart,
-                    endX = thumbX
-                ),
-                start = Offset(trackStart, baseY),
-                end = Offset(thumbX, baseY),
+                color = Color.White.copy(alpha = 0.22f),
+                start = Offset(thumbX, centerY),
+                end = Offset(trackEnd, centerY),
                 strokeWidth = strokePx,
                 cap = StrokeCap.Round
             )
         }
 
-        // Crisp glowing thumb matching Musify obsidian-violet aesthetic
-        val thumbRadius = 6.8.dp.toPx() * thumbScale
+        val playedWidth = (thumbX - trackStart).coerceAtLeast(0f)
+        val beatHit = beatHitProvider()
+        val bass = bassProvider()
+        val mid = midProvider()
+        val treble = trebleProvider()
+        val energy = energyProvider()
+
+        if (playedWidth > 2f) {
+            val waveBrush = Brush.horizontalGradient(
+                colors = listOf(waveStartColor, wavePeakColor, waveEndColor),
+                startX = trackStart,
+                endX = thumbX
+            )
+
+            // Decent, bounded beat-driven amplitude: calm on quiet intros (2.0dp), crisp swell on kicks (up to 10.5dp)
+            val rawAmpDp = (2.0f + energy * 3.4f + bass * 2.8f + beatHit * 4.4f).coerceIn(1.8f, 10.8f)
+            val maxAmpPx = rawAmpDp * dp * activeAmp
+
+            if (maxAmpPx < 0.45f || playedWidth < 18f * dp) {
+                // Paused or tiny played segment -> razor-clean straight gradient line
+                drawLine(
+                    brush = waveBrush,
+                    start = Offset(trackStart, centerY),
+                    end = Offset(thumbX, centerY),
+                    strokeWidth = strokePx,
+                    cap = StrokeCap.Round
+                )
+            } else {
+                val phase = wavePhaseProvider().toFloat()
+                val wavelengthPx = 18.5f * dp
+                val k = (2.0 * PI / wavelengthPx.toDouble()).toFloat()
+                val leftTaper = 16f * dp
+                val rightTaper = 18f * dp
+                val steps = (playedWidth / (2.0f * dp)).toInt().coerceIn(20, 260)
+
+                // Organized, graceful harmonic modulation from real mid/treble bands
+                val overtoneWeight = (0.10f + mid * 0.14f + treble * 0.08f).coerceAtMost(0.28f)
+                val beatPulseSpan = 0.80f + 0.20f * beatHit
+
+                primaryWavePath.rewind()
+                echoWavePath.rewind()
+                ribbonFillPath.rewind()
+
+                ribbonFillPath.moveTo(trackStart, centerY)
+                for (i in 0..steps) {
+                    val u = i.toFloat() / steps.toFloat()
+                    val dist = playedWidth * u
+                    val x = trackStart + dist
+                    val env = smoothStep(dist / leftTaper) * smoothStep((playedWidth - dist) / rightTaper)
+
+                    // Smooth, structured traveling primary sine wave + gentle beat-breathing envelope
+                    val macroBreath = 0.84f + 0.16f * cos((u * 2.0 * PI - phase * 0.35).toDouble()).toFloat()
+                    val fundamental = sin((dist * k - phase).toDouble()).toFloat()
+                    val harmonic = sin((dist * k * 2.0f - phase * 1.45f + 0.6f).toDouble()).toFloat()
+                    val yPrimary = centerY - (fundamental * beatPulseSpan + harmonic * overtoneWeight) * env * macroBreath * maxAmpPx
+
+                    // Delicate secondary echo wave (clean phase offset, half amplitude)
+                    val echoVal = sin((dist * k - phase * 0.82f + 1.25f).toDouble()).toFloat()
+                    val yEcho = centerY - echoVal * env * maxAmpPx * 0.56f
+
+                    if (i == 0) {
+                        primaryWavePath.moveTo(x, yPrimary)
+                        echoWavePath.moveTo(x, yEcho)
+                    } else {
+                        primaryWavePath.lineTo(x, yPrimary)
+                        echoWavePath.lineTo(x, yEcho)
+                    }
+                    ribbonFillPath.lineTo(x, yPrimary)
+                }
+                ribbonFillPath.lineTo(thumbX, centerY)
+                ribbonFillPath.close()
+
+                // Pass A: Soft translucent vertical shimmer ribbon under the wave
+                drawPath(
+                    path = ribbonFillPath,
+                    brush = Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.00f to waveStartColor.copy(alpha = 0.24f + beatHit * 0.10f),
+                            0.50f to waveEndColor.copy(alpha = 0.08f),
+                            1.00f to waveStartColor.copy(alpha = 0.20f + beatHit * 0.08f)
+                        ),
+                        startY = centerY - maxAmpPx,
+                        endY = centerY + maxAmpPx
+                    )
+                )
+
+                // Pass B: Refined secondary echo wave
+                drawPath(
+                    path = echoWavePath,
+                    color = waveEndColor.copy(alpha = 0.34f + mid * 0.12f),
+                    style = Stroke(width = 1.6f * dp, cap = StrokeCap.Round)
+                )
+
+                // Pass C: Subtle luminous halo under primary wave (intensifies softly on beats)
+                drawPath(
+                    path = primaryWavePath,
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            waveStartColor.copy(alpha = 0.22f + beatHit * 0.22f),
+                            wavePeakColor.copy(alpha = 0.28f + beatHit * 0.24f),
+                            waveEndColor.copy(alpha = 0.22f + beatHit * 0.22f)
+                        ),
+                        startX = trackStart,
+                        endX = thumbX
+                    ),
+                    style = Stroke(width = strokePx + 3.2f * dp, cap = StrokeCap.Round)
+                )
+
+                // Pass D: Crisp primary structured wave curve
+                drawPath(
+                    path = primaryWavePath,
+                    brush = waveBrush,
+                    style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                )
+            }
+        }
+
+        // Crisp glowing thumb harmonized with cover color + subtle beat halo
+        val thumbRadius = 6.6f * dp * thumbScale
+        val haloExtra = (3.8f + beatHit * 2.8f + if (isScrubbing) 2.0f else 0f) * dp
         drawCircle(
-            color = accentColor.copy(alpha = if (isScrubbing) 0.48f else 0.34f),
-            radius = thumbRadius + 4.dp.toPx(),
-            center = Offset(thumbX, baseY)
+            color = coverPalette.primary.copy(alpha = (0.34f + beatHit * 0.20f).coerceAtMost(0.58f)),
+            radius = thumbRadius + haloExtra,
+            center = Offset(thumbX, centerY)
         )
         drawCircle(
-            color = accentColor,
+            color = coverPalette.primary,
             radius = thumbRadius,
-            center = Offset(thumbX, baseY)
+            center = Offset(thumbX, centerY)
         )
         drawCircle(
             color = Color.White,
             radius = thumbRadius,
-            center = Offset(thumbX, baseY),
-            style = Stroke(width = 2.3.dp.toPx())
+            center = Offset(thumbX, centerY),
+            style = Stroke(width = 2.2f * dp)
         )
     }
 }
@@ -2001,56 +2044,73 @@ private fun CardSyncedLyricsLayer(
     }
 }
 
-private suspend fun extractArtworkThemeColor(context: android.content.Context, url: String): Color? {
-    if (url.isBlank()) return null
+private suspend fun extractCoverPalette(
+    context: android.content.Context,
+    candidateUrls: List<String>
+): CoverPalette? {
+    val urls = candidateUrls.filter { it.isNotBlank() }.distinct()
+    if (urls.isEmpty()) return null
     return withContext(Dispatchers.IO) {
-        runCatching {
-            val req = ImageRequest.Builder(context)
-                .data(url)
-                .allowHardware(false)
-                .memoryCachePolicy(CachePolicy.DISABLED)
-                .size(96)
-                .build()
-            val result = context.imageLoader.execute(req)
-            val bitmap = ((result as? SuccessResult)?.drawable as? BitmapDrawable)?.bitmap
-                ?: return@runCatching null
-            pickVibrantAccentColor(bitmap)
-        }.getOrNull()
+        for (url in urls) {
+            val extracted = runCatching {
+                val req = ImageRequest.Builder(context)
+                    .data(url)
+                    .allowHardware(false)
+                    .memoryCachePolicy(CachePolicy.DISABLED)
+                    .size(96)
+                    .build()
+                val result = context.imageLoader.execute(req)
+                val bitmap = ((result as? SuccessResult)?.drawable as? BitmapDrawable)?.bitmap
+                    ?: return@runCatching null
+                extractPaletteFromBitmap(bitmap)
+            }.getOrNull()
+            if (extracted != null) return@withContext extracted
+        }
+        null
     }
 }
 
-private fun pickVibrantAccentColor(bitmap: Bitmap): Color {
+private fun extractPaletteFromBitmap(bitmap: Bitmap): CoverPalette {
     val hsv = FloatArray(3)
-    var bestColorInt = 0
-    var bestScore = -1f
-    var rSum = 0L
-    var gSum = 0L
-    var bSum = 0L
-    var count = 0L
+    val bins = 12
+    val binWeight = FloatArray(bins)
+    val binHueSin = FloatArray(bins)
+    val binHueCos = FloatArray(bins)
+    val binSatSum = FloatArray(bins)
+    val binValSum = FloatArray(bins)
 
-    val stepX = (bitmap.width / 24).coerceAtLeast(1)
-    val stepY = (bitmap.height / 24).coerceAtLeast(1)
+    var avgR = 0L
+    var avgG = 0L
+    var avgB = 0L
+    var totalPx = 0L
+
+    val stepX = (bitmap.width / 28).coerceAtLeast(1)
+    val stepY = (bitmap.height / 28).coerceAtLeast(1)
 
     var y = 0
     while (y < bitmap.height) {
         var x = 0
         while (x < bitmap.width) {
             val px = bitmap.getPixel(x, y)
-            val alpha = android.graphics.Color.alpha(px)
-            if (alpha > 180) {
+            if (android.graphics.Color.alpha(px) > 180) {
+                avgR += android.graphics.Color.red(px)
+                avgG += android.graphics.Color.green(px)
+                avgB += android.graphics.Color.blue(px)
+                totalPx++
+
                 android.graphics.Color.colorToHSV(px, hsv)
-                val sat = hsv[1]
-                val value = hsv[2]
-                if (value in 0.25f..0.96f && sat >= 0.28f) {
-                    val score = sat * 2.1f + (1f - abs(value - 0.68f))
-                    if (score > bestScore) {
-                        bestScore = score
-                        bestColorInt = px
-                    }
-                    rSum += android.graphics.Color.red(px)
-                    gSum += android.graphics.Color.green(px)
-                    bSum += android.graphics.Color.blue(px)
-                    count++
+                val h = hsv[0]
+                val s = hsv[1]
+                val v = hsv[2]
+                if (v in 0.18f..0.97f && s >= 0.20f) {
+                    val bin = ((h / 30f).toInt()).coerceIn(0, bins - 1)
+                    val weight = (s * s * 2.2f + s * 0.6f) * (1f - abs(v - 0.62f) * 0.7f)
+                    val rad = (h * PI / 180.0)
+                    binWeight[bin] += weight
+                    binHueSin[bin] += sin(rad).toFloat() * weight
+                    binHueCos[bin] += cos(rad).toFloat() * weight
+                    binSatSum[bin] += s * weight
+                    binValSum[bin] += v * weight
                 }
             }
             x += stepX
@@ -2058,16 +2118,73 @@ private fun pickVibrantAccentColor(bitmap: Bitmap): Color {
         y += stepY
     }
 
-    return when {
-        bestScore > 0f -> {
-            android.graphics.Color.colorToHSV(bestColorInt, hsv)
-            hsv[1] = hsv[1].coerceIn(0.55f, 0.92f)
-            hsv[2] = hsv[2].coerceIn(0.62f, 0.94f)
-            Color(android.graphics.Color.HSVToColor(hsv))
+    var primaryBin = -1
+    var primaryWeight = 0f
+    for (b in 0 until bins) {
+        if (binWeight[b] > primaryWeight) {
+            primaryWeight = binWeight[b]
+            primaryBin = b
         }
-        count > 0L -> Color((rSum / count).toInt(), (gSum / count).toInt(), (bSum / count).toInt())
-        else -> MusifyAccent
     }
+
+    if (primaryBin < 0 || primaryWeight < 0.5f) {
+        // Monochrome / neutral cover art: softly tint obsidian with the average brightness/tone
+        if (totalPx > 0L) {
+            val r = (avgR / totalPx).toInt().coerceIn(0, 255)
+            val g = (avgG / totalPx).toInt().coerceIn(0, 255)
+            val b = (avgB / totalPx).toInt().coerceIn(0, 255)
+            android.graphics.Color.RGBToHSV(r, g, b, hsv)
+            val h = if (hsv[1] > 0.08f) hsv[0] else 265f
+            val p = Color(android.graphics.Color.HSVToColor(floatArrayOf(h, 0.36f, 0.72f)))
+            val sec = Color(android.graphics.Color.HSVToColor(floatArrayOf((h + 28f) % 360f, 0.32f, 0.64f)))
+            val deep = Color(android.graphics.Color.HSVToColor(floatArrayOf((h + 344f) % 360f, 0.42f, 0.38f)))
+            return CoverPalette(primary = p, secondary = sec, deep = deep, base = lerp(Color(0xFF06050A), deep, 0.16f))
+        }
+        return CoverPalette()
+    }
+
+    fun colorFromBin(bin: Int, satMin: Float, satMax: Float, valMin: Float, valMax: Float): Pair<Float, Color> {
+        val w = binWeight[bin].coerceAtLeast(1e-4f)
+        val hueRad = kotlin.math.atan2(binHueSin[bin].toDouble(), binHueCos[bin].toDouble())
+        val hueDeg = ((hueRad * 180.0 / PI).toFloat() + 360f) % 360f
+        val sat = (binSatSum[bin] / w).coerceIn(satMin, satMax)
+        val value = (binValSum[bin] / w).coerceIn(valMin, valMax)
+        return hueDeg to Color(android.graphics.Color.HSVToColor(floatArrayOf(hueDeg, sat, value)))
+    }
+
+    val (primaryHue, primaryColor) = colorFromBin(primaryBin, 0.54f, 0.92f, 0.60f, 0.94f)
+
+    // Pick the strongest secondary bin at least 2 sectors (~60 deg) away on the hue wheel
+    var secondaryBin = -1
+    var secondaryWeight = 0f
+    for (b in 0 until bins) {
+        val dist = minOf(abs(b - primaryBin), bins - abs(b - primaryBin))
+        if (dist >= 2 && binWeight[b] > secondaryWeight) {
+            secondaryWeight = binWeight[b]
+            secondaryBin = b
+        }
+    }
+
+    val secondaryColor = if (secondaryBin >= 0 && secondaryWeight >= primaryWeight * 0.18f) {
+        colorFromBin(secondaryBin, 0.50f, 0.88f, 0.58f, 0.92f).second
+    } else {
+        // Harmonious analogous secondary hue (+32 deg) if the cover has one dominant color
+        Color(android.graphics.Color.HSVToColor(floatArrayOf((primaryHue + 32f) % 360f, 0.72f, 0.84f)))
+    }
+
+    val deepColor = Color(
+        android.graphics.Color.HSVToColor(
+            floatArrayOf((primaryHue + 344f) % 360f, 0.76f, 0.44f)
+        )
+    )
+    val tintedObsidianBase = lerp(Color(0xFF06040C), deepColor, 0.16f)
+
+    return CoverPalette(
+        primary = primaryColor,
+        secondary = secondaryColor,
+        deep = deepColor,
+        base = tintedObsidianBase
+    )
 }
 
 @Composable
