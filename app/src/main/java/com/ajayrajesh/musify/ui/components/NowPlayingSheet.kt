@@ -5,6 +5,7 @@ import android.graphics.drawable.BitmapDrawable
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -82,6 +83,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -126,11 +128,44 @@ fun NowPlayingSheet(
             extractedColor = color
         }
     }
-    val themeAccent by animateColorAsState(
+    val crossfadeState = state.crossfade
+    val crossfadeOutgoing = crossfadeState.outgoingSong
+    val isCrossfading = crossfadeState.isActive &&
+        crossfadeOutgoing != null &&
+        crossfadeOutgoing.id != track.id
+
+    var outgoingExtractedColor by remember { mutableStateOf(MusifyAccent) }
+    LaunchedEffect(crossfadeOutgoing?.id, crossfadeOutgoing?.thumbnailUrl) {
+        val outUrl = crossfadeOutgoing?.thumbnailUrl.orEmpty()
+        if (outUrl.isNotBlank()) {
+            extractArtworkThemeColor(ctx, outUrl)?.let { outgoingExtractedColor = it }
+        }
+    }
+
+    // 60 FPS smooth interpolation of ViewModel's 60ms audio fade steps (never looks stepped!)
+    val smoothCrossfadeProgress by animateFloatAsState(
+        targetValue = if (isCrossfading) crossfadeState.progress.coerceIn(0f, 1f) else 1f,
+        animationSpec = tween(
+            durationMillis = if (isCrossfading) 130 else 280,
+            easing = LinearEasing
+        ),
+        label = "crossfadeVisualProgress"
+    )
+    // Equal-power visual curves matching CrossfadeTailPlayer (cos) & MusifyViewModel (sin)
+    val crossfadeMidGlow = if (isCrossfading) {
+        sin(smoothCrossfadeProgress.toDouble() * PI).toFloat().coerceIn(0f, 1f)
+    } else 0f
+
+    val rawThemeAccent by animateColorAsState(
         targetValue = extractedColor,
         animationSpec = tween(durationMillis = 800, easing = FastOutSlowInEasing),
         label = "songThemeAccent"
     )
+    val themeAccent = if (isCrossfading) {
+        lerp(outgoingExtractedColor, rawThemeAccent, smoothCrossfadeProgress)
+    } else {
+        rawThemeAccent
+    }
 
     // Continuous, monotonic, non-repeating organic flow clock + smooth audio-reactive envelope.
     // Never resets or loops abruptly: when paused, flow glides gently down to a calm 0.18x drift.
@@ -236,8 +271,8 @@ fun NowPlayingSheet(
         ObsidianAuroraCanvas(
             flowTimeProvider = { flowTimeState.doubleValue },
             themeAccent = themeAccent,
-            bassProvider = { bassPulseState.floatValue },
-            energyProvider = { energyPulseState.floatValue },
+            bassProvider = { (bassPulseState.floatValue + crossfadeMidGlow * 0.35f).coerceAtMost(1f) },
+            energyProvider = { (energyPulseState.floatValue + crossfadeMidGlow * 0.45f).coerceAtMost(1f) },
             seedOffset = trackSeed,
             modifier = Modifier.fillMaxSize()
         )
@@ -336,20 +371,101 @@ fun NowPlayingSheet(
                         )
                 )
 
-                // Floating rounded centerpiece card (holds artwork + frosted lyrics morph inside)
+                // Outgoing Cover Card during live audio crossfade (glides left & dissolves on cosine curve)
+                if (isCrossfading && crossfadeOutgoing != null && !lyricsOnTop) {
+                    val outP = smoothCrossfadeProgress.coerceIn(0f, 1f)
+                    val outAlpha = cos(outP.toDouble() * PI / 2.0).toFloat().coerceIn(0f, 1f)
+                    val outBlurDp = (outP * 9f).dp
+                    val outReq = remember(crossfadeOutgoing.id, crossfadeOutgoing.thumbnailUrl) {
+                        ImageRequest.Builder(ctx)
+                            .data(crossfadeOutgoing.highResThumbnailUrl)
+                            .size(Size.ORIGINAL)
+                            .precision(Precision.EXACT)
+                            .allowHardware(true)
+                            .build()
+                    }
+                    if (outAlpha > 0.02f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.90f)
+                                .aspectRatio(1f)
+                                .graphicsLayer {
+                                    val shiftPx = 42.dp.toPx()
+                                    translationX = -shiftPx * outP
+                                    val s = 1.0f - 0.14f * outP
+                                    scaleX = s
+                                    scaleY = s
+                                    rotationZ = -3.8f * outP
+                                    alpha = outAlpha
+                                }
+                                .clip(cardShape)
+                                .background(MusifySurface)
+                                .border(1.dp, Color.White.copy(alpha = 0.14f * outAlpha), cardShape)
+                        ) {
+                            AsyncImage(
+                                model = outReq,
+                                contentDescription = crossfadeOutgoing.title,
+                                contentScale = ContentScale.Crop,
+                                filterQuality = FilterQuality.High,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .blur(outBlurDp)
+                            )
+                        }
+                    }
+                }
+
+                // Soft luminous overlap halo blooming right at the 50/50 crossfade midpoint
+                if (crossfadeMidGlow > 0.02f && !lyricsOnTop) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.96f)
+                            .aspectRatio(1f)
+                            .graphicsLayer {
+                                val s = 0.94f + crossfadeMidGlow * 0.14f
+                                scaleX = s
+                                scaleY = s
+                                alpha = crossfadeMidGlow * 0.72f
+                            }
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(
+                                        MusifyVioletGlow.copy(alpha = 0.42f),
+                                        MusifyMintStatus.copy(alpha = 0.18f),
+                                        Color.Transparent
+                                    )
+                                ),
+                                shape = CircleShape
+                            )
+                    )
+                }
+
+                // Floating rounded centerpiece card (holds incoming artwork + frosted lyrics morph inside)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(0.90f)
                         .aspectRatio(1f)
                         .graphicsLayer {
-                            val liveScale = if (lyricsOnTop) {
+                            val inP = if (isCrossfading && !lyricsOnTop) smoothCrossfadeProgress.coerceIn(0f, 1f) else 1f
+                            val inAlpha = if (isCrossfading && !lyricsOnTop) {
+                                sin(inP.toDouble() * PI / 2.0).toFloat().coerceIn(0.06f, 1f)
+                            } else 1f
+                            val crossfadeScale = if (isCrossfading && !lyricsOnTop) {
+                                0.87f + 0.13f * inP
+                            } else 1f
+                            val liveScale = (if (lyricsOnTop) {
                                 baseCardScale
                             } else {
                                 baseCardScale + (bassPulseState.floatValue * 0.014f).coerceAtMost(0.018f)
-                            }
-                            translationX = swipeVisualOffset
+                            }) * crossfadeScale
+                            val incomingSlidePx = if (isCrossfading && !lyricsOnTop) {
+                                42.dp.toPx() * (1f - inP)
+                            } else 0f
+                            translationX = swipeVisualOffset + incomingSlidePx
                             scaleX = liveScale
                             scaleY = liveScale
+                            rotationZ = if (isCrossfading && !lyricsOnTop) 3.8f * (1f - inP) else 0f
+                            alpha = inAlpha
                         }
                         .shadow(
                             elevation = 24.dp,
@@ -401,7 +517,7 @@ fun NowPlayingSheet(
                         },
                         modifier = Modifier
                             .fillMaxSize()
-                            .blur(coverBlurRadius)
+                            .blur(if (isCrossfading && !lyricsOnTop) ((1f - smoothCrossfadeProgress).coerceIn(0f, 1f) * 6f).dp else coverBlurRadius)
                             .alpha(1f - lyricsReveal * 0.28f)
                     )
 
@@ -478,41 +594,83 @@ fun NowPlayingSheet(
 
             // Track Title + Artist + Save Button
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        track.title,
-                        color = Color.White,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                        modifier = Modifier.basicMarquee()
-                    )
-                    Spacer(Modifier.height(3.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable {
-                                onDismiss()
-                                onOpenArtist(track.artist)
+                Box(modifier = Modifier.weight(1f)) {
+                    // Outgoing title/artist softly gliding up & dissolving out during crossfade
+                    if (isCrossfading && crossfadeOutgoing != null) {
+                        val outTextAlpha = (1f - smoothCrossfadeProgress * 1.4f).coerceIn(0f, 1f)
+                        if (outTextAlpha > 0.02f) {
+                            Column(
+                                modifier = Modifier.graphicsLayer {
+                                    alpha = outTextAlpha
+                                    translationY = -12.dp.toPx() * smoothCrossfadeProgress
+                                }
+                            ) {
+                                Text(
+                                    crossfadeOutgoing.title,
+                                    color = Color.White,
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    crossfadeOutgoing.artist,
+                                    color = Color.White.copy(alpha = 0.70f),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
-                            .padding(vertical = 2.dp)
+                        }
+                    }
+
+                    // Incoming / active title & artist gliding smoothly into place
+                    val inTextAlpha = if (isCrossfading) {
+                        ((smoothCrossfadeProgress - 0.18f) / 0.82f).coerceIn(0f, 1f)
+                    } else 1f
+                    Column(
+                        modifier = Modifier.graphicsLayer {
+                            alpha = inTextAlpha
+                            translationY = if (isCrossfading) 12.dp.toPx() * (1f - inTextAlpha) else 0f
+                        }
                     ) {
                         Text(
-                            track.artist,
-                            color = Color.White.copy(alpha = 0.74f),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
+                            track.title,
+                            color = Color.White,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            modifier = Modifier.basicMarquee()
                         )
-                        Spacer(Modifier.width(4.dp))
-                        Icon(
-                            Icons.Rounded.ChevronRight,
-                            contentDescription = "Open Artist",
-                            tint = Color.White.copy(alpha = 0.48f),
-                            modifier = Modifier.size(16.dp)
-                        )
+                        Spacer(Modifier.height(3.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    onDismiss()
+                                    onOpenArtist(track.artist)
+                                }
+                                .padding(vertical = 2.dp)
+                        ) {
+                            Text(
+                                track.artist,
+                                color = Color.White.copy(alpha = 0.74f),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                Icons.Rounded.ChevronRight,
+                                contentDescription = "Open Artist",
+                                tint = Color.White.copy(alpha = 0.48f),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
                 IconButton(onClick = { vm.toggleLike(track) }) {
@@ -557,49 +715,90 @@ fun NowPlayingSheet(
             ) {
                 Text(formatTime(shownMs), color = Color.White.copy(alpha = 0.70f), fontSize = 11.sp, fontWeight = FontWeight.Medium)
 
-                val pillLabel: String
-                val pillTargetModal: NowPlayingModal
-                when {
-                    state.sleepTimerRemainingSec != null -> {
-                        pillLabel = "Sleep ${formatTime(state.sleepTimerRemainingSec!! * 1000L)}"
-                        pillTargetModal = NowPlayingModal.TIMER
+                if (isCrossfading) {
+                    val pct = (smoothCrossfadeProgress * 100f).toInt().coerceIn(0, 100)
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        MusifyAccent.copy(alpha = 0.34f),
+                                        MusifyMintStatus.copy(alpha = 0.22f)
+                                    )
+                                )
+                            )
+                            .border(
+                                width = 1.dp,
+                                brush = Brush.horizontalGradient(
+                                    listOf(
+                                        MusifyVioletGlow.copy(alpha = 0.65f),
+                                        MusifyMintStatus.copy(alpha = 0.55f)
+                                    )
+                                ),
+                                shape = RoundedCornerShape(50)
+                            )
+                            .padding(horizontal = 11.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CrossfadeCurveMiniIndicator(
+                            progress = smoothCrossfadeProgress,
+                            modifier = Modifier.size(width = 22.dp, height = 11.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Crossfading • $pct%",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
                     }
-                    state.sleepAfterCurrentTrack -> {
-                        pillLabel = "Sleep at end"
-                        pillTargetModal = NowPlayingModal.TIMER
+                } else {
+                    val pillLabel: String
+                    val pillTargetModal: NowPlayingModal
+                    when {
+                        state.sleepTimerRemainingSec != null -> {
+                            pillLabel = "Sleep ${formatTime(state.sleepTimerRemainingSec!! * 1000L)}"
+                            pillTargetModal = NowPlayingModal.TIMER
+                        }
+                        state.sleepAfterCurrentTrack -> {
+                            pillLabel = "Sleep at end"
+                            pillTargetModal = NowPlayingModal.TIMER
+                        }
+                        audioFx.preset != AudioFxPreset.ORIGINAL -> {
+                            pillLabel = "FX: ${audioFx.preset.label}"
+                            pillTargetModal = NowPlayingModal.DAC_DSP
+                        }
+                        else -> {
+                            pillLabel = "FX: ${prefs.spatialAudioMode.shortBadge}"
+                            pillTargetModal = NowPlayingModal.DAC_DSP
+                        }
                     }
-                    audioFx.preset != AudioFxPreset.ORIGINAL -> {
-                        pillLabel = "FX: ${audioFx.preset.label}"
-                        pillTargetModal = NowPlayingModal.DAC_DSP
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0x66120D22))
+                            .border(1.dp, MusifyMintStatus.copy(alpha = 0.28f), RoundedCornerShape(50))
+                            .clickable { modal = pillTargetModal }
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bolt,
+                            contentDescription = null,
+                            tint = MusifyMintStatus,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(Modifier.width(3.dp))
+                        Text(
+                            text = pillLabel,
+                            color = MusifyMintStatus,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
                     }
-                    else -> {
-                        pillLabel = "FX: ${prefs.spatialAudioMode.shortBadge}"
-                        pillTargetModal = NowPlayingModal.DAC_DSP
-                    }
-                }
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(Color(0x66120D22))
-                        .border(1.dp, MusifyMintStatus.copy(alpha = 0.28f), RoundedCornerShape(50))
-                        .clickable { modal = pillTargetModal }
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Bolt,
-                        contentDescription = null,
-                        tint = MusifyMintStatus,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Spacer(Modifier.width(3.dp))
-                    Text(
-                        text = pillLabel,
-                        color = MusifyMintStatus,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
-                    )
                 }
 
                 Text(formatTime(totalMs), color = Color.White.copy(alpha = 0.70f), fontSize = 11.sp, fontWeight = FontWeight.Medium)
@@ -1206,6 +1405,54 @@ private fun ObsidianAuroraCanvas(
                 )
             )
         )
+    }
+}
+
+/**
+ * Tiny real-time equal-power crossfade indicator (cosine fade-out + sine fade-in curves + playhead dot).
+ */
+@Composable
+private fun CrossfadeCurveMiniIndicator(
+    progress: Float,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val p = progress.coerceIn(0f, 1f)
+        val stroke = 1.6.dp.toPx()
+        val steps = 12
+        // Outgoing cosine curve (fading violet)
+        var prevX = 0f
+        var prevOutY = h * 0.15f
+        var prevInY = h * 0.85f
+        for (i in 1..steps) {
+            val u = i.toFloat() / steps.toFloat()
+            val x = w * u
+            val outY = h * (0.85f - 0.70f * cos(u.toDouble() * PI / 2.0).toFloat())
+            val inY = h * (0.85f - 0.70f * sin(u.toDouble() * PI / 2.0).toFloat())
+            drawLine(
+                color = MusifyVioletGlow.copy(alpha = 0.80f),
+                start = Offset(prevX, prevOutY),
+                end = Offset(x, outY),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = MusifyMintStatus.copy(alpha = 0.90f),
+                start = Offset(prevX, prevInY),
+                end = Offset(x, inY),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round
+            )
+            prevX = x
+            prevOutY = outY
+            prevInY = inY
+        }
+        // Moving vertical mix playhead dot
+        val dotX = w * p
+        val dotY = h * (0.85f - 0.70f * sin(p.toDouble() * PI / 2.0).toFloat())
+        drawCircle(color = Color.White, radius = 2.2.dp.toPx(), center = Offset(dotX, dotY))
     }
 }
 
