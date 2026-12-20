@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -101,16 +102,16 @@ fun NowPlayingSheet(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val state by vm.playerState.collectAsState()
-    val lyricsData by vm.lyrics.collectAsState()
-    val savedSongs by vm.likedSongs.collectAsState()
-    val playlists by vm.playlists.collectAsState()
-    val prefs by vm.settings.collectAsState()
-    val aiUpcomingMode by vm.aiUpcomingMode.collectAsState()
-    val liveOutputLabel by MusifyAudioEnhancer.activeOutputLabel.collectAsState()
-    val neuralDiag by MusifyNeuralCore.diagnostics.collectAsState()
-    val downloadedTracks by vm.downloadedTracks.collectAsState()
-    val reconstructionState by vm.reconstructionState.collectAsState()
+    val state by vm.playerState.collectAsStateWithLifecycle()
+    val lyricsData by vm.lyrics.collectAsStateWithLifecycle()
+    val savedSongs by vm.likedSongs.collectAsStateWithLifecycle()
+    val playlists by vm.playlists.collectAsStateWithLifecycle()
+    val prefs by vm.settings.collectAsStateWithLifecycle()
+    val aiUpcomingMode by vm.aiUpcomingMode.collectAsStateWithLifecycle()
+    val liveOutputLabel by MusifyAudioEnhancer.activeOutputLabel.collectAsStateWithLifecycle()
+    val neuralDiag by MusifyNeuralCore.diagnostics.collectAsStateWithLifecycle()
+    val downloadedTracks by vm.downloadedTracks.collectAsStateWithLifecycle()
+    val reconstructionState by vm.reconstructionState.collectAsStateWithLifecycle()
 
     val track = state.currentSong ?: return
     val isSaved = savedSongs.any { it.id == track.id }
@@ -1264,8 +1265,8 @@ private fun MetadataLine(label: String, value: String) {
 
 @Composable
 private fun UpNextQueueView(vm: MusifyViewModel, onSelect: () -> Unit, modifier: Modifier = Modifier) {
-    val state by vm.playerState.collectAsState()
-    val aiUpcomingMode by vm.aiUpcomingMode.collectAsState()
+    val state by vm.playerState.collectAsStateWithLifecycle()
+    val aiUpcomingMode by vm.aiUpcomingMode.collectAsStateWithLifecycle()
 
     LazyColumn(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
