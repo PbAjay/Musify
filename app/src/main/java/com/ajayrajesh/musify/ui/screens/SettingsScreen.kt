@@ -35,6 +35,8 @@ import com.ajayrajesh.musify.R
 import com.ajayrajesh.musify.data.DataUsageTracker
 import com.ajayrajesh.musify.model.AudioQuality
 import com.ajayrajesh.musify.model.EnhancerLevel
+import com.ajayrajesh.musify.audio.studio.AutoEqProfileCatalog
+import com.ajayrajesh.musify.audio.studio.CrossfeedLevel
 import com.ajayrajesh.musify.model.SpatialAudioMode
 import com.ajayrajesh.musify.ui.theme.*
 import com.ajayrajesh.musify.viewmodel.MusifyViewModel
@@ -554,6 +556,12 @@ private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val losslessCacheBytes by vm.losslessCacheBytes.collectAsStateWithLifecycle()
     val losslessCacheCount by vm.losslessCacheCount.collectAsStateWithLifecycle()
+    val activeAutoEqId by vm.activeAutoEqId.collectAsStateWithLifecycle()
+    val activeCrossfeed by vm.activeCrossfeedLevel.collectAsStateWithLifecycle()
+    val binauralOn by vm.binauralMonitorsEnabled.collectAsStateWithLifecycle()
+    val limiterOn by vm.lookaheadLimiterEnabled.collectAsStateWithLifecycle()
+    val diagReport by vm.networkDiagnosticReport.collectAsStateWithLifecycle()
+    val diagRunning by vm.isRunningNetworkDiagnostics.collectAsStateWithLifecycle()
 
     Column(
         modifier = Modifier
@@ -633,6 +641,120 @@ private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
 
 
 
+
+        // Studio DSP Engine v2 Controls (AutoEQ + Bauer bs2b / HRTF Crossfeed + 8ms Lookahead Limiter)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(MusifySurface)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text("Studio DSP Engine v2", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "8 ms lookahead brickwall limiter, Bauer bs2b / Woodworth HRTF headphone crossfeed, and AutoEQ headphone curves.",
+                color = MusifyTextMuted,
+                fontSize = 11.sp
+            )
+            SettingsSwitchRow(
+                title = "8 ms Lookahead Limiter",
+                subtitle = "Stereo-linked -1.0 dBFS soft-knee protection against clipping",
+                checked = limiterOn,
+                onCheckedChange = { vm.setLookaheadLimiterEnabled(it) }
+            )
+            SettingsSwitchRow(
+                title = "Woodworth HRTF Virtual Monitors",
+                subtitle = "Adds natural head-shadow ILD + ITD staging on earphones/headphones",
+                checked = binauralOn,
+                onCheckedChange = { vm.setHeadphoneCrossfeed(activeCrossfeed, it) }
+            )
+            Text("Headphone Crossfeed (bs2b)", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                CrossfeedLevel.entries.forEach { lvl ->
+                    val sel = activeCrossfeed == lvl
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (sel) MusifyEmerald.copy(alpha = 0.25f) else MusifySurfaceElevated)
+                            .clickable { vm.setHeadphoneCrossfeed(lvl, binauralOn) }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = lvl.name,
+                            color = if (sel) MusifyEmerald else Color.White.copy(alpha = 0.78f),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+            Text("AutoEQ Headphone Profile", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                AutoEqProfileCatalog.builtInProfiles.take(8).forEach { prof ->
+                    val isOff = prof.id == "musify:flat"
+                    val sel = if (isOff) activeAutoEqId == null else activeAutoEqId == prof.id
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (sel) MusifyEmerald.copy(alpha = 0.18f) else MusifySurfaceElevated)
+                            .clickable { vm.selectAutoEqProfile(if (isOff) null else prof.id) }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(prof.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text("${prof.brand} • ${prof.formFactor}", color = MusifyTextMuted, fontSize = 11.sp)
+                        }
+                        if (sel) {
+                            Text("ACTIVE", color = MusifyEmerald, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Antra-inspired TLS / DNS / SNI Stream Network Diagnostics
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(MusifySurface)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("Stream Network Diagnostics", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "Tests DNS resolution and HTTPS/TLS handshakes for YouTube Music & LRCLIB locally (zero telemetry).",
+                color = MusifyTextMuted,
+                fontSize = 11.sp
+            )
+            OutlinedButton(
+                enabled = !diagRunning,
+                onClick = { vm.runStreamNetworkDiagnostics() }
+            ) {
+                Text(
+                    text = if (diagRunning) "Testing routes..." else "Run Connection Test",
+                    color = MusifyEmerald,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp
+                )
+            }
+            diagReport?.let { rep ->
+                Text(
+                    text = rep.formatPlainText(),
+                    color = if (rep.healthy) MusifyEmerald else Color.White.copy(alpha = 0.85f),
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp
+                )
+            }
+        }
 
         Column(
             modifier = Modifier
