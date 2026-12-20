@@ -2,7 +2,7 @@ package com.ajayrajesh.musify
 
 import com.ajayrajesh.musify.audio.studio.AutoEqTextImporter
 import com.ajayrajesh.musify.audio.studio.DownloadStallWatchdog
-import com.ajayrajesh.musify.audio.studio.EqFilterType
+import com.ajayrajesh.musify.audio.studio.ParametricBandType
 import com.ajayrajesh.musify.audio.studio.KlioWaveformAndMelAnalyzer
 import com.ajayrajesh.musify.audio.studio.StreamHeaderBadgeProber
 import com.ajayrajesh.musify.player.AudioOffloadEligibility
@@ -60,9 +60,9 @@ class MusifyV162ApexUltraTest {
         assertNotNull(parsed)
         assertEquals(-6.4, parsed!!.preampDb, 0.01)
         assertEquals(3, parsed.bands.size) // OFF filter skipped
-        assertEquals(EqFilterType.LOW_SHELF, parsed.bands[0].type)
-        assertEquals(EqFilterType.PEAKING, parsed.bands[1].type)
-        assertEquals(EqFilterType.HIGH_SHELF, parsed.bands[2].type)
+        assertEquals(ParametricBandType.LOW_SHELF, parsed.bands[0].type)
+        assertEquals(ParametricBandType.PEAKING, parsed.bands[1].type)
+        assertEquals(ParametricBandType.HIGH_SHELF, parsed.bands[2].type)
     }
 
     @Test
