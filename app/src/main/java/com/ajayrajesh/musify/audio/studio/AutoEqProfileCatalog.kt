@@ -367,7 +367,7 @@ object AutoEqProfileCatalog {
         var preampDb = 0.0
         val bands = mutableListOf<ParametricBand>()
 
-        val preampRegex = Regex("""(?i)^\s*Preamp\s*:\s*([+-]?\d+(?:\.\d+)?)\s*dB""")
+        val preampRegex = Regex("""(?i)^\s*Preamp\s*:\s*([+-]?\d+(?:\.\d+)?)\s*dB\b""")
         val filterRegex = Regex(
             """(?i)^\s*Filter\s+\d+\s*:\s*ON\s+(PK|LSC|LS|HSC|HS)\s+Fc\s+(\d+(?:\.\d+)?)\s*Hz\s+Gain\s+([+-]?\d+(?:\.\d+)?)\s*dB\s+Q\s+(\d+(?:\.\d+)?)"""
         )
