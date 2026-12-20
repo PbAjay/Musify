@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
@@ -88,6 +89,8 @@ import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.sin
 import kotlin.math.tanh
+
+private val NowPlayingGreen = Color(0xFF22E58B)
 
 private enum class NowPlayingModal {
     NONE, MENU, QUEUE, CREDITS, TIMER, PLAYLIST_PICKER, DAC_DSP, DOWNLOAD_QUALITY, RECONSTRUCT_FLAC
@@ -160,15 +163,19 @@ fun NowPlayingSheet(
     val progress = (shownMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
 
     val coverBlurRadius by animateDpAsState(
-        targetValue = if (lyricsOnTop) 24.dp else 0.dp,
+        targetValue = if (lyricsOnTop) 28.dp else 0.dp,
         animationSpec = tween(durationMillis = 320),
         label = "coverBlur"
     )
-    val coverAlpha by animateFloatAsState(
-        targetValue = if (lyricsOnTop) 0.42f else 1f,
-        animationSpec = tween(durationMillis = 320),
-        label = "coverAlpha"
+    val coverAlpha = 1f
+    // Artwork card morphs into a wider lyrics card (like the reference screens)
+    val cardMorph by animateFloatAsState(
+        targetValue = if (lyricsOnTop) 1f else 0f,
+        animationSpec = tween(durationMillis = 340),
+        label = "cardMorph"
     )
+    val cardWidthFraction = 0.82f + 0.10f * cardMorph
+    val cardAspect = 1f + 0.26f * cardMorph
 
     BackHandler(enabled = true) {
         when {
@@ -185,6 +192,13 @@ fun NowPlayingSheet(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
+        NowPlayingAuroraBackground(
+            accent = themeAccent,
+            isPlaying = state.isPlaying && !state.isLoadingStream,
+            bassProvider = { bassPulse },
+            modifier = Modifier.matchParentSize()
+        )
+
         Column(
             modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -232,7 +246,7 @@ fun NowPlayingSheet(
                 if (!lyricsOnTop && bassPulse > 0.02f) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(0.92f)
+                            .fillMaxWidth(0.96f)
                             .aspectRatio(1f)
                             .zIndex(0f)
                             .background(
@@ -254,9 +268,16 @@ fun NowPlayingSheet(
                     isPlaying = state.isPlaying && !state.isLoadingStream && !scrubbing,
                     isInFront = lyricsOnTop,
                     onSeekToLineMs = { targetMs -> vm.seekTo(targetMs) },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .zIndex(if (lyricsOnTop) 2f else 0f)
+                    modifier = (
+                        if (lyricsOnTop) {
+                            Modifier
+                                .fillMaxWidth(cardWidthFraction)
+                                .aspectRatio(cardAspect)
+                                .clip(RoundedCornerShape(22.dp))
+                        } else {
+                            Modifier.fillMaxSize()
+                        }
+                    ).zIndex(if (lyricsOnTop) 2f else 0f)
                 )
 
                 val coverCandidates = remember(track.id, track.thumbnailUrl) {
@@ -285,15 +306,27 @@ fun NowPlayingSheet(
                         }
                     },
                     modifier = Modifier
-                        .fillMaxWidth(0.84f)
-                        .aspectRatio(1f)
+                        .fillMaxWidth(cardWidthFraction)
+                        .aspectRatio(cardAspect)
                         .zIndex(1f)
                         .alpha(coverAlpha)
                         .blur(coverBlurRadius)
-                        .clip(RoundedCornerShape(18.dp))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(22.dp))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(22.dp))
                         .background(MusifySurface)
                 )
+
+                // Warm dark scrim over the blurred artwork so lyrics stay readable
+                if (cardMorph > 0.01f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(cardWidthFraction)
+                            .aspectRatio(cardAspect)
+                            .zIndex(1.5f)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(Color.Black.copy(alpha = 0.30f * cardMorph))
+                    )
+                }
 
                 // Share 9:16 Lyric Card button when lyrics are brought in front
                 if (lyricsOnTop && lyricsData != null) {
@@ -378,15 +411,44 @@ fun NowPlayingSheet(
                     .height(48.dp)
             )
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(formatTime(shownMs), color = Color.White.copy(0.68f), fontSize = 11.sp)
+            Box(modifier = Modifier.fillMaxWidth().height(30.dp)) {
+                Text(formatTime(shownMs), color = Color.White.copy(0.68f), fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterStart))
                 val centerStatus = when {
                     state.sleepTimerRemainingSec != null -> "Sleep ${formatTime(state.sleepTimerRemainingSec!! * 1000L)}"
                     state.sleepAfterCurrentTrack -> "Sleep at track end"
                     else -> null
                 }
-                if (centerStatus != null) Text(centerStatus, color = MusifyEmerald, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                Text(formatTime(totalMs), color = Color.White.copy(0.68f), fontSize = 11.sp)
+                Row(
+                    modifier = Modifier.align(Alignment.Center),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (prefs.spatialAudioMode != SpatialAudioMode.OFF) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.Black.copy(alpha = 0.35f))
+                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(50))
+                                .clickable { modal = NowPlayingModal.DAC_DSP }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Bolt, contentDescription = null, tint = NowPlayingGreen, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text(
+                                text = "FX: ${prefs.spatialAudioMode.shortBadge}",
+                                color = NowPlayingGreen,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    if (centerStatus != null) {
+                        Text(centerStatus, color = NowPlayingGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Text(formatTime(totalMs), color = Color.White.copy(0.68f), fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterEnd))
             }
 
             Spacer(Modifier.height(6.dp))
@@ -397,13 +459,13 @@ fun NowPlayingSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = { vm.toggleShuffle() }) {
-                    Icon(Icons.Rounded.Shuffle, "Shuffle", tint = if (state.shuffleEnabled) MusifyEmerald else Color.White.copy(0.78f), modifier = Modifier.size(24.dp))
+                    Icon(Icons.Rounded.Shuffle, "Shuffle", tint = if (state.shuffleEnabled) MusifyVioletGlow else Color.White.copy(0.85f), modifier = Modifier.size(26.dp))
                 }
                 IconButton(onClick = { vm.skipPrevious() }) {
                     Icon(Icons.Rounded.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(38.dp))
                 }
                 Box(
-                    modifier = Modifier.size(66.dp).clip(CircleShape).background(Color.White).clickable { vm.togglePlayPause() },
+                    modifier = Modifier.size(70.dp).clip(CircleShape).background(Color.White).clickable { vm.togglePlayPause() },
                     contentAlignment = Alignment.Center
                 ) {
                     if (state.isLoadingStream) {
@@ -420,9 +482,13 @@ fun NowPlayingSheet(
                 IconButton(onClick = { vm.skipNext() }) {
                     Icon(Icons.Rounded.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(38.dp))
                 }
-                IconButton(onClick = { modal = NowPlayingModal.TIMER }) {
-                    val timerOn = state.sleepTimerRemainingSec != null || state.sleepAfterCurrentTrack
-                    Icon(Icons.Rounded.Timer, "Sleep timer", tint = if (timerOn) MusifyEmerald else Color.White.copy(0.78f), modifier = Modifier.size(24.dp))
+                IconButton(onClick = { vm.cycleRepeatMode() }) {
+                    Icon(
+                        imageVector = if (state.repeatMode == RepeatModeState.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                        contentDescription = "Repeat",
+                        tint = if (state.repeatMode != RepeatModeState.OFF) MusifyVioletGlow else Color.White.copy(0.85f),
+                        modifier = Modifier.size(26.dp)
+                    )
                 }
             }
 
@@ -442,11 +508,11 @@ fun NowPlayingSheet(
                         .padding(vertical = 6.dp, horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.SpeakerGroup, "DAC & Output", tint = if (dspOn) MusifyEmerald else Color.White.copy(0.8f), modifier = Modifier.size(19.dp))
-                    Spacer(Modifier.width(6.dp))
+                    Icon(Icons.Rounded.SpeakerGroup, "DAC & Output", tint = if (dspOn) NowPlayingGreen else Color.White.copy(0.8f), modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "$audioRoute • ${prefs.spatialAudioMode.shortBadge}",
-                        color = if (dspOn) MusifyEmerald else Color.White.copy(0.8f),
+                        text = "$audioRoute > ${prefs.spatialAudioMode.shortBadge}",
+                        color = if (dspOn) NowPlayingGreen else Color.White.copy(0.8f),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -462,8 +528,11 @@ IconButton(onClick = { vm.toggleAiUpcomingMode() }) {
                             modifier = Modifier.size(22.dp)
                         )
                     }
+                    IconButton(onClick = { modal = NowPlayingModal.DAC_DSP }) {
+                        Icon(Icons.Rounded.Equalizer, "Equalizer", tint = Color.White.copy(0.45f), modifier = Modifier.size(23.dp))
+                    }
                     IconButton(onClick = { modal = NowPlayingModal.QUEUE }) {
-                        Icon(Icons.Rounded.QueueMusic, "Queue", tint = Color.White.copy(0.85f), modifier = Modifier.size(23.dp))
+                        Icon(Icons.Rounded.QueueMusic, "Queue", tint = Color.White.copy(0.92f), modifier = Modifier.size(25.dp))
                     }
                 }
             }
@@ -880,18 +949,18 @@ private fun BackgroundUpwardLyricsLayer(
             val focus = (1f - abs(delta)).coerceIn(0f, 1f)
 
             val behindAlpha = 0.30f + 0.24f * focus
-            val frontAlpha = 0.48f + 0.52f * focus
+            val frontAlpha = 0.52f + 0.48f * focus
             val alphaVal = ((behindAlpha + (frontAlpha - behindAlpha) * frontProgress) * edgeFade)
                 .coerceIn(0f, 1f)
 
             if (alphaVal > 0.015f) {
-                val fontSizeSp = 15.5f + 4.5f * focus
+                val fontSizeSp = 15f + 5f * focus
                 val seekTimeMs = synced.getOrNull(i)?.timeMs
                 Text(
                     text = lines[i],
                     color = Color.White.copy(alpha = alphaVal),
                     fontSize = fontSizeSp.sp,
-                    fontWeight = if (focus > 0.45f) FontWeight.ExtraBold else FontWeight.SemiBold,
+                    fontWeight = if (focus > 0.45f) FontWeight.Bold else FontWeight.Normal,
                     textAlign = TextAlign.Center,
                     lineHeight = (fontSizeSp + 6f).sp,
                     maxLines = 2,
@@ -907,6 +976,140 @@ private fun BackgroundUpwardLyricsLayer(
                         .padding(horizontal = 10.dp)
                 )
             }
+        }
+    }
+}
+
+/**
+ * Flowing background for the Now Playing screen.
+ * - soft drifting glow blobs in the song's theme colour
+ * - translucent "ribbon" waves that sweep along both screen edges (like the reference purple edge glow)
+ * - a slow wave band rising behind the controls
+ * Speed/energy ease down when paused and swell with the live bass pulse while playing.
+ * All time/bass values are read inside the draw phase, so only this canvas redraws each frame.
+ */
+@Composable
+private fun NowPlayingAuroraBackground(
+    accent: Color,
+    isPlaying: Boolean,
+    bassProvider: () -> Float,
+    modifier: Modifier = Modifier
+) {
+    val infinite = rememberInfiniteTransition(label = "nowPlayingAurora")
+    val phaseState = infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 16000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "auroraPhase"
+    )
+    val driftState = infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 11000, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "auroraDrift"
+    )
+    val energyState = animateFloatAsState(
+        targetValue = if (isPlaying) 1f else 0.45f,
+        animationSpec = tween(durationMillis = 900),
+        label = "auroraEnergy"
+    )
+
+    val cDeep = remember(accent) { tone(accent, -8f, 0.90f, 0.78f) }
+    val cMain = remember(accent) { tone(accent, 0f, 0.80f, 1.00f) }
+    val cGlow = remember(accent) { tone(accent, 26f, 0.70f, 1.00f) }
+
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val phase = phaseState.value
+        val drift = driftState.value
+        val energy = energyState.value
+        val bass = bassProvider().coerceIn(0f, 1f)
+        val boost = 1f + bass * 0.9f
+
+        // 1) Drifting glow blobs
+        val blobA = Offset(w * (0.10f + 0.30f * drift), h * (0.18f + 0.06f * sin(phase)))
+        val blobB = Offset(w * (0.92f - 0.28f * drift), h * (0.78f + 0.05f * sin(phase + 2f)))
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(cMain.copy(alpha = (0.26f * energy * boost).coerceAtMost(0.5f)), Color.Transparent),
+                center = blobA, radius = w * 0.95f
+            ),
+            radius = w * 0.95f, center = blobA
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(cGlow.copy(alpha = (0.20f * energy * boost).coerceAtMost(0.45f)), Color.Transparent),
+                center = blobB, radius = w * 0.90f
+            ),
+            radius = w * 0.90f, center = blobB
+        )
+
+        // 2) Edge ribbons (left + right), flowing top to bottom
+        val steps = 44
+        val ribbonPath = Path()
+        for (side in 0..1) {
+            val dir = if (side == 0) 1f else -1f
+            val edgeX = if (side == 0) 0f else w
+            for (layer in 0 until 3) {
+                val width = w * (0.12f + 0.09f * layer)
+                val amp = w * (0.040f + 0.018f * layer) * energy * (1f + bass * 0.6f)
+                val speed = 1f + layer * 0.55f
+                val offset = layer * 1.7f + side * 2.4f
+                ribbonPath.rewind()
+                ribbonPath.moveTo(edgeX, 0f)
+                for (i in 0..steps) {
+                    val y = h * i / steps
+                    val ny = i.toFloat() / steps
+                    val wave = sin(ny * 5.2f + phase * speed + offset) * amp +
+                        sin(ny * 2.3f - phase * 0.7f * speed + offset) * amp * 0.6f
+                    ribbonPath.lineTo(edgeX + dir * (width + wave), y)
+                }
+                ribbonPath.lineTo(edgeX, h)
+                ribbonPath.close()
+                val c = when (layer) { 0 -> cDeep; 1 -> cMain; else -> cGlow }
+                drawPath(
+                    path = ribbonPath,
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(c.copy(alpha = (0.34f - 0.07f * layer) * energy), Color.Transparent),
+                        startX = edgeX,
+                        endX = edgeX + dir * (width + amp * 2f)
+                    ),
+                    blendMode = BlendMode.Plus
+                )
+            }
+        }
+
+        // 3) Slow wave band behind the controls
+        val bandPath = Path()
+        for (layer in 0 until 2) {
+            val baseY = h * (0.80f - 0.05f * layer)
+            val amp = h * (0.018f + 0.008f * layer) * energy * (1f + bass * 0.8f)
+            bandPath.rewind()
+            bandPath.moveTo(0f, h)
+            for (i in 0..steps) {
+                val x = w * i / steps
+                val nx = i.toFloat() / steps
+                val y = baseY + sin(nx * 6.0f + phase * (1.2f + layer * 0.6f) + layer * 1.3f) * amp
+                bandPath.lineTo(x, y)
+            }
+            bandPath.lineTo(w, h)
+            bandPath.close()
+            drawPath(
+                path = bandPath,
+                brush = Brush.verticalGradient(
+                    colors = listOf((if (layer == 0) cMain else cDeep).copy(alpha = 0.16f * energy), Color.Transparent),
+                    startY = baseY - amp,
+                    endY = h
+                ),
+                blendMode = BlendMode.Plus
+            )
         }
     }
 }
