@@ -104,6 +104,10 @@ fun LibraryScreen(
     val localSongs by vm.localDeviceSongs.collectAsStateWithLifecycle()
     val isScanningLocal by vm.isScanningLocalMusic.collectAsStateWithLifecycle()
     val isImporting by vm.isImportingPlaylist.collectAsStateWithLifecycle()
+    val playlistFolders by vm.playlistFolders.collectAsStateWithLifecycle()
+    var selectedFolderId by remember { mutableStateOf<String?>(null) }
+    var showCreateFolderDialog by remember { mutableStateOf(false) }
+    var newFolderName by remember { mutableStateOf("") }
     val playlists by vm.playlists.collectAsStateWithLifecycle()
     val history by vm.history.collectAsStateWithLifecycle()
     val tasteProfile by vm.tasteProfile.collectAsStateWithLifecycle()
@@ -537,19 +541,58 @@ fun LibraryScreen(
                     }
 
                     item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Playlists", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp)
-                            Text(
-                                text = if (isImporting) "Importing..." else "+ Import Link",
-                                color = MusifyVioletGlow,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.clickable(enabled = !isImporting) { showImportDialog = true }
-                            )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Playlists", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp)
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "+ Folder",
+                                        color = MusifyEmerald,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.clickable { showCreateFolderDialog = true }
+                                    )
+                                    Text(
+                                        text = if (isImporting) "Importing..." else "+ Import",
+                                        color = MusifyVioletGlow,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.clickable(enabled = !isImporting) { showImportDialog = true }
+                                    )
+                                }
+                            }
+                            if (playlistFolders.isNotEmpty()) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    item {
+                                        val allSel = selectedFolderId == null
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(if (allSel) MusifyEmerald.copy(alpha = 0.24f) else MusifySurface)
+                                                .clickable { selectedFolderId = null }
+                                                .padding(horizontal = 12.dp, vertical = 5.dp)
+                                        ) {
+                                            Text("All", color = if (allSel) MusifyEmerald else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    items(playlistFolders) { folder ->
+                                        val sel = selectedFolderId == folder.id
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(if (sel) MusifyEmerald.copy(alpha = 0.24f) else MusifySurface)
+                                                .clickable { selectedFolderId = if (sel) null else folder.id }
+                                                .padding(horizontal = 12.dp, vertical = 5.dp)
+                                        ) {
+                                            Text(folder.name, color = if (sel) MusifyEmerald else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -573,7 +616,12 @@ fun LibraryScreen(
                                     Text("Create\nPlaylist", color = Color.White, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
                                 }
                             }
-                            items(playlists) { pl ->
+                            val visiblePlaylists = remember(playlists, playlistFolders, selectedFolderId) {
+                                val fid = selectedFolderId ?: return@remember playlists
+                                val folder = playlistFolders.firstOrNull { it.id == fid } ?: return@remember playlists
+                                playlists.filter { it.id in folder.playlistIds }
+                            }
+                            items(visiblePlaylists) { pl ->
                                 Column(
                                     modifier = Modifier
                                         .width(112.dp)
@@ -671,6 +719,36 @@ fun LibraryScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showImportDialog = false }) {
+                    Text("Cancel", color = MusifyTextMuted)
+                }
+            }
+        )
+    }
+
+    if (showCreateFolderDialog) {
+        AlertDialog(
+            onDismissRequest = { showCreateFolderDialog = false },
+            containerColor = MusifySurface,
+            title = { Text("Create Playlist Folder", color = Color.White, fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = newFolderName,
+                    onValueChange = { newFolderName = it },
+                    label = { Text("Folder Name") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.createPlaylistFolder(newFolderName)
+                    newFolderName = ""
+                    showCreateFolderDialog = false
+                }) {
+                    Text("Create", color = MusifyEmerald, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateFolderDialog = false }) {
                     Text("Cancel", color = MusifyTextMuted)
                 }
             }
