@@ -3,7 +3,9 @@ package com.ajayrajesh.musify.viewmodel
 import android.app.Application
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.SystemClock
 import android.net.Uri
 import android.util.Log
 import androidx.core.content.FileProvider
@@ -26,6 +28,7 @@ import com.ajayrajesh.musify.audio.core.MusifyNeuralCore
 import com.ajayrajesh.musify.data.DataUsageTracker
 import com.ajayrajesh.musify.data.LocalMusicScanner
 import com.ajayrajesh.musify.data.LocalStorage
+import com.ajayrajesh.musify.data.StreamClientHealthStore
 import com.ajayrajesh.musify.model.UserAccount
 import com.ajayrajesh.musify.model.DevNotification
 import com.ajayrajesh.musify.model.DetectedEmotion
@@ -61,6 +64,7 @@ import com.ajayrajesh.musify.model.TrackCredits
 import com.ajayrajesh.musify.model.UpdateInfo
 import com.ajayrajesh.musify.model.UserSettings
 import com.ajayrajesh.musify.player.MusifyPlaybackBridge
+import com.ajayrajesh.musify.player.PlaybackClockStallDetector
 import com.ajayrajesh.musify.player.PlayerController
 import com.ajayrajesh.musify.security.MusifyVaultCrypto
 import com.ajayrajesh.musify.search.SearchSuggestionPolicy
@@ -86,6 +90,11 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
 
     private val storage = LocalStorage(application)
     private val ytRepo = YouTubeMusicRepository()
+    private val streamClientHealth = StreamClientHealthStore(
+        storageFile = File(application.filesDir, "musify_stream_health.json")
+    )
+    private val playbackClockStallDetector = PlaybackClockStallDetector()
+    private var networkScopeCallback: ConnectivityManager.NetworkCallback? = null
     private val lyricsRepo = LyricsRepository()
     private val tasteEngine = TasteEngine()
     private val appUpdater = AppUpdater(application)
@@ -346,6 +355,21 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         val song = _playerState.value.currentSong ?: return
         val reqToken = playRequestSeq.get()
         val resumePositionMs = playerController.currentPositionMs().coerceAtLeast(0L)
+        playbackClockStallDetector.reset()
+        // Never leave the main player muted if an error strikes during a crossfade handoff.
+        fadeInJob?.cancel()
+        fadeInJob = null
+        crossfadeTailPending = false
+        crossfadeHandoffUntilMs = 0L
+        crossfadeOutgoingSong = null
+        playerController.cancelCrossfadeTail()
+        playerController.setVolume(1f)
+        if (_playerState.value.crossfade.isActive) {
+            _playerState.update { it.copy(crossfade = CrossfadeUiState()) }
+        }
+        if (song.localUri.isBlank() && !isCurrentTrackOffline) {
+            streamClientHealth.recordFailure("PRIMARY_STREAM")
+        }
 
         // If Android's AudioTrack/AudioSink rejected 24-bit/float PCM, downgrade immediately to
         // 16-bit Int PCM and replay the SAME stream URL without wasting stream retries or skipping!
@@ -447,6 +471,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                         val playbackSong = song.copy(
                             durationSec = if (resolved.song.durationSec > 0L) resolved.song.durationSec else song.durationSec
                         )
+                        streamClientHealth.recordSuccess(if (useMirror) "MIRROR_RESCUE" else "INNERTUBE_FALLBACK")
                         playerController.playAudioStream(playbackSong, resolved.streamUrl, song.thumbnailUrl, initialVolume = 1f, startPositionMs = resumePositionMs)
                         playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
                         return@launch
@@ -473,6 +498,65 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
      * video, unplayable mix item) is skipped instead of leaving the player stopped.
      * Capped so a fully broken queue or no network cannot skip forever.
      */
+    private fun resolveNetworkScope(): StreamClientHealthStore.NetworkScope = try {
+        val cm = getApplication<Application>().getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+        when {
+            caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ->
+                StreamClientHealthStore.NetworkScope.OFFLINE
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ->
+                StreamClientHealthStore.NetworkScope.WIFI
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ->
+                StreamClientHealthStore.NetworkScope.CELLULAR
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ->
+                StreamClientHealthStore.NetworkScope.ETHERNET
+            else -> StreamClientHealthStore.NetworkScope.OTHER
+        }
+    } catch (_: Exception) {
+        StreamClientHealthStore.NetworkScope.OTHER
+    }
+
+    private fun registerNetworkScopeMonitor() {
+        runCatching {
+            val cm = getApplication<Application>().getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            streamClientHealth.invalidateNetworkScope(resolveNetworkScope())
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    if (streamClientHealth.invalidateNetworkScope(resolveNetworkScope())) {
+                        playbackClockStallDetector.reset()
+                    }
+                }
+
+                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                    val scope = when {
+                        !networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ->
+                            StreamClientHealthStore.NetworkScope.OFFLINE
+                        networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ->
+                            StreamClientHealthStore.NetworkScope.WIFI
+                        networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ->
+                            StreamClientHealthStore.NetworkScope.CELLULAR
+                        networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ->
+                            StreamClientHealthStore.NetworkScope.ETHERNET
+                        else -> StreamClientHealthStore.NetworkScope.OTHER
+                    }
+                    if (streamClientHealth.invalidateNetworkScope(scope)) {
+                        playbackClockStallDetector.reset()
+                    }
+                }
+
+                override fun onLost(network: Network) {
+                    streamClientHealth.invalidateNetworkScope(StreamClientHealthStore.NetworkScope.OFFLINE)
+                    playbackClockStallDetector.reset()
+                }
+            }
+            cm.registerDefaultNetworkCallback(callback)
+            networkScopeCallback = callback
+        }
+    }
+
+    fun getStreamClientHealthSnapshot(): Map<String, StreamClientHealthStore.ClientHealthSnapshot> =
+        streamClientHealth.snapshot()
+
     private fun isNetworkAvailable(): Boolean = try {
         val cm = getApplication<Application>().getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
@@ -619,6 +703,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         MusifyAudioEnhancer.setNormalizeVolume(_settings.value.normalizeVolume)
         recomputeTasteProfile()
         loadPersonalizedHome()
+        registerNetworkScopeMonitor()
         startBackgroundTickers()
         checkForAppUpdates(silent = true)
         refreshDevNotifications()
@@ -1196,7 +1281,20 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                     // Overlap crossfade: prefetch the next track early, then start it while the ending
                     // track keeps playing (carried by the tail player) and fades out underneath.
                     val cfSec = _settings.value.crossfadeSeconds
-                    val inHandoff = android.os.SystemClock.elapsedRealtime() < crossfadeHandoffUntilMs
+                    val elapsedNow = SystemClock.elapsedRealtime()
+                    val inHandoff = elapsedNow < crossfadeHandoffUntilMs
+                    if (!inHandoff && playbackClockStallDetector.observe(
+                            trackId = state.currentSong.id,
+                            isPlaying = playingNow,
+                            isBuffering = state.isLoadingStream,
+                            positionMs = pos,
+                            durationMs = dur,
+                            elapsedRealtimeMs = elapsedNow
+                        )
+                    ) {
+                        Log.w("MusifyPlayback", "[song=${state.currentSong.id}] frozen playback clock at ${pos}ms -> recovering")
+                        handlePlayerError("PLAYBACK_CLOCK_STALL: frozen at ${pos}ms")
+                    }
                     if (cfSec > 0 && playingNow && !state.isLoadingStream && dur > (cfSec * 1800L) && state.repeatMode != RepeatModeState.ONE) {
                         val remainingMs = (dur - pos).coerceAtLeast(0L)
                         val cfMs = cfSec * 1000L
@@ -1291,7 +1389,11 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             playerController.setVolume(0f) // main player's copy of the ending track goes silent; the tail carries it
         } catch (e: CancellationException) {
             playerController.cancelCrossfadeTail()
+            playerController.setVolume(1f)
             throw e
+        } catch (_: Exception) {
+            playerController.cancelCrossfadeTail()
+            playerController.setVolume(1f)
         }
     }
 
@@ -1352,6 +1454,9 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             } finally {
                 crossfadeHandoffUntilMs = 0L
                 crossfadeOutgoingSong = null
+                if (trackId == null || _playerState.value.currentSong?.id == trackId) {
+                    playerController.setVolume(1f)
+                }
                 _playerState.update { st ->
                     if (st.crossfade.isActive && (trackId == null || st.currentSong?.id == trackId)) {
                         st.copy(crossfade = CrossfadeUiState())
@@ -2017,6 +2122,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         val idx = newQueue.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
 
         activeTrackId = song.id
+        playbackClockStallDetector.reset()
         trackWallStartMs = System.currentTimeMillis()
         accumulatedActiveMs = 0L
         lastTickSampleMs = trackWallStartMs
@@ -2219,13 +2325,24 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             }
             var resolved = ytRepo.extractAudioStream(song, quality)
             if (playRequestSeq.get() != reqToken) return@launch
-            if (resolved == null) {
+            if (resolved != null) {
+                streamClientHealth.recordSuccess("PRIMARY_STREAM")
+            } else {
+                streamClientHealth.recordFailure("PRIMARY_STREAM")
                 // Unified recovery: automatically try fresh mirror rescue before skipping!
                 resolved = ytRepo.extractFreshAudioStream(song, quality, excludeUrl = null, forceMirrorRescue = true)
+                if (playRequestSeq.get() != reqToken) return@launch
+                if (resolved != null) {
+                    streamClientHealth.recordSuccess("MIRROR_RESCUE")
+                } else {
+                    streamClientHealth.recordFailure("MIRROR_RESCUE")
+                }
             }
             if (playRequestSeq.get() != reqToken) return@launch
             if (resolved == null) {
-                _playerState.update { it.copy(isLoadingStream = false, isPlaying = false) }
+                playerController.cancelCrossfadeTail()
+                playerController.setVolume(1f)
+                _playerState.update { it.copy(isLoadingStream = false, isPlaying = false, crossfade = CrossfadeUiState()) }
                 _snackbarMessage.value = "Skipping unavailable track '${song.title}'..."
                 skipAfterUnplayable(song)
                 return@launch
@@ -2315,7 +2432,9 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
           } catch (e: CancellationException) {
               throw e
           } catch (e: Exception) {
-              _playerState.update { it.copy(isLoadingStream = false, isPlaying = false) }
+              playerController.cancelCrossfadeTail()
+              playerController.setVolume(1f)
+              _playerState.update { it.copy(isLoadingStream = false, isPlaying = false, crossfade = CrossfadeUiState()) }
               _snackbarMessage.value = "Skipping '${song.title}' — trying next track..."
               skipAfterUnplayable(song)
           }
@@ -2362,10 +2481,12 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             )
             return
         }
+        playbackClockStallDetector.reset()
         playerController.togglePlayPause()
     }
 
     fun seekTo(positionMs: Long) {
+        playbackClockStallDetector.reset()
         playerController.seekTo(positionMs)
         _playerState.update { it.copy(positionMs = positionMs) }
     }
@@ -3147,6 +3268,14 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         MusifyPlaybackBridge.onToggleLikeCurrent = null
         MusifyPlaybackBridge.onToggleShuffle = null
         MusifyPlaybackBridge.onAudioSinkFallbackReload = null
+        playbackClockStallDetector.reset()
+        networkScopeCallback?.let { cb ->
+            runCatching {
+                val cm = getApplication<Application>().getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                cm?.unregisterNetworkCallback(cb)
+            }
+        }
+        networkScopeCallback = null
         playerController.release()
     }
 }
