@@ -169,7 +169,7 @@ class StreamClientHealthStore(
     private fun sanitizeKey(raw: String): String? {
         val clean = raw.trim().uppercase()
         if (clean.isEmpty() || clean.length > 64) return null
-        return clean.replace(Regex("[^A-Z0-9_\-]"), "_")
+        return clean.replace(Regex("[^A-Z0-9_\\-]"), "_")
     }
 
     private fun enforceSizeLimit() {
