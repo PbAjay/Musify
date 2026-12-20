@@ -212,6 +212,22 @@ object MusifyAudioEnhancer {
 
     fun isSkipSilenceEnabled(): Boolean = skipSilenceEnabled
 
+    fun setNightListeningEnabled(enabled: Boolean) {
+        processor.pedalboardFx.nightListeningEnabled = enabled
+    }
+
+    fun setPedalboardNoiseGateEnabled(enabled: Boolean) {
+        processor.pedalboardFx.noiseGateEnabled = enabled
+    }
+
+    fun setPedalboardTubeWarmth(amount: Float) {
+        processor.pedalboardFx.tubeWarmthAmount = amount.coerceIn(0f, 1f)
+    }
+
+    fun setPedalboardStereoChorus(mix: Float) {
+        processor.pedalboardFx.stereoChorusMix = mix.coerceIn(0f, 0.75f)
+    }
+
     fun evaluateOffloadEligibility(
         speed: Float = 1f,
         pitch: Float = 1f,
