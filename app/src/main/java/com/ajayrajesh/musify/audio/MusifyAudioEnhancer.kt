@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.audiofx.LoudnessEnhancer
 import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import com.ajayrajesh.musify.audio.core.MusifyNeuralCore
 import com.ajayrajesh.musify.audio.engine.HardwareCalibration
@@ -17,6 +18,7 @@ import com.ajayrajesh.musify.model.AudioQuality
 import com.ajayrajesh.musify.model.EnhancerLevel
 import com.ajayrajesh.musify.model.Song
 import com.ajayrajesh.musify.model.SpatialAudioMode
+import com.ajayrajesh.musify.player.AudioOffloadEligibility
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,6 +30,7 @@ import kotlinx.coroutines.flow.asStateFlow
 object MusifyAudioEnhancer {
 
     val processor = MusifyDspProcessor()
+    val skipSilenceProcessor = SilenceSkippingAudioProcessor()
 
     private val _activeOutputLabel = MutableStateFlow(OutputHardwareOptimizer.currentCalibration().type.displayLabel)
     val activeOutputLabel: StateFlow<String> = _activeOutputLabel.asStateFlow()
@@ -198,6 +201,32 @@ object MusifyAudioEnhancer {
     }
 
     fun liveLimiterGainReductionDb(): Float = processor.liveLimiterGainReductionDb
+
+    @Volatile
+    private var skipSilenceEnabled: Boolean = false
+
+    fun setSkipSilenceEnabled(enabled: Boolean) {
+        skipSilenceEnabled = enabled
+        skipSilenceProcessor.setEnabled(enabled)
+    }
+
+    fun isSkipSilenceEnabled(): Boolean = skipSilenceEnabled
+
+    fun evaluateOffloadEligibility(
+        speed: Float = 1f,
+        pitch: Float = 1f,
+        crossfadeEnabled: Boolean = false,
+        liveMeterActive: Boolean = false
+    ): AudioOffloadEligibility = AudioOffloadEligibility(
+        dspOrEqActive = (activeMode != SpatialAudioMode.OFF) || (processor.activeAutoEqProfileName != null),
+        crossfeedActive = processor.activeCrossfeedLevel != CrossfeedLevel.OFF,
+        skipSilenceEnabled = skipSilenceEnabled,
+        speed = speed,
+        pitch = pitch,
+        crossfadeEnabled = crossfadeEnabled,
+        liveMeterActive = liveMeterActive
+    )
+
 
     fun pcmCrossfadeFadeIn(durationMs: Long = 2_500L) {
         processor.pcmCrossfade.startFadeIn(durationMs)
