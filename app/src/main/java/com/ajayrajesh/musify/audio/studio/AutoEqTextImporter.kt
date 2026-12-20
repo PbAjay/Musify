@@ -41,11 +41,11 @@ object AutoEqTextImporter {
             if (abs(gain) < 0.05) continue
 
             val type = when (typeToken) {
-                "LSC", "LS" -> EqFilterType.LOW_SHELF
-                "HSC", "HS" -> EqFilterType.HIGH_SHELF
-                else -> EqFilterType.PEAKING
+                "LSC", "LS" -> ParametricBandType.LOW_SHELF
+                "HSC", "HS" -> ParametricBandType.HIGH_SHELF
+                else -> ParametricBandType.PEAKING
             }
-            bands.add(ParametricBand(type = type, freqHz = freq, gainDb = gain, q = q))
+            bands.add(ParametricBand(type = type, frequencyHz = freq, gainDb = gain, q = q))
         }
 
         if (bands.isEmpty()) return null
