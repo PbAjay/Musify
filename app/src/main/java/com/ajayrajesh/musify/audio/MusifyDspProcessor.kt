@@ -230,11 +230,8 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         }
 
         val bytesPerFrame = bytesPerSampleIn * channels
-        // Never let a partial PCM frame shift channel boundaries in the next callback.
-        if (remaining % bytesPerFrame != 0) {
-            inputBuffer.position(inputBuffer.limit())
-            return
-        }
+        // Process every whole frame. A trailing partial frame (not expected from Media3) is consumed at the
+        // end of this method. Do NOT discard the whole buffer because of it: that would drop audible audio.
         val frameCount = remaining / bytesPerFrame
         if (frameCount <= 0) {
             inputBuffer.position(inputBuffer.limit())
