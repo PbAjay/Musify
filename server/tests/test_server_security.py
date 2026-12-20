@@ -65,15 +65,28 @@ def test_non_finite_pcm_is_rejected(client):
     assert "non-finite" in response.json()["detail"]
 
 
-def test_out_of_range_pcm_is_rejected(client):
-    samples = np.array([[1.5, 0.0]], dtype="<f4").tobytes()
+def test_mild_overshoot_is_clipped_not_rejected(client):
+    # Decoded lossy audio can exceed +-1.0 slightly; the server clips it instead of failing the chunk.
+    samples = np.array([[1.5, -1.2]], dtype="<f4").tobytes()
+    response = client.post(
+        "/restore",
+        content=samples,
+        headers={"Authorization": "Bearer test-secret"},
+    )
+    assert response.status_code == 200
+    out = np.frombuffer(response.content, dtype="<f4").reshape(-1, 2)
+    np.testing.assert_allclose(out, [[1.0, -1.0]])
+
+
+def test_absurd_pcm_values_are_rejected(client):
+    samples = np.array([[9.0, 0.0]], dtype="<f4").tobytes()
     response = client.post(
         "/restore",
         content=samples,
         headers={"Authorization": "Bearer test-secret"},
     )
     assert response.status_code == 400
-    assert "[-1.0, 1.0]" in response.json()["detail"]
+    assert "PCM samples must be within" in response.json()["detail"]
 
 
 def test_oversized_pcm_is_rejected(client):
