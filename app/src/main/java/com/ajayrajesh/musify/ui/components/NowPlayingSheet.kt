@@ -1,7 +1,11 @@
 package com.ajayrajesh.musify.ui.components
 
 import android.graphics.Bitmap
+import android.graphics.Paint as AndroidPaint
+import android.graphics.RuntimeShader
 import android.graphics.drawable.BitmapDrawable
+import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -46,6 +50,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
@@ -201,7 +207,7 @@ fun NowPlayingSheet(
                 energyPulseState.floatValue = e
 
                 // Visibly smooth organic drift even while paused (0.48x), lively & expressive while playing (1.15x..1.75x)
-                val targetSpeed = if (playing) 1.15f + e * 0.60f else 0.48f
+                val targetSpeed = if (playing) 0.92f + e * 0.50f else 0.40f
                 currentSpeed += (targetSpeed - currentSpeed) * (dt * 3.2f).coerceIn(0.02f, 0.22f)
                 flowTimeState.doubleValue += (dt * currentSpeed).toDouble()
             }
@@ -1261,13 +1267,101 @@ fun NowPlayingSheet(
     }
 }
 
+private const val MUSIFY_LIQUID_AURORA_AGSL = """
+uniform float2 iResolution;
+uniform float iTime;
+uniform float iBass;
+uniform float iSeed;
+uniform float3 iColorA;
+uniform float3 iColorB;
+uniform float3 iColorC;
+uniform float3 iColorArt;
+
+half4 main(float2 fragCoord) {
+    float2 uv = fragCoord / max(iResolution, float2(1.0, 1.0));
+    float aspect = iResolution.x / max(iResolution.y, 1.0);
+    float2 p = float2((uv.x - 0.5) * aspect, uv.y - 0.40);
+
+    // Smooth domain-warped liquid currents using mutually irrational frequencies (never repeats)
+    float qx = sin(p.y * 2.6 + iTime * 0.62 + iSeed) * 0.42
+             + cos(p.x * 2.1 - iTime * 0.47 + iSeed * 0.7) * 0.34;
+    float qy = cos(p.x * 2.4 + iTime * 0.53 + iSeed * 1.3) * 0.42
+             + sin(p.y * 2.9 + iTime * 0.39) * 0.32;
+
+    float rx = sin((p.x + qx) * 3.1 - iTime * 0.71 + 1.4) * 0.50
+             + cos((p.y + qy) * 2.7 + iTime * 0.43) * 0.50;
+    float ry = cos((p.y + qy) * 3.3 + iTime * 0.59 + 2.6) * 0.50
+             + sin((p.x - qx) * 2.5 - iTime * 0.37) * 0.50;
+
+    float f1 = 0.5 + 0.5 * sin((p.x + rx * 0.75) * 2.8 + (p.y + ry * 0.75) * 2.2 + iTime * 0.68);
+    float f2 = 0.5 + 0.5 * cos((p.x - ry * 0.80) * 3.2 - (p.y + rx * 0.70) * 2.6 - iTime * 0.54 + iSeed);
+    float f3 = 0.5 + 0.5 * sin((p.x * 1.8 - p.y * 2.4) + (rx + ry) * 1.15 + iTime * 0.41);
+
+    // Sculpt luminous peaks separated by rich dark obsidian valleys (zero hard lines or steps)
+    float w1 = pow(clamp(f1, 0.0001, 1.0), 2.1);
+    float w2 = pow(clamp(f2, 0.0001, 1.0), 2.4);
+    float w3 = pow(clamp(f3, 0.0001, 1.0), 2.7);
+
+    float3 base = float3(0.024, 0.015, 0.048);
+    float3 accentBlend = mix(iColorC, iColorArt, 0.36);
+    float boost = 1.0 + iBass * 0.28;
+
+    float3 rgb = base
+               + iColorA * (w1 * 0.56 * boost)
+               + iColorB * (w2 * 0.38 * boost)
+               + accentBlend * (w3 * 0.36 * boost);
+
+    // Smooth vertical obsidian grounding at bottom so title, seekbar & controls stay razor-sharp
+    float bottomFade = smoothstep(0.90, 0.54, uv.y);
+    rgb = mix(base, rgb, bottomFade);
+
+    // Subtle top status-bar vignette
+    float topSoft = smoothstep(0.0, 0.14, uv.y);
+    rgb *= (0.78 + 0.22 * topSoft);
+
+    return half4(half3(clamp(rgb, 0.0, 1.0)), 1.0);
+}
+"""
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private class LiquidAuroraGpuRenderer {
+    val shader: RuntimeShader? = runCatching { RuntimeShader(MUSIFY_LIQUID_AURORA_AGSL) }.getOrNull()
+    val paint: AndroidPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG)
+
+    fun draw(
+        nativeCanvas: android.graphics.Canvas,
+        w: Float,
+        h: Float,
+        t: Float,
+        bass: Float,
+        seed: Float,
+        colA: Color,
+        colB: Color,
+        colC: Color,
+        colArt: Color
+    ): Boolean {
+        val sh = shader ?: return false
+        sh.setFloatUniform("iResolution", w, h)
+        sh.setFloatUniform("iTime", t)
+        sh.setFloatUniform("iBass", bass)
+        sh.setFloatUniform("iSeed", seed)
+        sh.setFloatUniform("iColorA", colA.red, colA.green, colA.blue)
+        sh.setFloatUniform("iColorB", colB.red, colB.green, colB.blue)
+        sh.setFloatUniform("iColorC", colC.red, colC.green, colC.blue)
+        sh.setFloatUniform("iColorArt", colArt.red, colArt.green, colArt.blue)
+        paint.shader = sh
+        nativeCanvas.drawRect(0f, 0f, w, h, paint)
+        return true
+    }
+}
+
 /**
- * Seamless, Non-Repeating Obsidian-Violet Liquid Mesh Glow (60 FPS Draw-Phase Only).
+ * True 60 FPS Non-Repeating Obsidian-Violet Liquid Motion Background.
  *
- * Renders 5 sculpted, completely borderless multi-stop radial light pools (zero hard edges,
- * zero diagonal lines or separation bands) gliding continuously along Lissajous paths with
- * mutually irrational frequency ratios so the motion is unmistakably visible, silky smooth,
- * and never loops or repeats.
+ * - Android 13+ (API 33+): Real GPU AGSL domain-warped fluid shader (`LiquidAuroraGpuRenderer`)
+ *   producing silky, continuous, borderless liquid currents with zero hard separation lines.
+ * - Android 8-12 fallback: High-contrast sculpted radial plasma orbs gliding across deep obsidian.
+ * - Both paths add 14 ultra-soft drifting bokeh stardust motes for unmistakable smooth motion.
  */
 @Composable
 private fun ObsidianAuroraCanvas(
@@ -1278,133 +1372,152 @@ private fun ObsidianAuroraCanvas(
     seedOffset: Float,
     modifier: Modifier = Modifier
 ) {
-    // Rich obsidian-violet palette subtly tinted by the current song's artwork
-    val electricViolet = remember(themeAccent) { lerp(MusifyAccent, themeAccent, 0.28f) }
-    val neonGlow = remember(themeAccent) { lerp(MusifyVioletGlow, themeAccent, 0.24f) }
-    val orchidMagenta = remember(themeAccent) { lerp(MusifyMagenta, themeAccent, 0.20f) }
-    val artworkMist = remember(themeAccent) { lerp(themeAccent, MusifyVioletGlow, 0.36f) }
-    val deepRoyal = remember(themeAccent) { lerp(MusifyVioletDeep, themeAccent, 0.25f) }
+    val gpuRenderer = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) LiquidAuroraGpuRenderer() else null
+    }
+
+    val colElectric = remember(themeAccent) { lerp(MusifyAccent, themeAccent, 0.18f) }
+    val colMagenta = remember(themeAccent) { lerp(MusifyMagenta, themeAccent, 0.14f) }
+    val colRoyal = remember { Color(0xFF4F38F5) }
+    val colArtGlow = remember(themeAccent) { lerp(themeAccent, MusifyVioletGlow, 0.25f) }
 
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
         if (w <= 1f || h <= 1f) return@Canvas
 
-        // Deep obsidian canvas base
-        drawRect(
-            brush = Brush.verticalGradient(
-                colorStops = arrayOf(
-                    0.00f to Color(0xFF090512),
-                    0.50f to Color(0xFF06040E),
-                    1.00f to Color(0xFF030207)
-                )
-            )
-        )
-
         val t = flowTimeProvider()
         val bass = bassProvider()
         val energy = energyProvider()
-        val breath = 1f + bass * 0.22f + energy * 0.12f
-        val radBreath = 1f + bass * 0.08f + energy * 0.05f
 
-        fun drawLiquidPool(
-            cx: Float,
-            cy: Float,
-            radius: Float,
-            coreColor: Color,
-            haloColor: Color,
-            peakAlpha: Float
-        ) {
-            val a = peakAlpha.coerceIn(0f, 0.68f)
-            drawCircle(
-                brush = Brush.radialGradient(
+        var renderedGpu = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && gpuRenderer != null) {
+            drawIntoCanvas { canvas ->
+                renderedGpu = gpuRenderer.draw(
+                    nativeCanvas = canvas.nativeCanvas,
+                    w = w,
+                    h = h,
+                    t = t.toFloat(),
+                    bass = bass,
+                    seed = seedOffset,
+                    colA = colElectric,
+                    colB = colMagenta,
+                    colC = colRoyal,
+                    colArt = colArtGlow
+                )
+            }
+        }
+
+        if (!renderedGpu) {
+            // High-contrast API 26-32 fallback: compact sculpted pools with real dark obsidian valleys
+            drawRect(
+                brush = Brush.verticalGradient(
                     colorStops = arrayOf(
-                        0.00f to coreColor.copy(alpha = a),
-                        0.26f to coreColor.copy(alpha = a * 0.76f),
-                        0.54f to haloColor.copy(alpha = a * 0.36f),
-                        0.80f to haloColor.copy(alpha = a * 0.10f),
-                        1.00f to Color.Transparent
+                        0.00f to Color(0xFF070410),
+                        0.55f to Color(0xFF05030B),
+                        1.00f to Color(0xFF030207)
+                    )
+                )
+            )
+            val breath = 1f + bass * 0.24f + energy * 0.12f
+            fun drawOrb(cx: Float, cy: Float, rad: Float, c: Color, peak: Float) {
+                val a = peak.coerceIn(0f, 0.72f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colorStops = arrayOf(
+                            0.00f to c.copy(alpha = a),
+                            0.35f to c.copy(alpha = a * 0.55f),
+                            0.72f to c.copy(alpha = a * 0.14f),
+                            1.00f to Color.Transparent
+                        ),
+                        center = Offset(cx, cy),
+                        radius = rad
                     ),
-                    center = Offset(cx, cy),
-                    radius = radius
-                ),
-                radius = radius,
-                center = Offset(cx, cy)
+                    radius = rad,
+                    center = Offset(cx, cy)
+                )
+            }
+            drawOrb(
+                cx = w * (0.50f + 0.46f * sin(t * 0.53 + seedOffset).toFloat()),
+                cy = h * (0.18f + 0.14f * cos(t * 0.67 + 1.1).toFloat()),
+                rad = w * 0.44f,
+                c = colElectric,
+                peak = 0.62f * breath
+            )
+            drawOrb(
+                cx = w * (0.50f + 0.44f * cos(t * 0.61 + 2.4 + seedOffset).toFloat()),
+                cy = h * (0.40f + 0.18f * sin(t * 0.49 + 0.5).toFloat()),
+                rad = w * 0.42f,
+                c = colMagenta,
+                peak = 0.52f * breath
+            )
+            drawOrb(
+                cx = w * (0.50f + 0.40f * sin(t * 0.43 + 4.1).toFloat()),
+                cy = h * (0.54f + 0.12f * cos(t * 0.57 + seedOffset).toFloat()),
+                rad = w * 0.38f,
+                c = colRoyal,
+                peak = 0.46f * breath
+            )
+            drawOrb(
+                cx = w * (0.50f + 0.36f * cos(t * 0.37 + 0.8).toFloat()),
+                cy = h * (0.28f + 0.16f * sin(t * 0.71 + 2.9).toFloat()),
+                rad = w * 0.36f,
+                c = colArtGlow,
+                peak = 0.42f * breath
+            )
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.00f to Color.Transparent,
+                        0.58f to Color.Transparent,
+                        0.84f to Color(0xFF05030B).copy(alpha = 0.82f),
+                        1.00f to Color(0xFF030207).copy(alpha = 0.96f)
+                    )
+                )
             )
         }
 
-        // Pool 1: Sculpted electric-violet glow sweeping gracefully across top & upper-left
-        val p1x = w * (0.34f + 0.42f * sin(t * 0.371 + seedOffset).toFloat() + 0.12f * cos(t * 0.601 + 0.7).toFloat())
-        val p1y = h * (0.20f + 0.15f * cos(t * 0.443 + 1.2).toFloat() + 0.06f * sin(t * 0.271).toFloat())
-        drawLiquidPool(
-            cx = p1x,
-            cy = p1y,
-            radius = w * 0.76f * radBreath,
-            coreColor = electricViolet,
-            haloColor = deepRoyal,
-            peakAlpha = 0.56f * breath
-        )
+        // 14 ultra-soft luminous bokeh motes drifting smoothly upward on non-repeating currents
+        val moteCount = 14
+        for (i in 0 until moteCount) {
+            val fi = i.toFloat()
+            val speedY = 0.045 + (i % 5) * 0.013
+            val rawY = 1.08 - ((t * speedY + (fi * 0.173) + seedOffset * 0.07) % 1.16)
+            val yFrac = rawY.toFloat()
+            if (yFrac < -0.04f || yFrac > 0.86f) continue
 
-        // Pool 2: Vivid neon orchid-magenta mist weaving across right & behind the artwork
-        val p2x = w * (0.70f + 0.38f * cos(t * 0.419 + 2.1 + seedOffset).toFloat() + 0.11f * sin(t * 0.677).toFloat())
-        val p2y = h * (0.36f + 0.19f * sin(t * 0.353 + 0.8).toFloat() + 0.06f * cos(t * 0.571).toFloat())
-        drawLiquidPool(
-            cx = p2x,
-            cy = p2y,
-            radius = w * 0.70f * radBreath,
-            coreColor = orchidMagenta,
-            haloColor = electricViolet,
-            peakAlpha = 0.48f * breath
-        )
+            val baseX = ((fi * 0.618034f) % 1f) * 0.90f + 0.05f
+            val swayX = sin(t * (0.42 + (i % 4) * 0.17) + fi * 2.3 + seedOffset).toFloat() * 0.09f
+            val cx = w * (baseX + swayX).coerceIn(0.02f, 0.98f)
+            val cy = h * yFrac
 
-        // Pool 3: Artwork-tinted luminous mist drifting organically behind the cover card
-        val p3x = w * (0.50f + 0.34f * sin(t * 0.311 + 3.9 + seedOffset).toFloat() + 0.10f * cos(t * 0.503).toFloat())
-        val p3y = h * (0.33f + 0.16f * cos(t * 0.389 + 2.4).toFloat() + 0.05f * sin(t * 0.631).toFloat())
-        drawLiquidPool(
-            cx = p3x,
-            cy = p3y,
-            radius = w * 0.64f * radBreath,
-            coreColor = artworkMist,
-            haloColor = electricViolet,
-            peakAlpha = 0.44f * breath
-        )
+            // Smooth fade-in at bottom and fade-out near top
+            val fadeTop = (yFrac / 0.16f).coerceIn(0f, 1f)
+            val fadeBot = ((0.84f - yFrac) / 0.22f).coerceIn(0f, 1f)
+            val twinkle = 0.55f + 0.45f * sin(t * (0.9 + (i % 3) * 0.41) + fi * 1.9).toFloat()
+            val moteAlpha = (0.34f * fadeTop * fadeBot * twinkle * (1f + bass * 0.35f)).coerceIn(0f, 0.52f)
+            if (moteAlpha < 0.02f) continue
 
-        // Pool 4: Soft luminous violet highlight floating along upper-right / crown
-        val p4x = w * (0.56f + 0.40f * cos(t * 0.487 + 1.5).toFloat() + 0.10f * sin(t * 0.293 + seedOffset).toFloat())
-        val p4y = h * (0.14f + 0.12f * sin(t * 0.521 + 2.8).toFloat())
-        drawLiquidPool(
-            cx = p4x,
-            cy = p4y,
-            radius = w * 0.58f * radBreath,
-            coreColor = neonGlow,
-            haloColor = electricViolet,
-            peakAlpha = 0.38f * breath
-        )
-
-        // Pool 5: Deep indigo-violet atmospheric undertow below the cover card
-        val p5x = w * (0.38f + 0.36f * sin(t * 0.263 + 5.1).toFloat() + 0.12f * cos(t * 0.431 + seedOffset).toFloat())
-        val p5y = h * (0.56f + 0.11f * cos(t * 0.337 + 0.5).toFloat())
-        drawLiquidPool(
-            cx = p5x,
-            cy = p5y,
-            radius = w * 0.72f * radBreath,
-            coreColor = deepRoyal,
-            haloColor = electricViolet,
-            peakAlpha = 0.42f * breath
-        )
-
-        // Smooth bottom obsidian grounding vignette so title, seekbar & controls stay ultra-crisp
-        drawRect(
-            brush = Brush.verticalGradient(
-                colorStops = arrayOf(
-                    0.00f to Color.Black.copy(alpha = 0.16f),
-                    0.22f to Color.Transparent,
-                    0.58f to Color.Black.copy(alpha = 0.14f),
-                    0.82f to Color(0xFF06040D).copy(alpha = 0.78f),
-                    1.00f to Color(0xFF040308).copy(alpha = 0.95f)
-                )
+            val moteRad = (4.5f + (i % 4) * 2.8f).dp.toPx() * (1f + bass * 0.12f)
+            val moteColor = when (i % 3) {
+                0 -> Color.White
+                1 -> MusifyVioletGlow
+                else -> colArtGlow
+            }
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.00f to moteColor.copy(alpha = moteAlpha),
+                        0.40f to moteColor.copy(alpha = moteAlpha * 0.42f),
+                        1.00f to Color.Transparent
+                    ),
+                    center = Offset(cx, cy),
+                    radius = moteRad
+                ),
+                radius = moteRad,
+                center = Offset(cx, cy)
             )
-        )
+        }
     }
 }
 
