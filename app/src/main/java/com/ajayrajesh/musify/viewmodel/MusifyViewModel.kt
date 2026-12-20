@@ -29,6 +29,12 @@ import com.ajayrajesh.musify.data.DataUsageTracker
 import com.ajayrajesh.musify.data.LocalMusicScanner
 import com.ajayrajesh.musify.data.LocalStorage
 import com.ajayrajesh.musify.audio.studio.AutoEqProfileCatalog
+import com.ajayrajesh.musify.audio.studio.AutoEqTextImporter
+import com.ajayrajesh.musify.data.PlaylistFolder
+import com.ajayrajesh.musify.player.NextTrackPreloadPlanner
+import com.ajayrajesh.musify.player.QueueReorderEngine
+import com.ajayrajesh.musify.security.LocalCrashReport
+import com.ajayrajesh.musify.security.MusifyCrashLogStore
 import com.ajayrajesh.musify.audio.studio.CrossfeedLevel
 import com.ajayrajesh.musify.data.NetworkDiagnosticReport
 import com.ajayrajesh.musify.data.PlaylistFolderStore
@@ -126,6 +132,17 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _isRunningNetworkDiagnostics = MutableStateFlow(false)
     val isRunningNetworkDiagnostics: StateFlow<Boolean> = _isRunningNetworkDiagnostics.asStateFlow()
+
+    private val _skipSilenceEnabled = MutableStateFlow(false)
+    val skipSilenceEnabled: StateFlow<Boolean> = _skipSilenceEnabled.asStateFlow()
+
+    private val _playlistFolders = MutableStateFlow(playlistFolderStore.getAllFolders())
+    val playlistFolders: StateFlow<List<PlaylistFolder>> = _playlistFolders.asStateFlow()
+
+    private val _localCrashLogs = MutableStateFlow(MusifyCrashLogStore.listReports(application))
+    val localCrashLogs: StateFlow<List<LocalCrashReport>> = _localCrashLogs.asStateFlow()
+
+    private var dynamicPreloadedForId: String? = null
     private val playbackClockStallDetector = PlaybackClockStallDetector()
     private var networkScopeCallback: ConnectivityManager.NetworkCallback? = null
     private val lyricsRepo = LyricsRepository()
@@ -1243,6 +1260,64 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         _playerState.update { it.copy(queue = updated, currentIndex = newCurrentIdx) }
     }
 
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        val state = _playerState.value
+        val res = QueueReorderEngine.moveItem(state.queue, state.currentIndex, fromIndex, toIndex)
+        if (res.queue !== state.queue) {
+            _playerState.update { it.copy(queue = res.queue, currentIndex = res.currentIndex) }
+        }
+    }
+
+    fun setSkipSilenceEnabled(enabled: Boolean) {
+        _skipSilenceEnabled.value = enabled
+        MusifyAudioEnhancer.setSkipSilenceEnabled(enabled)
+        _snackbarMessage.value = if (enabled) "Skip Silence ON" else "Skip Silence OFF"
+    }
+
+    fun importCustomAutoEqText(profileName: String, equaliserApoText: String): Boolean {
+        val parsed = AutoEqTextImporter.parseEqualizerApoText(profileName, equaliserApoText)
+        if (parsed == null) {
+            _snackbarMessage.value = "Invalid AutoEQ text (needs 'Filter N: ON PK Fc ... Gain ... Q ...')"
+            return false
+        }
+        _activeAutoEqId.value = parsed.id
+        MusifyAudioEnhancer.setAutoEqProfile(parsed)
+        _snackbarMessage.value = "Applied Custom AutoEQ: ${parsed.name} (${parsed.bands.size} bands)"
+        return true
+    }
+
+    fun createPlaylistFolder(name: String) {
+        val created = playlistFolderStore.createFolder(name)
+        if (created != null) {
+            _playlistFolders.value = playlistFolderStore.getAllFolders()
+            _snackbarMessage.value = "Folder '${created.name}' created"
+        }
+    }
+
+    fun deletePlaylistFolder(folderId: String) {
+        if (playlistFolderStore.deleteFolder(folderId)) {
+            _playlistFolders.value = playlistFolderStore.getAllFolders()
+            _snackbarMessage.value = "Folder removed"
+        }
+    }
+
+    fun assignPlaylistToFolder(playlistId: String, folderId: String) {
+        if (playlistFolderStore.assignPlaylistToFolder(playlistId, folderId)) {
+            _playlistFolders.value = playlistFolderStore.getAllFolders()
+            _snackbarMessage.value = "Moved playlist to folder"
+        }
+    }
+
+    fun refreshLocalCrashLogs() {
+        _localCrashLogs.value = MusifyCrashLogStore.listReports(getApplication())
+    }
+
+    fun clearLocalCrashLogs() {
+        val cleared = MusifyCrashLogStore.clearAll(getApplication())
+        _localCrashLogs.value = emptyList()
+        _snackbarMessage.value = "Cleared $cleared local crash log(s)"
+    }
+
     fun saveCurrentQueueAsPlaylist(name: String) {
         val queue = _playerState.value.queue
         if (queue.isEmpty()) return
@@ -1317,6 +1392,21 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
 
                     // Overlap crossfade: prefetch the next track early, then start it while the ending
                     // track keeps playing (carried by the tail player) and fades out underneath.
+                    val preloadNextId = state.queue.getOrNull(state.currentIndex + 1)?.id
+                    val preloadDecision = NextTrackPreloadPlanner.evaluate(
+                        currentTrackId = state.currentSong.id,
+                        nextTrackId = preloadNextId,
+                        alreadyPreloadedForTrackId = dynamicPreloadedForId,
+                        positionMs = pos,
+                        durationMs = dur,
+                        isPlaying = playingNow,
+                        isDataSaverActive = isDataSaverActive(),
+                        stopAfterCurrentTrack = state.sleepAfterCurrentTrack
+                    )
+                    if (preloadDecision.shouldPreload) {
+                        dynamicPreloadedForId = state.currentSong.id
+                        schedulePrefetchNext()
+                    }
                     val cfSec = _settings.value.crossfadeSeconds
                     val elapsedNow = SystemClock.elapsedRealtime()
                     val inHandoff = elapsedNow < crossfadeHandoffUntilMs
@@ -1794,8 +1884,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             trimmed.startsWith("https://", ignoreCase = true) ||
             trimmed.contains("youtube.com/playlist", ignoreCase = true) ||
             trimmed.contains("list=", ignoreCase = true)
-        if (looksLikeUrl && !trimmed.contains('
-')) {
+        if (looksLikeUrl && !trimmed.contains('\n')) {
             importPlaylistFromUrl(trimmed)
             return
         }
@@ -2223,6 +2312,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         recordCurrentTrackEngagement(completed = false)
         crossfadeTriggeredForId = null
         crossfadePrefetchedForId = null
+        dynamicPreloadedForId = null
         lastErrorRetryTrackId = null
         errorRetryCountForTrack = 0
         failedStreamUrlsForTrack.clear()
