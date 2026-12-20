@@ -14,6 +14,13 @@ import com.ajayrajesh.musify.audio.engine.MusifyMasterRack
 import com.ajayrajesh.musify.audio.engine.MusifySecondAiHarmonizer
 import com.ajayrajesh.musify.audio.engine.OutputFormatNegotiator
 import com.ajayrajesh.musify.audio.engine.OutputHardwareOptimizer
+import com.ajayrajesh.musify.audio.studio.AutoEqProfile
+import com.ajayrajesh.musify.audio.studio.BinauralCrossfeedEngine
+import com.ajayrajesh.musify.audio.studio.CrossfeedLevel
+import com.ajayrajesh.musify.audio.studio.LiveSpectrumAnalyzer
+import com.ajayrajesh.musify.audio.studio.MusifyLookaheadLimiter
+import com.ajayrajesh.musify.audio.studio.ParametricEqProcessor
+import com.ajayrajesh.musify.audio.studio.PcmCrossfadeController
 import com.ajayrajesh.musify.model.AudioQuality
 import com.ajayrajesh.musify.model.SpatialAudioMode
 import java.nio.ByteBuffer
@@ -154,6 +161,30 @@ class MusifyDspProcessor : BaseAudioProcessor() {
     private val silenceWatchdog = DspSilenceSelfHealWatchdog()
     private var lastParamsSignature: Int = 0
 
+    // Phase 2 Studio DSP Engine v2 stages (zero-GC on audio callback)
+    private val binauralCrossfeed = BinauralCrossfeedEngine()
+    private val autoEqProcessor = ParametricEqProcessor()
+    private val lookaheadLimiter = MusifyLookaheadLimiter()
+    val pcmCrossfade = PcmCrossfadeController()
+
+    private val pendingAutoEqProfile = AtomicReference<Pair<Boolean, AutoEqProfile?>>(false to null)
+    private val pendingCrossfeed = AtomicReference<Triple<CrossfeedLevel, Boolean, Double>?>(null)
+
+    @Volatile
+    private var lookaheadLimiterEnabled: Boolean = true
+
+    @Volatile
+    var liveLimiterGainReductionDb: Float = 0f
+        private set
+
+    @Volatile
+    var activeAutoEqProfileName: String? = null
+        private set
+
+    @Volatile
+    var activeCrossfeedLevel: CrossfeedLevel = CrossfeedLevel.OFF
+        private set
+
     /** Number of times the DSP watchdog detected silent/poisoned wet output and self-healed. */
     @Volatile
     var silenceHealCount: Int = 0
@@ -178,6 +209,27 @@ class MusifyDspProcessor : BaseAudioProcessor() {
     }
 
     fun currentOutputEncoding(): Int = outputEncoding
+
+    /** Applies (or clears with `null`) an AutoEQ headphone correction profile cleanly on the audio thread. */
+    fun setAutoEqProfile(profile: AutoEqProfile?) {
+        activeAutoEqProfileName = profile?.name
+        pendingAutoEqProfile.set(true to profile)
+    }
+
+    /** Configures Bauer `bs2b` headphone crossfeed and procedural Woodworth HRTF virtual monitors. */
+    fun setHeadphoneCrossfeed(
+        level: CrossfeedLevel,
+        binauralVirtualMonitors: Boolean = false,
+        stereoWidth: Double = 1.0
+    ) {
+        activeCrossfeedLevel = level
+        pendingCrossfeed.set(Triple(level, binauralVirtualMonitors, stereoWidth))
+    }
+
+    /** Toggles the 8 ms lookahead soft-knee brickwall limiter at the final DSP output stage. */
+    fun setLookaheadLimiterEnabled(enabled: Boolean) {
+        lookaheadLimiterEnabled = enabled
+    }
 
     fun tryInitializeLiteRtModel(context: Context): Boolean {
         appContext = context.applicationContext
@@ -208,6 +260,10 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         floatInput = (enc == C.ENCODING_PCM_FLOAT)
 
         rack.configure(sampleRate)
+        binauralCrossfeed.configure(sampleRate)
+        autoEqProcessor.configure(sampleRate)
+        lookaheadLimiter.configure(sampleRate)
+        pcmCrossfade.configure(sampleRate)
 
         val pair = pendingParams.getAndSet(null)
         applyParams(pair?.first ?: active, pair?.second ?: OutputHardwareOptimizer.currentCalibration())
@@ -243,10 +299,28 @@ class MusifyDspProcessor : BaseAudioProcessor() {
     override fun queueInput(inputBuffer: ByteBuffer) {
         if (pendingTrackReset.getAndSet(false)) {
             rack.reset()
+            binauralCrossfeed.reset()
+            autoEqProcessor.reset()
+            lookaheadLimiter.reset()
             silenceAutoBypassActive = false
             silenceWatchdog.reset()
         }
         pendingParams.getAndSet(null)?.let { applyParams(it.first, it.second) }
+        val eqUpdate = pendingAutoEqProfile.getAndSet(false to null)
+        if (eqUpdate.first) {
+            autoEqProcessor.setProfile(eqUpdate.second)
+            silenceAutoBypassActive = false
+            silenceWatchdog.reset()
+        }
+        pendingCrossfeed.getAndSet(null)?.let { (cfLevel, binauralOn, cfWidth) ->
+            binauralCrossfeed.updateSettings(
+                crossfeedLevel = cfLevel,
+                binauralEnabled = binauralOn,
+                width = cfWidth
+            )
+            silenceAutoBypassActive = false
+            silenceWatchdog.reset()
+        }
 
         val remaining = inputBuffer.remaining()
         if (remaining <= 0) return
@@ -277,10 +351,13 @@ class MusifyDspProcessor : BaseAudioProcessor() {
 
         val startNs = System.nanoTime()
         val inputStartPos = inBuf.position()
-        val anyActive = active.enabled &&
+        val rackEffectsActive = active.enabled &&
             active.spatialMode != SpatialAudioMode.OFF &&
-            !MusifyNeuralCore.autoBypassActive &&
-            !silenceAutoBypassActive
+            !MusifyNeuralCore.autoBypassActive
+        val studioEffectsActive = !autoEqProcessor.canBypass() || binauralCrossfeed.isActive()
+        val anyActive = (rackEffectsActive || studioEffectsActive) && !silenceAutoBypassActive
+        val spectrumConsumersActive = LiveSpectrumAnalyzer.hasConsumers
+        val limiterActive = lookaheadLimiterEnabled && anyActive
         val targetWet = if (anyActive) 1.0 else 0.0
         val wetStep = 1.0 / (sampleRate * 0.025).coerceAtLeast(1.0)
         val safePreGain = safeFinite(preGain).coerceIn(0.0625, 16.0)
@@ -337,18 +414,29 @@ class MusifyDspProcessor : BaseAudioProcessor() {
                 wet = (wet - wetStep).coerceAtLeast(targetWet)
             }
 
-            val bypass = wet <= 0.0001
-            val outL: Double
-            val outR: Double
+            val bypass = wet <= 0.0001 && !pcmCrossfade.isFading()
+            var outL: Double
+            var outR: Double
 
-            if (bypass) {
+            if (wet <= 0.0001) {
                 outL = dryL
                 outR = dryR
             } else {
                 frame[0] = dryL * safePreGain
                 frame[1] = dryR * safePreGain
-                rack.processPreEq(frame)
-                rack.processPostEq(frame)
+                if (binauralCrossfeed.isActive()) {
+                    binauralCrossfeed.processFrame(frame)
+                }
+                if (rackEffectsActive) {
+                    rack.processPreEq(frame)
+                    rack.processPostEq(frame)
+                }
+                if (!autoEqProcessor.canBypass()) {
+                    autoEqProcessor.processFrame(frame)
+                }
+                if (limiterActive) {
+                    lookaheadLimiter.processFrame(frame)
+                }
                 val wetL = frame[0]
                 val wetR = frame[1]
                 if (!wetL.isFinite() || !wetR.isFinite()) {
@@ -361,10 +449,21 @@ class MusifyDspProcessor : BaseAudioProcessor() {
                 }
             }
 
+            if (pcmCrossfade.isFading() || pcmCrossfade.currentGain < 0.9999) {
+                frame[0] = outL
+                frame[1] = outR
+                pcmCrossfade.applyFrame(frame)
+                outL = safeFinite(frame[0]).coerceIn(-1.0, 1.0)
+                outR = safeFinite(frame[1]).coerceIn(-1.0, 1.0)
+            }
+
             val dryMono = (dryL + dryR) * 0.5
             drySumSq += dryMono * dryMono
             val mono = (outL + outR) * 0.5
             sumSq += mono * mono
+            if (spectrumConsumersActive) {
+                LiveSpectrumAnalyzer.acceptMonoSample(mono, sampleRate)
+            }
             lowPassMeter = safeFinite(lowPassMeter + (mono - lowPassMeter) * 0.032)
             midPassMeter = safeFinite(midPassMeter + (mono - midPassMeter) * 0.24)
             val midSample = midPassMeter - lowPassMeter
@@ -405,8 +504,15 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         // Real-time DSP silence / NaN self-heal watchdog: if audible dry audio collapses to silence
         // (or non-finite bursts hit), immediately reset the rack, engage dry passthrough, and
         // rewrite THIS buffer from dry input so not even one chunk stays silent.
-        if (anyActive && silenceWatchdog.observeBuffer(bufDryRms, bufWetRms, frameCount, sampleRate, nonFiniteWetCount)) {
+        liveLimiterGainReductionDb = if (limiterActive) lookaheadLimiter.currentGainReductionDb else 0f
+
+        if (anyActive && !pcmCrossfade.isFading() && pcmCrossfade.currentGain > 0.15 &&
+            silenceWatchdog.observeBuffer(bufDryRms, bufWetRms, frameCount, sampleRate, nonFiniteWetCount)
+        ) {
             rack.reset()
+            binauralCrossfeed.reset()
+            autoEqProcessor.reset()
+            lookaheadLimiter.reset()
             wet = 0.0
             silenceAutoBypassActive = true
             silenceHealCount++
@@ -615,6 +721,10 @@ class MusifyDspProcessor : BaseAudioProcessor() {
 
     override fun onFlush() {
         rack.reset()
+        binauralCrossfeed.reset()
+        autoEqProcessor.reset()
+        lookaheadLimiter.reset()
+        liveLimiterGainReductionDb = 0f
         silenceAutoBypassActive = false
         silenceWatchdog.reset()
         resetMeterState()
@@ -622,6 +732,11 @@ class MusifyDspProcessor : BaseAudioProcessor() {
 
     override fun onReset() {
         rack.reset()
+        binauralCrossfeed.reset()
+        autoEqProcessor.reset()
+        lookaheadLimiter.reset()
+        pcmCrossfade.resetToUnity()
+        liveLimiterGainReductionDb = 0f
         wet = 0.0
         silenceAutoBypassActive = false
         silenceWatchdog.reset()
