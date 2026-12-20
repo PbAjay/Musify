@@ -50,6 +50,18 @@ class PlayerController(
         .readTimeout(8, TimeUnit.SECONDS)
         .build()
 
+    // Overlap-crossfade carrier for the ending track (see CrossfadeTailPlayer).
+    private var crossfadeTail: CrossfadeTailPlayer? = null
+    private fun tail(): CrossfadeTailPlayer =
+        crossfadeTail ?: CrossfadeTailPlayer(context).also { crossfadeTail = it }
+
+    fun prepareCrossfadeTail(url: String, startPositionMs: Long) = tail().prepare(url, startPositionMs)
+    fun crossfadeTailReady(): Boolean = crossfadeTail?.isReady() == true
+    fun crossfadeTailPositionMs(): Long = crossfadeTail?.positionMs() ?: 0L
+    fun seekCrossfadeTail(positionMs: Long) { crossfadeTail?.seekTo(positionMs) }
+    fun startCrossfadeTailFade(fadeMs: Long) { crossfadeTail?.startFadeOut(fadeMs) }
+    fun cancelCrossfadeTail() { crossfadeTail?.release() }
+
     @Volatile private var isSwitchingTrack: Boolean = false
     @Volatile private var currentTrackId: String? = null
     @Volatile private var hasReportedEndedForTrack: Boolean = false
@@ -293,6 +305,7 @@ class PlayerController(
      * tapping Play while the new track resolves can NEVER resume the previous song.
      */
     fun prepareForTrackSwitch(newTrackId: String) {
+        cancelCrossfadeTail()
         artworkJob?.cancel()
         autoPlayWatchdogJob?.cancel()
         isSwitchingTrack = true
@@ -322,6 +335,7 @@ class PlayerController(
     fun togglePlayPause() {
         val mc = controller ?: return
         if (mc.isPlaying) {
+            cancelCrossfadeTail()
             autoPlayPendingForTrack = null
             mc.pause()
         } else {
@@ -346,6 +360,7 @@ class PlayerController(
     }
 
     fun pause() {
+        cancelCrossfadeTail()
         autoPlayPendingForTrack = null
         controller?.pause()
     }
@@ -376,6 +391,8 @@ class PlayerController(
     }
 
     fun release() {
+        crossfadeTail?.release()
+        crossfadeTail = null
         artworkJob?.cancel()
         autoPlayWatchdogJob?.cancel()
         scope.cancel()
