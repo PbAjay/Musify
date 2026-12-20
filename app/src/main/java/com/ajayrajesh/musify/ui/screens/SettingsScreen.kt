@@ -218,6 +218,51 @@ private fun SettingsRootList(
         }
         Spacer(Modifier.height(24.dp))
     }
+
+    if (showAutoEqImportDialog) {
+        AlertDialog(
+            onDismissRequest = { showAutoEqImportDialog = false },
+            containerColor = MusifySurface,
+            title = { Text("Import Custom AutoEQ", color = Color.White, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Paste any EqualizerAPO / AutoEQ parametric text (Preamp + Filter lines).",
+                        color = MusifyTextMuted,
+                        fontSize = 12.sp
+                    )
+                    OutlinedTextField(
+                        value = customEqName,
+                        onValueChange = { customEqName = it },
+                        label = { Text("Headphone Name") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = customEqText,
+                        onValueChange = { customEqText = it },
+                        label = { Text("AutoEQ Filter Lines") },
+                        maxLines = 6
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (vm.importCustomAutoEqText(customEqName, customEqText)) {
+                        customEqName = ""
+                        customEqText = ""
+                        showAutoEqImportDialog = false
+                    }
+                }) {
+                    Text("Apply Curve", color = MusifyEmerald, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAutoEqImportDialog = false }) {
+                    Text("Cancel", color = MusifyTextMuted)
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -562,6 +607,11 @@ private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
     val limiterOn by vm.lookaheadLimiterEnabled.collectAsStateWithLifecycle()
     val diagReport by vm.networkDiagnosticReport.collectAsStateWithLifecycle()
     val diagRunning by vm.isRunningNetworkDiagnostics.collectAsStateWithLifecycle()
+    val skipSilenceOn by vm.skipSilenceEnabled.collectAsStateWithLifecycle()
+    val crashLogs by vm.localCrashLogs.collectAsStateWithLifecycle()
+    var showAutoEqImportDialog by remember { mutableStateOf(false) }
+    var customEqName by remember { mutableStateOf("") }
+    var customEqText by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -658,6 +708,12 @@ private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
                 fontSize = 11.sp
             )
             SettingsSwitchRow(
+                title = "Skip Silence",
+                subtitle = "Automatically trims long dead air between tracks or podcasts",
+                checked = skipSilenceOn,
+                onCheckedChange = { vm.setSkipSilenceEnabled(it) }
+            )
+            SettingsSwitchRow(
                 title = "8 ms Lookahead Limiter",
                 subtitle = "Stereo-linked -1.0 dBFS soft-knee protection against clipping",
                 checked = limiterOn,
@@ -694,7 +750,20 @@ private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
                     }
                 }
             }
-            Text("AutoEQ Headphone Profile", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("AutoEQ Headphone Profile", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = "+ Paste AutoEQ",
+                    color = MusifyEmerald,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable { showAutoEqImportDialog = true }
+                )
+            }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 AutoEqProfileCatalog.builtInProfiles.take(8).forEach { prof ->
                     val isOff = prof.id == "musify:flat"
@@ -753,6 +822,45 @@ private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
                     fontSize = 11.sp,
                     lineHeight = 16.sp
                 )
+            }
+        }
+
+        // Metrolist-inspired On-Device Crash Diagnostics (100% local, zero telemetry)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(MusifySurface)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Local Crash Diagnostics (${crashLogs.size})", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                if (crashLogs.isNotEmpty()) {
+                    Text(
+                        text = "Clear",
+                        color = MusifyMagenta,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { vm.clearLocalCrashLogs() }
+                    )
+                }
+            }
+            if (crashLogs.isEmpty()) {
+                Text("No local crashes recorded on this device.", color = MusifyTextMuted, fontSize = 11.sp)
+            } else {
+                crashLogs.take(3).forEach { rep ->
+                    Text(
+                        text = "• ${rep.summary}",
+                        color = Color.White.copy(alpha = 0.86f),
+                        fontSize = 11.sp,
+                        maxLines = 2
+                    )
+                }
             }
         }
 
