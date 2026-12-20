@@ -63,7 +63,7 @@ class LosslessFlacCacheManager(
     /** Atomic replace so a reader never sees a missing or half-written final file. */
     private fun commitAtomically(src: File, dst: File) {
         try {
-            Files.move(src.toPath(), dst.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            Files.move(src.toPath(), dst.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } catch (e: AtomicMoveNotSupportedException) {
             Files.move(src.toPath(), dst.toPath(), StandardCopyOption.REPLACE_EXISTING)
         }
@@ -89,10 +89,20 @@ class LosslessFlacCacheManager(
         }
         val stamp = stampOf(file)
         if (verifiedStamps[stamp] == true) return file
+        val segCheck = AudioContainerInspector.verifySegmentManifest(file)
+        if (segCheck != null && !segCheck.intact) {
+            runCatching { file.delete() }
+            runCatching { AudioContainerInspector.manifestFileFor(file).delete() }
+            return null
+        }
         val check = FlacIntegrityValidator.verifyFlacFile(file)
         if (!check.validFlacHeader || !check.bitExactMatch) {
             runCatching { file.delete() }
+            runCatching { AudioContainerInspector.manifestFileFor(file).delete() }
             return null
+        }
+        if (segCheck == null) {
+            AudioContainerInspector.writeSegmentManifest(file)
         }
         verifiedStamps[stamp] = true
         return file
@@ -104,6 +114,13 @@ class LosslessFlacCacheManager(
     fun deleteCachedFlac(songId: String) {
         val f = targetFlacFile(songId)
         if (f.exists()) runCatching { f.delete() }
+        val seg = AudioContainerInspector.manifestFileFor(f)
+        if (seg.exists()) runCatching { seg.delete() }
+    }
+
+    fun inspectCachedFlacMetadata(songId: String): FlacContainerMetadata? {
+        val f = getVerifiedFlacFile(songId) ?: return null
+        return AudioContainerInspector.inspectFlac(f)
     }
 
     fun totalCacheBytes(): Long =
@@ -167,6 +184,7 @@ class LosslessFlacCacheManager(
                     if (tmpCommit.exists()) tmpCommit.delete()
                     tmpSrc.copyTo(tmpCommit, overwrite = true)
                     commitAtomically(tmpCommit, finalFile)
+                    AudioContainerInspector.writeSegmentManifest(finalFile)
                     markVerified(finalFile)
                     onProgress("Genuine source FLAC verified & cached", 1f)
                     return@withContext Result.success(finalFile)
@@ -197,6 +215,7 @@ class LosslessFlacCacheManager(
                 exportedFlac.delete()
             }
             commitAtomically(tmpCommit, finalFile)
+            AudioContainerInspector.writeSegmentManifest(finalFile)
             markVerified(finalFile)
 
             onProgress("Verified 24-bit / 44.1 kHz FLAC ready", 1f)
