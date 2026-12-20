@@ -34,7 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -83,7 +83,7 @@ fun OnboardingScreen(
     var step by remember { mutableIntStateOf(0) }
     val selectedLanguages = remember { mutableStateListOf<String>() }
     val selectedArtists = remember { mutableStateListOf<String>() }
-    val artistImageMap by vm.artistImageMap.collectAsState()
+    val artistImageMap by vm.artistImageMap.collectAsStateWithLifecycle()
 
     val languages = remember {
         listOf(
