@@ -130,6 +130,8 @@ private fun SettingsRootList(
 ) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val usage by vm.dataUsage.collectAsStateWithLifecycle()
+    var settingsSearch by remember { mutableStateOf("") }
+    val searchHits = remember(settingsSearch) { SettingsSearchIndex.search(settingsSearch) }
 
     Column(
         modifier = Modifier
@@ -138,6 +140,45 @@ private fun SettingsRootList(
             .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        OutlinedTextField(
+            value = settingsSearch,
+            onValueChange = { settingsSearch = it },
+            placeholder = { Text("Search settings (AutoEQ, Night Mode, Chorus, Backup...)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        if (searchHits.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MusifySurface)
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                searchHits.take(5).forEach { hit ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MusifySurfaceElevated)
+                            .clickable {
+                                settingsSearch = ""
+                                val target = runCatching { SettingsPage.valueOf(hit.targetPageKey) }.getOrNull()
+                                if (target != null) onOpenPage(target)
+                            }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(hit.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(hit.description, color = MusifyTextMuted, fontSize = 11.sp)
+                        }
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MusifyEmerald)
+                    }
+                }
+            }
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -361,12 +402,6 @@ private fun SecurityVaultSettingsPage(vm: MusifyViewModel) {
                     Text("Restore Backup", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 }
             }
-            OutlinedButton(
-                onClick = { vm.runLocalAutoBackupNow() },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Snapshot Verified Local Auto-Backup Now", color = MusifyEmerald, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-            }
         }
     }
 
@@ -570,7 +605,10 @@ private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
     val diagRunning by vm.isRunningNetworkDiagnostics.collectAsStateWithLifecycle()
     val skipSilenceOn by vm.skipSilenceEnabled.collectAsStateWithLifecycle()
     val crashLogs by vm.localCrashLogs.collectAsStateWithLifecycle()
-    val recentRoutes by vm.recentAudioRoutes.collectAsStateWithLifecycle()
+    val nightModeOn by vm.nightListeningEnabled.collectAsStateWithLifecycle()
+    val noiseGateOn by vm.studioNoiseGateEnabled.collectAsStateWithLifecycle()
+    val tubeWarmth by vm.studioTubeWarmth.collectAsStateWithLifecycle()
+    val chorusMix by vm.studioChorusMix.collectAsStateWithLifecycle()
     var showAutoEqImportDialog by remember { mutableStateOf(false) }
     var customEqName by remember { mutableStateOf("") }
     var customEqText by remember { mutableStateOf("") }
@@ -841,24 +879,42 @@ private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
             )
         }
 
-        if (recentRoutes.isNotEmpty()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(MusifySurface)
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text("Recent Audio Outputs (Per-Device DSP Memory)", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                recentRoutes.take(4).forEach { route ->
-                    Text(
-                        text = "• ${route.routeLabel} (${route.useCount}x • EQ: ${route.preferredAutoEqId ?: "Flat"} • ${route.preferredCrossfeed.name})",
-                        color = MusifyTextMuted,
-                        fontSize = 11.sp
-                    )
-                }
-            }
+        // Levyra Night Listening Mode & Spotify Pedalboard Modular Studio FX
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(MusifySurface)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text("Night Mode & Pedalboard Studio FX", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            SettingsSwitchRow(
+                title = "Night Listening Mode",
+                subtitle = "Warm high-frequency roll-off & gentle bedtime loudness ceiling",
+                checked = nightModeOn,
+                onCheckedChange = { vm.setNightListeningEnabled(it) }
+            )
+            SettingsSwitchRow(
+                title = "Pedalboard Noise Gate",
+                subtitle = "Silences low-level hiss below -52 dBFS smoothly",
+                checked = noiseGateOn,
+                onCheckedChange = { vm.setStudioNoiseGateEnabled(it) }
+            )
+            Text("Tube Warmth Soft-Clipper (${(tubeWarmth * 100).toInt()}%)", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Slider(
+                value = tubeWarmth,
+                onValueChange = { vm.setStudioTubeWarmth(it) },
+                valueRange = 0f..1f,
+                colors = SliderDefaults.colors(thumbColor = MusifyEmerald, activeTrackColor = MusifyEmerald)
+            )
+            Text("Stereo Chorus Width (${(chorusMix * 100).toInt()}%)", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Slider(
+                value = chorusMix,
+                onValueChange = { vm.setStudioChorusMix(it) },
+                valueRange = 0f..0.75f,
+                colors = SliderDefaults.colors(thumbColor = MusifyAccent, activeTrackColor = MusifyAccent)
+            )
         }
         Spacer(Modifier.height(24.dp))
     }
@@ -1148,6 +1204,9 @@ private fun DataStatTile(label: String, value: String, valueColor: Color, modifi
 @Composable
 private fun AiPrivacySettingsPage(vm: MusifyViewModel) {
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val aiSlopFilterOn by vm.aiSlopFilterEnabled.collectAsStateWithLifecycle()
+    val excludedArtists by vm.excludedArtists.collectAsStateWithLifecycle()
+    var blockArtistInput by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -1177,6 +1236,51 @@ private fun AiPrivacySettingsPage(vm: MusifyViewModel) {
                 checked = settings.privateSession,
                 onCheckedChange = { vm.updateSettings(privateSession = it) }
             )
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+            SettingsSwitchRow(
+                title = "AI-Slop Content Filter",
+                subtitle = "Screen out synthetic AI covers & generic generated tracks in Autoplay",
+                checked = aiSlopFilterOn,
+                onCheckedChange = { vm.setAiSlopFilterEnabled(it) }
+            )
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+            Text("Excluded Artists (${excludedArtists.size})", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = blockArtistInput,
+                    onValueChange = { blockArtistInput = it },
+                    placeholder = { Text("Artist name to hide...") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                Button(
+                    onClick = {
+                        if (blockArtistInput.isNotBlank()) {
+                            vm.excludeArtist(blockArtistInput)
+                            blockArtistInput = ""
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MusifyAccent)
+                ) {
+                    Text("Block", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            excludedArtists.take(8).forEach { artist ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(MusifySurfaceElevated).padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(artist, color = Color.White, fontSize = 12.sp)
+                    Text(
+                        "Unblock",
+                        color = MusifyEmerald,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { vm.unexcludeArtist(artist) }
+                    )
+                }
+            }
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
             OutlinedButton(
                 onClick = { vm.resetPersonalAiData() },
