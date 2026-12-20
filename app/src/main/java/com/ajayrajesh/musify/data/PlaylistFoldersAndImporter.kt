@@ -294,7 +294,7 @@ object UniversalPlaylistImporter {
             val cols = parseCsvRow(rows[i])
             val title = cols.getOrNull(titleCol)?.trim().orEmpty()
             if (title.isEmpty()) continue
-            val artist = if (artistCol >= 0) cols.getOrNull(artistCol)?.trim().orEmpty().replace(";", ", ") else ""
+            val artist = if (artistCol >= 0) cols.getOrNull(artistCol)?.trim().orEmpty().replace(Regex("\\s*;\\s*"), ", ") else ""
             val album = if (albumCol >= 0) cols.getOrNull(albumCol)?.trim().orEmpty() else ""
             val durSec = when {
                 durMsCol >= 0 -> (cols.getOrNull(durMsCol)?.trim()?.toLongOrNull() ?: 0L) / 1_000L
