@@ -28,7 +28,17 @@ import com.ajayrajesh.musify.audio.core.MusifyNeuralCore
 import com.ajayrajesh.musify.data.DataUsageTracker
 import com.ajayrajesh.musify.data.LocalMusicScanner
 import com.ajayrajesh.musify.data.LocalStorage
+import com.ajayrajesh.musify.audio.studio.AutoEqProfileCatalog
+import com.ajayrajesh.musify.audio.studio.CrossfeedLevel
+import com.ajayrajesh.musify.data.NetworkDiagnosticReport
+import com.ajayrajesh.musify.data.PlaylistFolderStore
 import com.ajayrajesh.musify.data.StreamClientHealthStore
+import com.ajayrajesh.musify.data.StreamNetworkDiagnostics
+import com.ajayrajesh.musify.data.UniversalPlaylistImporter
+import com.ajayrajesh.musify.data.VerifiedStreamPinStore
+import com.ajayrajesh.musify.insights.MusifyWrappedEngine
+import com.ajayrajesh.musify.widget.MusifyWidgetSnapshot
+import com.ajayrajesh.musify.widget.MusifyWidgetStateStore
 import com.ajayrajesh.musify.model.UserAccount
 import com.ajayrajesh.musify.model.DevNotification
 import com.ajayrajesh.musify.model.DetectedEmotion
@@ -93,6 +103,29 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private val streamClientHealth = StreamClientHealthStore(
         storageFile = File(application.filesDir, "musify_stream_health.json")
     )
+    private val verifiedStreamPins = VerifiedStreamPinStore(
+        storageFile = File(application.filesDir, "musify_stream_pins.tsv")
+    )
+    private val playlistFolderStore = PlaylistFolderStore(
+        storageFile = File(application.filesDir, "musify_playlist_folders.tsv")
+    )
+    private val _activeAutoEqId = MutableStateFlow<String?>(null)
+    val activeAutoEqId: StateFlow<String?> = _activeAutoEqId.asStateFlow()
+
+    private val _activeCrossfeedLevel = MutableStateFlow(CrossfeedLevel.OFF)
+    val activeCrossfeedLevel: StateFlow<CrossfeedLevel> = _activeCrossfeedLevel.asStateFlow()
+
+    private val _binauralMonitorsEnabled = MutableStateFlow(false)
+    val binauralMonitorsEnabled: StateFlow<Boolean> = _binauralMonitorsEnabled.asStateFlow()
+
+    private val _lookaheadLimiterEnabled = MutableStateFlow(true)
+    val lookaheadLimiterEnabled: StateFlow<Boolean> = _lookaheadLimiterEnabled.asStateFlow()
+
+    private val _networkDiagnosticReport = MutableStateFlow<NetworkDiagnosticReport?>(null)
+    val networkDiagnosticReport: StateFlow<NetworkDiagnosticReport?> = _networkDiagnosticReport.asStateFlow()
+
+    private val _isRunningNetworkDiagnostics = MutableStateFlow(false)
+    val isRunningNetworkDiagnostics: StateFlow<Boolean> = _isRunningNetworkDiagnostics.asStateFlow()
     private val playbackClockStallDetector = PlaybackClockStallDetector()
     private var networkScopeCallback: ConnectivityManager.NetworkCallback? = null
     private val lyricsRepo = LyricsRepository()
@@ -323,6 +356,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                     isLoadingStream = if (isPlaying) false else state.isLoadingStream
                 )
             }
+            syncHomeWidgets(isPlayingOverride = isPlaying)
             if (ended) {
                 onTrackCompleted()
             }
@@ -523,6 +557,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
                     if (streamClientHealth.invalidateNetworkScope(resolveNetworkScope())) {
+                        ytRepo.clearStreamUrlCache()
                         playbackClockStallDetector.reset()
                     }
                 }
@@ -540,6 +575,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                         else -> StreamClientHealthStore.NetworkScope.OTHER
                     }
                     if (streamClientHealth.invalidateNetworkScope(scope)) {
+                        ytRepo.clearStreamUrlCache()
                         playbackClockStallDetector.reset()
                     }
                 }
@@ -694,6 +730,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     init {
+        ytRepo.attachReliabilityStores(streamClientHealth, verifiedStreamPins)
         playerController.connect()
         wirePlaybackBridge()
         val initQ = getActiveStreamQuality()
@@ -1709,6 +1746,101 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         _snackbarMessage.value = "Audio Engine: ${mode.label}"
     }
 
+    fun selectAutoEqProfile(profileId: String?) {
+        val profile = AutoEqProfileCatalog.findById(profileId)
+        _activeAutoEqId.value = profile?.id
+        MusifyAudioEnhancer.setAutoEqProfile(profile)
+        _snackbarMessage.value = if (profile != null) "AutoEQ: ${profile.name}" else "AutoEQ: Off (Flat)"
+    }
+
+    fun setHeadphoneCrossfeed(level: CrossfeedLevel, binauralMonitors: Boolean = _binauralMonitorsEnabled.value) {
+        _activeCrossfeedLevel.value = level
+        _binauralMonitorsEnabled.value = binauralMonitors
+        MusifyAudioEnhancer.setHeadphoneCrossfeed(level, binauralMonitors)
+        _snackbarMessage.value = if (level == CrossfeedLevel.OFF && !binauralMonitors) {
+            "Headphone Crossfeed: Off"
+        } else {
+            "Crossfeed: ${level.label}" + if (binauralMonitors) " + HRTF" else ""
+        }
+    }
+
+    fun setLookaheadLimiterEnabled(enabled: Boolean) {
+        _lookaheadLimiterEnabled.value = enabled
+        MusifyAudioEnhancer.setLookaheadLimiterEnabled(enabled)
+        _snackbarMessage.value = if (enabled) "8 ms Lookahead Brickwall Limiter ON" else "Lookahead Limiter OFF"
+    }
+
+    fun runStreamNetworkDiagnostics() {
+        if (_isRunningNetworkDiagnostics.value) return
+        viewModelScope.launch {
+            _isRunningNetworkDiagnostics.value = true
+            val report = StreamNetworkDiagnostics.runFullCheck()
+            _networkDiagnosticReport.value = report
+            _isRunningNetworkDiagnostics.value = false
+            _snackbarMessage.value = report.overallVerdict
+        }
+    }
+
+    fun pinVerifiedStreamForTrack(trackId: String, videoId: String, label: String = "Verified Version") {
+        verifiedStreamPins.pin(trackId, videoId, label)
+        ytRepo.clearStreamUrlCache()
+        _snackbarMessage.value = "Pinned verified stream for track"
+    }
+
+    fun importPlaylistFromTextOrUrl(rawInput: String, fallbackName: String = "Imported Playlist") {
+        val trimmed = rawInput.trim()
+        if (trimmed.isBlank() || _isImportingPlaylist.value) return
+        val looksLikeUrl = trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true) ||
+            trimmed.contains("youtube.com/playlist", ignoreCase = true) ||
+            trimmed.contains("list=", ignoreCase = true)
+        if (looksLikeUrl && !trimmed.contains('
+')) {
+            importPlaylistFromUrl(trimmed)
+            return
+        }
+        viewModelScope.launch {
+            _isImportingPlaylist.value = true
+            _snackbarMessage.value = "Importing M3U / CSV playlist..."
+            val parsed = withContext(Dispatchers.Default) {
+                UniversalPlaylistImporter.importAuto(trimmed, fallbackName)
+            }
+            val resolvedSongs = mutableListOf<Song>()
+            for (entry in parsed.tracks.take(40)) {
+                val query = entry.toSearchQuery()
+                val match = runCatching { ytRepo.searchMusicOnly(query, _settings.value.youtubeApiKey).firstOrNull() }.getOrNull()
+                if (match != null) {
+                    resolvedSongs.add(match)
+                }
+            }
+            _isImportingPlaylist.value = false
+            if (resolvedSongs.isNotEmpty()) {
+                createPlaylistWithSongs(parsed.name, resolvedSongs)
+                _snackbarMessage.value = "Imported '${parsed.name}' (${resolvedSongs.size}/${parsed.tracks.size} via ${parsed.formatLabel})"
+            } else {
+                _snackbarMessage.value = "Could not match tracks from ${parsed.formatLabel} text"
+            }
+        }
+    }
+
+    private fun syncHomeWidgets(isPlayingOverride: Boolean? = null) {
+        runCatching {
+            val st = _playerState.value
+            val wrapped = MusifyWrappedEngine.buildWrapped(_history.value)
+            MusifyWidgetStateStore.saveAndRefresh(
+                getApplication(),
+                MusifyWidgetSnapshot(
+                    trackTitle = st.currentSong?.title ?: "Nothing Playing",
+                    artistName = st.currentSong?.artist ?: "Tap to open Musify",
+                    isPlaying = isPlayingOverride ?: st.isPlaying,
+                    weeklyMinutes = wrapped.totalMinutes,
+                    streakDays = wrapped.longestStreakDays,
+                    topArtist = wrapped.topArtists.firstOrNull()?.artist ?: "Musify"
+                )
+            )
+        }
+    }
+
     fun openMixPreset(preset: MixPreset) {
         _openedStation.value = preset
         _stationSongs.value = emptyList()
@@ -2454,7 +2586,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 return@launch
             }
-            val result = lyricsRepo.fetchLyrics(song.title, song.artist, song.durationSec)
+            val result = lyricsRepo.fetchLyrics(song.title, song.artist, song.durationSec, song.album)
             if (result != null) {
                 storage.saveCachedLyrics(song.id, result)
             }
