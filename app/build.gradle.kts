@@ -12,8 +12,8 @@ android {
         applicationId = "com.ajayrajesh.musify"
         minSdk = 26
         targetSdk = 35
-        versionCode = 51
-        versionName = "1.6.0-beta1"
+        versionCode = 52
+        versionName = "1.6.0"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -132,4 +132,54 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     testImplementation("junit:junit:4.13.2")
+}
+
+// Clean-room APK Size & Dependency Audit task (zero third-party Gradle plugins required)
+tasks.register("auditApkSize") {
+    group = "verification"
+    description = "Prints a category breakdown (DEX, native libs, resources, assets) for built APKs."
+    doLast {
+        val apkDir = layout.buildDirectory.dir("outputs/apk").get().asFile
+        val apks = apkDir.walkTopDown().filter { it.isFile && it.extension.equals("apk", ignoreCase = true) }.toList()
+        if (apks.isEmpty()) {
+            println("[Musify APK Audit] No APK files found under ${apkDir.absolutePath}. Run assembleDebug or assembleRelease first.")
+            return@doLast
+        }
+        for (apk in apks) {
+            val buckets = linkedMapOf(
+                "DEX (Code)" to 0L,
+                "Native Libs (.so)" to 0L,
+                "Resources (res/)" to 0L,
+                "Assets (assets/)" to 0L,
+                "Other / Meta" to 0L
+            )
+            val largest = mutableListOf<Pair<String, Long>>()
+            java.util.zip.ZipFile(apk).use { zf ->
+                val entries = zf.entries()
+                while (entries.hasMoreElements()) {
+                    val e = entries.nextElement()
+                    if (e.isDirectory) continue
+                    val sz = if (e.compressedSize >= 0L) e.compressedSize else e.size
+                    largest.add(e.name to sz)
+                    val key = when {
+                        e.name.endsWith(".dex") -> "DEX (Code)"
+                        e.name.startsWith("lib/") -> "Native Libs (.so)"
+                        e.name.startsWith("res/") || e.name == "resources.arsc" -> "Resources (res/)"
+                        e.name.startsWith("assets/") -> "Assets (assets/)"
+                        else -> "Other / Meta"
+                    }
+                    buckets[key] = (buckets[key] ?: 0L) + sz
+                }
+            }
+            val totalMb = apk.length().toDouble() / (1024.0 * 1024.0)
+            println("=== Musify APK Size Audit: ${apk.name} (%.2f MB) ===".format(totalMb))
+            for ((cat, bytes) in buckets) {
+                println("  %-20s : %7.2f MB".format(cat, bytes.toDouble() / (1024.0 * 1024.0)))
+            }
+            println("  Top 8 largest compressed entries:")
+            largest.sortedByDescending { it.second }.take(8).forEach { (name, bytes) ->
+                println("    %7.1f KB  %s".format(bytes.toDouble() / 1024.0, name))
+            }
+        }
+    }
 }
