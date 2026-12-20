@@ -67,7 +67,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -148,21 +148,21 @@ fun HomeScreen(
     onOpenExplore: (String?) -> Unit = {},
     onOpenSettings: () -> Unit = {}
 ) {
-    val homeSections by vm.homeSections.collectAsState()
-    val isLoading by vm.isLoadingHome.collectAsState()
-    val mixCoverMap by vm.mixCoverMap.collectAsState()
-    val personalMixes by vm.personalMixes.collectAsState()
-    val artistRadios by vm.artistRadios.collectAsState()
-    val artistImageMap by vm.artistImageMap.collectAsState()
-    val openedStation by vm.openedStation.collectAsState()
-    val stationSongs by vm.stationSongs.collectAsState()
-    val isLoadingStation by vm.isLoadingStation.collectAsState()
-    val settings by vm.settings.collectAsState()
-    val history by vm.history.collectAsState()
-    val activeOutput by MusifyAudioEnhancer.activeOutputLabel.collectAsState()
-    val currentUser by vm.currentUser.collectAsState()
-    val detectedEmotion by vm.detectedEmotion.collectAsState()
-    val hasUnreadNotifs by vm.hasUnreadDevNotifs.collectAsState()
+    val homeSections by vm.homeSections.collectAsStateWithLifecycle()
+    val isLoading by vm.isLoadingHome.collectAsStateWithLifecycle()
+    val mixCoverMap by vm.mixCoverMap.collectAsStateWithLifecycle()
+    val personalMixes by vm.personalMixes.collectAsStateWithLifecycle()
+    val artistRadios by vm.artistRadios.collectAsStateWithLifecycle()
+    val artistImageMap by vm.artistImageMap.collectAsStateWithLifecycle()
+    val openedStation by vm.openedStation.collectAsStateWithLifecycle()
+    val stationSongs by vm.stationSongs.collectAsStateWithLifecycle()
+    val isLoadingStation by vm.isLoadingStation.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val history by vm.history.collectAsStateWithLifecycle()
+    val activeOutput by MusifyAudioEnhancer.activeOutputLabel.collectAsStateWithLifecycle()
+    val currentUser by vm.currentUser.collectAsStateWithLifecycle()
+    val detectedEmotion by vm.detectedEmotion.collectAsStateWithLifecycle()
+    val hasUnreadNotifs by vm.hasUnreadDevNotifs.collectAsStateWithLifecycle()
 
     var menuSong by remember { mutableStateOf<Song?>(null) }
 
