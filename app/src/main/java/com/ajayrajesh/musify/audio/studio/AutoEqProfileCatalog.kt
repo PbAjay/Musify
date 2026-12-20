@@ -346,7 +346,7 @@ object AutoEqProfileCatalog {
     }
 
     fun search(query: String): List<AutoEqProfile> {
-        val tokens = query.trim().lowercase().split(Regex("\s+")).filter { it.isNotBlank() }
+        val tokens = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotBlank() }
         if (tokens.isEmpty()) return builtInProfiles
         return builtInProfiles.filter { profile ->
             val haystack = "${profile.name} ${profile.brand} ${profile.formFactor}".lowercase()
