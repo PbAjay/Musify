@@ -1,7 +1,10 @@
 package com.ajayrajesh.musify.data
 
 import android.util.LruCache
-import com.ajayrajesh.musify.model.LyricLine
+import com.ajayrajesh.musify.data.lyrics.LyricsLookupQuery
+import com.ajayrajesh.musify.data.lyrics.LyricsProviderCandidate
+import com.ajayrajesh.musify.data.lyrics.SyncedLyricsEngine
+import com.ajayrajesh.musify.data.lyrics.SyncedLyricsProvider
 import com.ajayrajesh.musify.model.LyricsData
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -15,6 +18,16 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
+/**
+ * Musify v1.6.1 Synced-First Multi-Strategy Lyrics Repository.
+ *
+ * Wired directly to [SyncedLyricsEngine]:
+ * - Never settles for plain-only lyrics if a subsequent phrasing or provider returns valid
+ *   synced lyrics (`WORD_SYNCED > LINE_SYNCED > PLAIN`).
+ * - Applies plausibility checks, `[offset:±ms]` header tag shifting, and out-of-range
+ *   timestamp stripping against track duration.
+ * - Strictly local bounded cache, bounded HTTP response reads, zero telemetry.
+ */
 class LyricsRepository {
 
     private val client = OkHttpClient.Builder()
@@ -22,28 +35,23 @@ class LyricsRepository {
         .readTimeout(10, TimeUnit.SECONDS)
         .build()
 
-    // Bounded, synchronized memory cache (never grows unbounded during long sessions)
     private val cacheLock = Any()
-    private val cache = LruCache<String, LyricsData>(80)
+    private val cache = LruCache<String, LyricsData>(100)
     private val inFlight = ConcurrentHashMap<String, CompletableDeferred<LyricsData?>>()
 
     suspend fun fetchLyrics(
         trackName: String,
         artistName: String,
-        durationSec: Long
+        durationSec: Long,
+        albumName: String = ""
     ): LyricsData? = withContext(Dispatchers.IO) {
-        val cleanTrack = trackName
-            .replace(Regex("\\(feat\\..*?\\)", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("\\(From.*?\\)", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("\\(.*?\\)|\\[.*?]"), "")
-            .trim()
+        val cleanTrack = SyncedLyricsEngine.simplifyTitleForLyrics(trackName)
             .ifBlank { trackName.trim() }
         val cleanArtist = artistName.substringBefore(",").substringBefore("&").trim()
         val key = "${cleanTrack.lowercase()}_${cleanArtist.lowercase()}_${durationSec / 5L}"
 
         synchronized(cacheLock) { cache.get(key) }?.let { return@withContext it }
 
-        // Deduplicate simultaneous requests for the exact same track
         val existing = inFlight[key]
         if (existing != null) return@withContext existing.await()
 
@@ -52,7 +60,14 @@ class LyricsRepository {
         if (race != null) return@withContext race.await()
 
         try {
-            val result = resolveVerifiedLyrics(cleanTrack, cleanArtist, durationSec)
+            val lookup = LyricsLookupQuery(
+                trackId = key,
+                title = trackName.trim(),
+                artist = artistName.trim(),
+                album = albumName.trim(),
+                durationMs = (durationSec.coerceAtLeast(0L)) * 1_000L
+            )
+            val result = resolveSyncedFirstLyrics(lookup, cleanTrack, cleanArtist, durationSec)
             if (result != null) {
                 synchronized(cacheLock) { cache.put(key, result) }
             }
@@ -66,73 +81,94 @@ class LyricsRepository {
         }
     }
 
-    private fun resolveVerifiedLyrics(
+    private suspend fun resolveSyncedFirstLyrics(
+        lookup: LyricsLookupQuery,
         cleanTrack: String,
         cleanArtist: String,
         durationSec: Long
     ): LyricsData? {
-        // 1. Exact endpoint /api/get when artist is known
-        if (cleanArtist.isNotBlank() && !cleanArtist.equals("Unknown Artist", ignoreCase = true) && !cleanArtist.equals("Musify Artist", ignoreCase = true)) {
-            val exact = queryGetEndpoint(cleanTrack, cleanArtist, durationSec)
-            if (exact != null) return exact
+        val phrasings = SyncedLyricsEngine.buildQueryPhrasings(lookup)
+        val providers = mutableListOf<SyncedLyricsProvider>()
+
+        for (p in phrasings.take(2)) {
+            if (p.artist.isNotBlank() &&
+                !p.artist.equals("Unknown Artist", ignoreCase = true) &&
+                !p.artist.equals("Musify Artist", ignoreCase = true)
+            ) {
+                providers.add(SyncedLyricsProvider {
+                    queryGetCandidate(p.title, p.artist, p.album, durationSec)
+                })
+            }
         }
 
-        // 2. Confidence-ranked fuzzy search (strictly verifies title + artist + duration!)
         val queryWithArtist = if (cleanArtist.isNotBlank() && !cleanArtist.equals("Unknown Artist", ignoreCase = true)) {
             "$cleanTrack $cleanArtist"
         } else {
             cleanTrack
         }
-        return queryRankedSearchEndpoint(queryWithArtist, cleanTrack, cleanArtist, durationSec)
-            ?: if (queryWithArtist != cleanTrack) {
-                queryRankedSearchEndpoint(cleanTrack, cleanTrack, cleanArtist, durationSec)
-            } else null
+        providers.add(SyncedLyricsProvider {
+            queryRankedSearchCandidate(queryWithArtist, cleanTrack, cleanArtist, durationSec)
+        })
+
+        if (queryWithArtist != cleanTrack && cleanTrack.length >= 3) {
+            providers.add(SyncedLyricsProvider {
+                queryRankedSearchCandidate(cleanTrack, cleanTrack, cleanArtist, durationSec)
+            })
+        }
+
+        val resolved = SyncedLyricsEngine.fetchSyncedFirst(lookup, providers)
+        return resolved?.lyricsData
     }
 
-    private fun queryGetEndpoint(track: String, artist: String, durationSec: Long): LyricsData? {
+    private fun queryGetCandidate(
+        track: String,
+        artist: String,
+        album: String,
+        durationSec: Long
+    ): LyricsProviderCandidate? {
         return try {
             val t = URLEncoder.encode(track, "UTF-8")
             val a = URLEncoder.encode(artist, "UTF-8")
-            val durParam = if (durationSec > 0) "&duration=$durationSec" else ""
-            val url = "https://lrclib.net/api/get?track_name=$t&artist_name=$a$durParam"
+            val albParam = if (album.isNotBlank()) "&album_name=${URLEncoder.encode(album, "UTF-8")}" else ""
+            val durParam = if (durationSec > 0L) "&duration=$durationSec" else ""
+            val url = "https://lrclib.net/api/get?track_name=$t&artist_name=$a$albParam$durParam"
             val req = Request.Builder()
                 .url(url)
-                .header("User-Agent", "Musify/1.5.8 (Personal Android Player by Ajay Rajesh)")
+                .header("User-Agent", USER_AGENT)
                 .get()
                 .build()
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return null
-                val body = resp.body?.string() ?: return null
+                val body = resp.body?.string()?.takeIf { it.length <= MAX_RESPONSE_CHARS } ?: return null
                 val obj = JsonParser.parseString(body).asJsonObject
-                // Verify duration sanity so wrong-version remixes aren't returned
                 val recDur = obj.get("duration")?.takeIf { !it.isJsonNull }?.asDouble?.toLong() ?: 0L
                 if (durationSec > 0L && recDur > 0L && abs(recDur - durationSec) > 18L) {
                     return null
                 }
-                parseRecord(obj)
+                toCandidate(obj, "LRCLIB Exact")
             }
         } catch (_: Exception) {
             null
         }
     }
 
-    private fun queryRankedSearchEndpoint(
+    private fun queryRankedSearchCandidate(
         query: String,
         expectedTrack: String,
         expectedArtist: String,
         expectedDurationSec: Long
-    ): LyricsData? {
+    ): LyricsProviderCandidate? {
         return try {
             val q = URLEncoder.encode(query, "UTF-8")
             val url = "https://lrclib.net/api/search?q=$q"
             val req = Request.Builder()
                 .url(url)
-                .header("User-Agent", "Musify/1.5.8 (Personal Android Player by Ajay Rajesh)")
+                .header("User-Agent", USER_AGENT)
                 .get()
                 .build()
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return null
-                val body = resp.body?.string() ?: return null
+                val body = resp.body?.string()?.takeIf { it.length <= MAX_RESPONSE_CHARS } ?: return null
                 val arr = JsonParser.parseString(body).asJsonArray
                 if (arr.size() == 0) return null
 
@@ -156,7 +192,6 @@ class LyricsRepository {
                     val cTitleNorm = YouTubeMetadataNormalizer.canonicalizePhonetic(candTitle)
                     val cArtistNorm = YouTubeMetadataNormalizer.canonicalizePhonetic(candArtist)
 
-                    // 1. Title similarity (mandatory)
                     val titleScore = when {
                         cTitleNorm == expTitleNorm -> 50.0
                         cTitleNorm.contains(expTitleNorm) || expTitleNorm.contains(cTitleNorm) -> 36.0
@@ -168,7 +203,6 @@ class LyricsRepository {
                     }
                     if (titleScore < 20.0) continue
 
-                    // 2. Artist similarity (heavily weighted to prevent wrong-artist homonyms)
                     val artistScore = if (expArtistNorm.isBlank() || expArtistNorm.contains("unknown")) {
                         10.0
                     } else when {
@@ -181,7 +215,6 @@ class LyricsRepository {
                         else -> 0.0
                     }
 
-                    // 3. Duration match (crucial to avoid remix / live / slowed mismatch)
                     val durPenalty = if (expectedDurationSec > 0L && candDur > 0L) {
                         val diff = abs(candDur - expectedDurationSec)
                         when {
@@ -192,7 +225,7 @@ class LyricsRepository {
                         }
                     } else 0.0
 
-                    val syncedBonus = if (hasSynced) 8.0 else 0.0
+                    val syncedBonus = if (hasSynced) 18.0 else 0.0
                     val total = titleScore + artistScore + durPenalty + syncedBonus
 
                     if (total > bestScore) {
@@ -201,47 +234,29 @@ class LyricsRepository {
                     }
                 }
 
-                // Require high confidence (>= 58) so wrong-song lyrics are NEVER shown!
                 if (bestObj == null || bestScore < 58.0) return null
-                parseRecord(bestObj)
+                toCandidate(bestObj, "LRCLIB")
             }
         } catch (_: Exception) {
             null
         }
     }
 
-    private fun parseRecord(obj: JsonObject): LyricsData? {
+    private fun toCandidate(obj: JsonObject, providerName: String): LyricsProviderCandidate? {
         val instrumental = obj.get("instrumental")?.takeIf { !it.isJsonNull }?.asBoolean ?: false
         val syncedRaw = obj.get("syncedLyrics")?.takeIf { !it.isJsonNull }?.asString ?: ""
         val plainRaw = obj.get("plainLyrics")?.takeIf { !it.isJsonNull }?.asString ?: ""
-
         if (!instrumental && syncedRaw.isBlank() && plainRaw.isBlank()) return null
-
-        val syncedLines = parseLrc(syncedRaw)
-        return LyricsData(
-            syncedLines = syncedLines,
-            plainLyrics = plainRaw.ifBlank { syncedLines.joinToString("\n") { it.text } },
-            isInstrumental = instrumental,
-            source = "LRCLIB"
+        return LyricsProviderCandidate(
+            providerName = providerName,
+            syncedLrc = syncedRaw,
+            plainLyrics = plainRaw,
+            isInstrumental = instrumental
         )
     }
 
-    private fun parseLrc(raw: String): List<LyricLine> {
-        if (raw.isBlank()) return emptyList()
-        val regex = Regex("\\[(\\d{2}):(\\d{2})\\.(\\d{2,3})]\\s*(.*)")
-        val result = mutableListOf<LyricLine>()
-        for (line in raw.lines()) {
-            val match = regex.find(line.trim()) ?: continue
-            val min = match.groupValues[1].toLongOrNull() ?: 0L
-            val sec = match.groupValues[2].toLongOrNull() ?: 0L
-            val fracStr = match.groupValues[3]
-            val millis = if (fracStr.length == 2) (fracStr.toLongOrNull() ?: 0L) * 10L
-            else (fracStr.toLongOrNull() ?: 0L)
-            val text = match.groupValues[4].trim()
-            if (text.isNotEmpty()) {
-                result.add(LyricLine(min * 60_000L + sec * 1_000L + millis, text))
-            }
-        }
-        return result.sortedBy { it.timeMs }
+    companion object {
+        private const val USER_AGENT = "Musify/1.6.1 (Personal Android Player by Ajay Rajesh)"
+        private const val MAX_RESPONSE_CHARS = 512 * 1024
     }
 }
