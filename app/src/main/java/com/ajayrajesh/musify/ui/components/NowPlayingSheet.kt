@@ -278,6 +278,8 @@ fun NowPlayingSheet(
 
     var modal by remember { mutableStateOf(NowPlayingModal.NONE) }
     var lyricsOnTop by remember(track.id) { mutableStateOf(false) }
+    var activeDeckStyle by remember { mutableStateOf(PlayerDeckStyle.CLASSIC_CARD) }
+    var showPitchGuide by remember { mutableStateOf(false) }
     var scrubbing by remember { mutableStateOf(false) }
     var scrubMs by remember { mutableFloatStateOf(0f) }
     var swipeDragAccum by remember { mutableFloatStateOf(0f) }
@@ -572,6 +574,32 @@ fun NowPlayingSheet(
                         ) { lyricsOnTop = !lyricsOnTop },
                     contentAlignment = Alignment.Center
                 ) {
+                    // Optional Obsidian Glass 2.0 alternate decks (Vinyl Turntable / 18-Band Audiophile Scope)
+                    if (!lyricsOnTop && activeDeckStyle == PlayerDeckStyle.VINYL_TURNTABLE) {
+                        VinylTurntableDeck(
+                            artworkUrl = activeCoverUrl,
+                            accentColor = themeAccent,
+                            isPlaying = isActivelyPlaying,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else if (!lyricsOnTop && activeDeckStyle == PlayerDeckStyle.AUDIOPHILE_MINIMAL) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(0xFF0C0B14))
+                                .padding(10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AudiophileMinimalDeck(
+                                artworkUrl = activeCoverUrl,
+                                title = track.title,
+                                codecLabel = state.currentCredits.audioCodec,
+                                accentColor = themeAccent,
+                                secondaryAccent = activeCoverPalette.secondary,
+                                isPlaying = isActivelyPlaying
+                            )
+                        }
+                    } else {
                     // Base artwork layer (blurs cleanly into the warm glass backdrop when lyrics reveal)
                     AsyncImage(
                         model = hdCoverRequest,
@@ -588,6 +616,71 @@ fun NowPlayingSheet(
                             .blur(if (isCrossfading && !lyricsOnTop) ((1f - smoothCrossfadeProgress).coerceIn(0f, 1f) * 6f).dp else coverBlurRadius)
                             .alpha(1f - lyricsReveal * 0.28f)
                     )
+                    }
+
+                    // Compact top-right Deck Switcher & Live Pitch Guide pills (subtle, non-intrusive)
+                    if (!lyricsOnTop) {
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .zIndex(3f)
+                                .padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color.Black.copy(alpha = 0.50f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(50))
+                                    .clickable {
+                                        val entries = PlayerDeckStyle.entries
+                                        activeDeckStyle = entries[(entries.indexOf(activeDeckStyle) + 1) % entries.size]
+                                    }
+                                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = when (activeDeckStyle) {
+                                        PlayerDeckStyle.CLASSIC_CARD -> "Card"
+                                        PlayerDeckStyle.VINYL_TURNTABLE -> "Vinyl"
+                                        PlayerDeckStyle.AUDIOPHILE_MINIMAL -> "Scope"
+                                    },
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (showPitchGuide) themeAccent.copy(alpha = 0.34f) else Color.Black.copy(alpha = 0.50f))
+                                    .border(
+                                        1.dp,
+                                        if (showPitchGuide) themeAccent.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.18f),
+                                        RoundedCornerShape(50)
+                                    )
+                                    .clickable { showPitchGuide = !showPitchGuide }
+                                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "Pitch",
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+
+                    if (!lyricsOnTop && showPitchGuide) {
+                        LivePitchGuideOverlay(
+                            accentColor = themeAccent,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .zIndex(3f)
+                                .padding(10.dp)
+                        )
+                    }
 
                     // Warm artwork-tinted frosted veil & top/bottom depth vignette for crisp lyrics contrast
                     if (lyricsReveal > 0.01f) {
