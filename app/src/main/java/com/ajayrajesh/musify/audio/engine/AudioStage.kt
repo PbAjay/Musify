@@ -125,7 +125,8 @@ class Biquad64 {
     fun setPeaking(sampleRate: Int, freqHz: Double, q: Double, gainDb: Double) {
         val sr = sampleRate.coerceAtLeast(ENGINE_MIN_SAMPLE_RATE).toDouble()
         val f = freqHz.coerceIn(20.0, sr * 0.45)
-        val a = 10.0.pow(gainDb.coerceIn(-24.0, 24.0) / 40.0)
+        val safeGainDb = if (gainDb.isFinite()) gainDb.coerceIn(-24.0, 24.0) else 0.0
+        val a = 10.0.pow(safeGainDb / 40.0)
         val w0 = 2.0 * PI * f / sr
         val alpha = sin(w0) / (2.0 * q.coerceIn(0.1, 20.0))
         val cosW0 = cos(w0)
@@ -140,7 +141,8 @@ class Biquad64 {
     fun setHighShelf(sampleRate: Int, freqHz: Double, gainDb: Double, slope: Double = 0.8) {
         val sr = sampleRate.coerceAtLeast(ENGINE_MIN_SAMPLE_RATE).toDouble()
         val f = freqHz.coerceIn(200.0, sr * 0.45)
-        val a = 10.0.pow(gainDb.coerceIn(-24.0, 24.0) / 40.0)
+        val safeGainDb = if (gainDb.isFinite()) gainDb.coerceIn(-24.0, 24.0) else 0.0
+        val a = 10.0.pow(safeGainDb / 40.0)
         val s = slope.coerceIn(0.1, 1.0) // slope > 1 makes the sqrt argument negative (NaN)
         val w0 = 2.0 * PI * f / sr
         val cosW0 = cos(w0)
@@ -156,16 +158,28 @@ class Biquad64 {
     }
 
     fun processL(x: Double): Double {
-        val y = b0 * x + z1L
-        z1L = flush(b1 * x - a1 * y + z2L)
-        z2L = flush(b2 * x - a2 * y)
+        val safeX = if (x.isFinite()) x else 0.0
+        val y = b0 * safeX + z1L
+        if (!y.isFinite()) {
+            z1L = 0.0
+            z2L = 0.0
+            return safeX
+        }
+        z1L = flush(b1 * safeX - a1 * y + z2L)
+        z2L = flush(b2 * safeX - a2 * y)
         return y
     }
 
     fun processR(x: Double): Double {
-        val y = b0 * x + z1R
-        z1R = flush(b1 * x - a1 * y + z2R)
-        z2R = flush(b2 * x - a2 * y)
+        val safeX = if (x.isFinite()) x else 0.0
+        val y = b0 * safeX + z1R
+        if (!y.isFinite()) {
+            z1R = 0.0
+            z2R = 0.0
+            return safeX
+        }
+        z1R = flush(b1 * safeX - a1 * y + z2R)
+        z2R = flush(b2 * safeX - a2 * y)
         return y
     }
 
@@ -178,5 +192,6 @@ class Biquad64 {
         z2R = 0.0
     }
 
-    private fun flush(v: Double): Double = if (abs(v) < DENORMAL_FLOOR) 0.0 else v
+    private fun flush(v: Double): Double =
+        if (!v.isFinite() || abs(v) < DENORMAL_FLOOR) 0.0 else v
 }
