@@ -214,6 +214,14 @@ data class UserSettings(
     val remoteNeuralApiToken: String = ""
 )
 
+data class CrossfadeUiState(
+    val isActive: Boolean = false,
+    val outgoingSong: Song? = null,
+    val incomingSong: Song? = null,
+    val progress: Float = 0f,
+    val durationMs: Long = 0L
+)
+
 data class PlayerUiState(
     val currentSong: Song? = null,
     val playingFromContext: String = "Musify",
@@ -227,7 +235,8 @@ data class PlayerUiState(
     val repeatMode: RepeatModeState = RepeatModeState.OFF,
     val currentCredits: TrackCredits? = null,
     val sleepTimerRemainingSec: Long? = null,
-    val sleepAfterCurrentTrack: Boolean = false
+    val sleepAfterCurrentTrack: Boolean = false,
+    val crossfade: CrossfadeUiState = CrossfadeUiState()
 )
 
 data class HomeSection(
