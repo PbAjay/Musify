@@ -186,7 +186,7 @@ class StreamClientHealthStore(
             val lines = file.readLines(Charsets.UTF_8)
             synchronized(lock) {
                 for (line in lines) {
-                    val parts = line.split('	')
+                    val parts = line.split('\t')
                     if (parts.size != 7 || parts[0] != FILE_VERSION_TAG) continue
                     val key = sanitizeKey(parts[1]) ?: continue
                     val sCount = parts[2].toIntOrNull()?.coerceIn(0, MAX_COUNTER) ?: continue
@@ -216,15 +216,14 @@ class StreamClientHealthStore(
             file.parentFile?.mkdirs()
             val payload = buildString {
                 for ((name, rec) in records) {
-                    append(FILE_VERSION_TAG).append('	')
-                    append(name).append('	')
-                    append(rec.successCount).append('	')
-                    append(rec.failureCount).append('	')
-                    append(rec.lastSuccessMs).append('	')
-                    append(rec.lastFailureMs).append('	')
+                    append(FILE_VERSION_TAG).append('\t')
+                    append(name).append('\t')
+                    append(rec.successCount).append('\t')
+                    append(rec.failureCount).append('\t')
+                    append(rec.lastSuccessMs).append('\t')
+                    append(rec.lastFailureMs).append('\t')
                     append(if (rec.lastOutcomeSuccess) '1' else '0')
-                    append('
-')
+                    append('\n')
                 }
             }
             val tmp = File(file.parentFile, "${file.name}.tmp")
