@@ -31,7 +31,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,6 +52,9 @@ import com.ajayrajesh.musify.ui.theme.MusifyMagenta
 import com.ajayrajesh.musify.ui.theme.MusifySurface
 import com.ajayrajesh.musify.ui.theme.MusifySurfaceElevated
 import com.ajayrajesh.musify.ui.theme.MusifyTextMuted
+import com.ajayrajesh.musify.insights.MusifyWrappedEngine
+import com.ajayrajesh.musify.insights.MusifyWrappedStoryOverlay
+import com.ajayrajesh.musify.insights.TimeMachineEngine
 import com.ajayrajesh.musify.viewmodel.MusifyViewModel
 
 @Composable
@@ -61,7 +66,11 @@ fun WrappedStatsScreen(
     val history by vm.history.collectAsStateWithLifecycle()
     val stats = remember(history) { vm.computeListeningStats() }
     val pastWeeks = remember(history) { vm.computePastWeeks() }
+    val wrappedSummary = remember(history) { MusifyWrappedEngine.buildWrapped(history, "Musify Wrapped") }
+    val timeMachineCapsules = remember(history) { TimeMachineEngine.buildMonthlyCapsules(history) }
+    var showStoryWrapped by remember { mutableStateOf(false) }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -85,6 +94,15 @@ fun WrappedStatsScreen(
                 fontWeight = FontWeight.ExtraBold,
                 modifier = Modifier.weight(1f)
             )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(MusifyAccent.copy(alpha = 0.28f))
+                    .clickable { showStoryWrapped = true }
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text("Play Story", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
         }
 
         LazyColumn(
@@ -277,6 +295,49 @@ fun WrappedStatsScreen(
                     }
                 }
             }
+
+            if (timeMachineCapsules.isNotEmpty()) {
+                item {
+                    Spacer(Modifier.height(10.dp))
+                    Text("Time Machine", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                }
+                itemsIndexed(timeMachineCapsules.take(12)) { _, cap ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MusifySurface)
+                            .clickable {
+                                cap.topSongs.firstOrNull()?.let { first ->
+                                    vm.playSong(first, cap.topSongs, contextLabel = "Time Machine • ${cap.displayTitle}")
+                                    onOpenPlayer()
+                                }
+                            }
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(cap.displayTitle, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text(
+                                text = "${cap.totalMinutes} min • ${cap.totalPlays} plays • Top: ${cap.topArtist}",
+                                color = MusifyTextMuted,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text("Play", color = MusifyEmerald, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
         }
+    }
+    if (showStoryWrapped) {
+        MusifyWrappedStoryOverlay(
+            summary = wrappedSummary,
+            accentColor = MusifyEmerald,
+            onDismiss = { showStoryWrapped = false }
+        )
+    }
     }
 }
