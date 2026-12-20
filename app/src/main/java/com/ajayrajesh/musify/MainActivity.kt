@@ -404,12 +404,15 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
                         1 -> SearchScreen(
                             vm = vm,
                             onOpenPlayer = { showNowPlaying = true },
-                            onOpenArtist = { artist -> vm.openArtistProfile(artist) }
+                            onOpenArtist = { artist -> vm.openArtistProfile(artist) },
+                            onOpenStats = { showListeningStats = true },
+                            onOpenSettings = { showMiniSettings = true }
                         )
                         2 -> LibraryScreen(
                             vm = vm,
                             onOpenPlayer = { showNowPlaying = true },
-                            onOpenStats = { showListeningStats = true }
+                            onOpenStats = { showListeningStats = true },
+                            onOpenSettings = { showMiniSettings = true }
                         )
                     }
                 }
