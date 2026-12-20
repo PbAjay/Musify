@@ -19,7 +19,6 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -93,17 +92,7 @@ class MusifyPlaybackService : MediaSessionService() {
             }
         }
 
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                /* minBufferMs = */ 20_000,
-                /* maxBufferMs = */ 60_000,
-                // 150 ms / 800 ms made playback start (and resume after an underrun) with almost
-                // no audio buffered, causing play -> stall -> play stutter on any network wobble.
-                /* bufferForPlaybackMs = */ 1_000,
-                /* bufferForPlaybackAfterRebufferMs = */ 3_000
-            )
-            .setPrioritizeTimeOverSizeThresholds(true)
-            .build()
+        val loadControl = MusifyAudioBurstLoadControl.create(hasVideo = false)
 
         val mediaSourceFactory = DefaultMediaSourceFactory(MusifyRoutingDataSourceFactory(this))
 
