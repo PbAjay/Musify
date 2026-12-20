@@ -1,4 +1,3 @@
-
 package com.ajayrajesh.musify.ui.screens
 
 import com.ajayrajesh.musify.ui.components.SpecularSheenOverlay
@@ -54,7 +53,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -108,17 +107,17 @@ fun SearchScreen(
     onOpenPlayer: () -> Unit,
     onOpenArtist: (String) -> Unit = {}
 ) {
-    val query by vm.searchQuery.collectAsState()
-    val results by vm.searchResults.collectAsState()
-    val isSearching by vm.isSearching.collectAsState()
-    val recentSearches by vm.recentSearches.collectAsState()
-    val likedSongs by vm.likedSongs.collectAsState()
-    val playlists by vm.playlists.collectAsState()
-    val tasteProfile by vm.tasteProfile.collectAsState()
-    val mixCoverMap by vm.mixCoverMap.collectAsState()
-    val searchArtistMix by vm.searchArtistMix.collectAsState()
-    val liveSearchSuggestions by vm.liveSearchSuggestions.collectAsState()
-    val instantLibraryMatches by vm.instantLibraryMatches.collectAsState()
+    val query by vm.searchQuery.collectAsStateWithLifecycle()
+    val results by vm.searchResults.collectAsStateWithLifecycle()
+    val isSearching by vm.isSearching.collectAsStateWithLifecycle()
+    val recentSearches by vm.recentSearches.collectAsStateWithLifecycle()
+    val likedSongs by vm.likedSongs.collectAsStateWithLifecycle()
+    val playlists by vm.playlists.collectAsStateWithLifecycle()
+    val tasteProfile by vm.tasteProfile.collectAsStateWithLifecycle()
+    val mixCoverMap by vm.mixCoverMap.collectAsStateWithLifecycle()
+    val searchArtistMix by vm.searchArtistMix.collectAsStateWithLifecycle()
+    val liveSearchSuggestions by vm.liveSearchSuggestions.collectAsStateWithLifecycle()
+    val instantLibraryMatches by vm.instantLibraryMatches.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
 
     var menuSong by remember { mutableStateOf<Song?>(null) }
