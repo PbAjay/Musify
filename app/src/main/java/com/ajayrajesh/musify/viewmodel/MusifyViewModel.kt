@@ -2101,6 +2101,21 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun launchVibeRadioMood(mood: com.ajayrajesh.musify.ai.VibeMoodPreset) {
+        viewModelScope.launch {
+            _snackbarMessage.value = "Starting Vibe Radio: ${mood.label}"
+            val found = runCatching {
+                ytRepo.searchMusicOnly(mood.searchSeedQuery, _settings.value.youtubeApiKey)
+            }.getOrDefault(emptyList())
+            val first = found.firstOrNull()
+            if (first == null) {
+                _snackbarMessage.value = "No tracks found for ${mood.label}"
+                return@launch
+            }
+            playSong(first, queueContext = found, contextLabel = "${mood.label} Radio")
+        }
+    }
+
     fun pinVerifiedStreamForTrack(trackId: String, videoId: String, label: String = "Verified Version") {
         verifiedStreamPins.pin(trackId, videoId, label)
         ytRepo.clearStreamUrlCache()
