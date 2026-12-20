@@ -3,6 +3,24 @@ package com.ajayrajesh.musify.ui.screens
 import com.ajayrajesh.musify.ui.components.SpecularSheenOverlay
 import com.ajayrajesh.musify.ui.components.depth3DSurface
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material.icons.rounded.AccountBalance
+import androidx.compose.material.icons.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.EmojiEmotions
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.NightsStay
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material.icons.rounded.SentimentDissatisfied
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.ajayrajesh.musify.ui.components.MusifyBrandHeader
+import com.ajayrajesh.musify.ui.theme.MusifyCardBorder
+import com.ajayrajesh.musify.ui.theme.MusifyVioletGlow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -84,13 +102,98 @@ import com.ajayrajesh.musify.ui.theme.MusifySurfaceElevated
 import com.ajayrajesh.musify.ui.theme.MusifyTextMuted
 import com.ajayrajesh.musify.viewmodel.MusifyViewModel
 
-private data class DiscoverHashtag(
-    val tag: String,
+private data class ExploreHeroSlide(
+    val title: String,
+    val subtitle: String,
+    val button: String,
+    val query: String,
+    val artUrl: String
+)
+
+private data class ExploreCategory(
+    val title: String,
+    val query: String,
+    val icon: ImageVector,
+    val artUrl: String?,
+    val start: Color,
+    val end: Color
+)
+
+private data class ExploreMood(
+    val label: String,
+    val query: String,
+    val icon: ImageVector,
+    val tint: Color,
+    val bg: Color
+)
+
+private data class FeaturedPlaylist(
+    val title: String,
     val query: String,
     val presetId: String,
+    val artUrl: String?,
     val colorTop: Color,
     val colorBottom: Color
 )
+
+@Composable
+private fun ExploreSectionHeader(title: String, action: String?, onAction: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(text = title, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp)
+        if (action != null) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .clickable { onAction() }
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(text = action, color = MusifyVioletGlow, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(4.dp))
+                Icon(Icons.Rounded.ArrowForward, contentDescription = null, tint = MusifyVioletGlow, modifier = Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExploreCategoryTile(cat: ExploreCategory, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier = modifier
+            .height(78.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Brush.linearGradient(listOf(cat.start, cat.end)))
+            .clickable(onClick = onClick)
+    ) {
+        if (!cat.artUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = cat.artUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = 0.5f,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Brush.horizontalGradient(listOf(cat.start.copy(alpha = 0.92f), Color.Transparent)))
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .padding(horizontal = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(cat.icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+            Text(cat.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
 
 private data class BrowseGenreTile(
     val title: String,
@@ -100,13 +203,17 @@ private data class BrowseGenreTile(
     val end: Color
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun SearchScreen(
     vm: MusifyViewModel,
     onOpenPlayer: () -> Unit,
-    onOpenArtist: (String) -> Unit = {}
+    onOpenArtist: (String) -> Unit = {},
+    onOpenStats: () -> Unit = {},
+    onOpenSettings: () -> Unit = {}
 ) {
+    val currentUser by vm.currentUser.collectAsStateWithLifecycle()
+    var showAllCategories by remember { mutableStateOf(false) }
     val query by vm.searchQuery.collectAsStateWithLifecycle()
     val results by vm.searchResults.collectAsStateWithLifecycle()
     val isSearching by vm.isSearching.collectAsStateWithLifecycle()
@@ -128,13 +235,35 @@ fun SearchScreen(
         vm.updateSearchQuery("")
     }
 
-    val discoverCards = listOf(
-        DiscoverHashtag("#mollywood", "Malayalam new movie hit songs 2026", "mal2026", Color(0xFF1E3A8A), Color(0xFF0F172A)),
-        DiscoverHashtag("#malayalam indie", "Malayalam indie band hit songs", "arjn", Color(0xFF4C1D95), Color(0xFF2E1065)),
-        DiscoverHashtag("#anirudh vibes", "Anirudh Ravichander hit songs", "anirudh", Color(0xFF581C87), Color(0xFF1E1B4B)),
-        DiscoverHashtag("#feel good", "Feel good Malayalam Tamil melody songs", "mal_melody", Color(0xFF9D174D), Color(0xFF4C0519)),
-        DiscoverHashtag("#swag mass", "Tamil Malayalam swag mass banger songs 2026", "swag", Color(0xFF9A3412), Color(0xFF431407)),
-        DiscoverHashtag("#night drive", "Late night drive chill synthwave music", "top2026", Color(0xFF312E81), Color(0xFF09090F))
+    val heroSlides = listOf(
+        ExploreHeroSlide("Trending\nNow", "The hottest tracks right now!", "Play Top Charts", "Top Songs Global 2026 official audio", MusifyMediaArtCatalog.heroBanners[0]),
+        ExploreHeroSlide("New\nReleases", "Fresh Malayalam & Tamil hits", "Play New Releases", "New Malayalam Tamil movie songs 2026", MusifyMediaArtCatalog.heroBanners[1]),
+        ExploreHeroSlide("Night\nDrive", "Late night vibes on repeat", "Play Night Drive", "Late night drive chill synthwave music", MusifyMediaArtCatalog.heroBanners[2])
+    )
+
+    val exploreCategories = listOf(
+        ExploreCategory("Hip-Hop", "Indian hip hop rap hit songs", Icons.Rounded.Headphones, MusifyMediaArtCatalog.browseGenreImages["Hip-Hop & Rap"], Color(0xFF5B21B6), Color(0xFF2E1065)),
+        ExploreCategory("Rock", "Rock hit songs playlist", Icons.Rounded.Bolt, MusifyMediaArtCatalog.exploreTileImages["Top Charts"], Color(0xFFB91C1C), Color(0xFF450A0A)),
+        ExploreCategory("EDM", "EDM electronic dance hits", Icons.Rounded.MusicNote, MusifyMediaArtCatalog.exploreTileImages["Trending"], Color(0xFF1D4ED8), Color(0xFF172554)),
+        ExploreCategory("Pop", "Pop hit songs 2026", Icons.Rounded.Star, MusifyMediaArtCatalog.browseGenreImages["Charts"], Color(0xFFC026D3), Color(0xFF581C87)),
+        ExploreCategory("Lo-Fi", "Chill lofi study beats music", Icons.Rounded.Radio, MusifyMediaArtCatalog.browseGenreImages["Chill & Lo-Fi"], Color(0xFFC2410C), Color(0xFF431407)),
+        ExploreCategory("Classical", "Classical instrumental music", Icons.Rounded.AccountBalance, MusifyMediaArtCatalog.exploreTileImages["Chill"], Color(0xFF0F766E), Color(0xFF042F2E))
+    )
+
+    val exploreMoods = listOf(
+        ExploreMood("Trending", "Top Songs Global 2026 official audio", Icons.Rounded.LocalFireDepartment, Color(0xFFFF4D5E), Color(0xFF4A1020)),
+        ExploreMood("Happy", "Feel good happy songs", Icons.Rounded.EmojiEmotions, Color(0xFFFACC15), Color(0xFF4A3A07)),
+        ExploreMood("Sad", "Sad emotional songs", Icons.Rounded.SentimentDissatisfied, Color(0xFF60A5FA), Color(0xFF14284F)),
+        ExploreMood("Chill", "Chill lofi study beats music", Icons.Rounded.NightsStay, Color(0xFFC084FC), Color(0xFF2E1A55)),
+        ExploreMood("Focus", "Deep focus instrumental music", Icons.Rounded.Bolt, Color(0xFF34D399), Color(0xFF0C3B2E)),
+        ExploreMood("Romance", "Romantic melody love songs", Icons.Rounded.Favorite, Color(0xFFF472B6), Color(0xFF4A1238))
+    )
+
+    val featuredPlaylists = listOf(
+        FeaturedPlaylist("Chill Vibes", "Chill lofi study beats music", "lofi", MusifyMediaArtCatalog.exploreTileImages["Chill"], Color(0xFFEA580C), Color(0xFF4C1D95)),
+        FeaturedPlaylist("Dark Hours", "Dark moody trap songs", "gym_phonk", MusifyMediaArtCatalog.browseGenreImages["Workout Phonk"], Color(0xFF312E81), Color(0xFF09090F)),
+        FeaturedPlaylist("Night Drive", "Late night drive chill synthwave music", "top2026", MusifyMediaArtCatalog.discoverHashtagImages["#night drive"], Color(0xFF9D174D), Color(0xFF1E1B4B)),
+        FeaturedPlaylist("Anime Vibes", "Anime openings and soundtrack hits", "anime", MusifyMediaArtCatalog.exploreTileImages["Mood"], Color(0xFF7C3AED), Color(0xFF1E1B4B))
     )
 
     val browseCategories = listOf(
@@ -151,6 +280,17 @@ fun SearchScreen(
         BrowseGenreTile("Workout Phonk", "Gym workout phonk bass music", "gym_phonk", Color(0xFFB91C1C), Color(0xFF1F2937)),
         BrowseGenreTile("Melodies", "Malayalam Tamil romantic melody hits", "mal_melody", Color(0xFF7E22CE), Color(0xFF4C1D95))
     )
+
+    val allCategoryTiles = browseCategories.map { t ->
+        ExploreCategory(
+            title = t.title,
+            query = t.query,
+            icon = Icons.Rounded.GraphicEq,
+            artUrl = mixCoverMap[t.presetId]?.takeIf { it.isNotBlank() } ?: MusifyMediaArtCatalog.browseGenreImages[t.title],
+            start = t.start,
+            end = t.end
+        )
+    }
 
     val liveRecommendations = remember(query, recentSearches, tasteProfile) {
         val trimmed = query.trim()
@@ -185,21 +325,36 @@ fun SearchScreen(
             .statusBarsPadding()
             .padding(horizontal = 16.dp)
     ) {
-        Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = "Explore",
-            color = Color.White,
-            fontSize = 26.sp,
-            fontWeight = FontWeight.Black
-        )
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(4.dp))
+        if (query.isBlank()) {
+            MusifyBrandHeader(
+                avatarUri = currentUser?.avatarUri.orEmpty(),
+                onBellClick = onOpenStats,
+                onAvatarClick = onOpenSettings
+            )
+            Text(
+                text = "Explore",
+                color = Color.White,
+                fontSize = 34.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = (-0.5).sp
+            )
+            Text(
+                text = "Discover music, find your vibe ♫",
+                color = Color.White.copy(alpha = 0.78f),
+                fontSize = 15.sp
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+        } else {
+            Spacer(modifier = Modifier.height(8.dp))
+        }
 
         OutlinedTextField(
             value = query,
             onValueChange = { vm.updateSearchQuery(it) },
             placeholder = {
                 Text(
-                    "Search songs, artists, mixes or music links...",
+                    "Search songs, artists, albums...",
                     color = MusifyTextMuted,
                     fontWeight = FontWeight.Medium,
                     fontSize = 14.sp
@@ -221,12 +376,12 @@ fun SearchScreen(
                 }
             },
             singleLine = true,
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(50),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = MusifySurfaceElevated,
                 unfocusedContainerColor = MusifySurface,
                 focusedBorderColor = MusifyEmerald,
-                unfocusedBorderColor = Color.White.copy(alpha = 0.10f),
+                unfocusedBorderColor = MusifyAccent.copy(alpha = 0.55f),
                 focusedTextColor = Color.White,
                 unfocusedTextColor = Color.White,
                 cursorColor = MusifyEmerald
@@ -521,62 +676,90 @@ fun SearchScreen(
                     }
 
                     item {
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            "Discover something new",
-                            color = Color.White,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 18.sp
-                        )
-                    }
-                    item {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(discoverCards) { card ->
-                                val artUrl = mixCoverMap[card.presetId]?.takeIf { it.isNotBlank() } ?: MusifyMediaArtCatalog.discoverHashtagImages[card.tag]
+                        val heroPager = rememberPagerState(pageCount = { heroSlides.size })
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            HorizontalPager(
+                                state = heroPager,
+                                pageSpacing = 12.dp,
+                                modifier = Modifier.fillMaxWidth()
+                            ) { page ->
+                                val slide = heroSlides[page]
                                 Box(
                                     modifier = Modifier
-                                        .width(128.dp)
-                                        .height(192.dp)
-                                        .depth3DSurface(
-                                            shape = RoundedCornerShape(16.dp),
-                                            elevation = 8.dp,
-                                            rimColor = Color.White.copy(alpha = 0.18f)
-                                        )
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(Brush.verticalGradient(listOf(card.colorTop, card.colorBottom)))
-                                        .clickable {
-                                            focusManager.clearFocus()
-                                            vm.executeSearch(card.query)
-                                        }
+                                        .fillMaxWidth()
+                                        .height(168.dp)
+                                        .clip(RoundedCornerShape(22.dp))
+                                        .border(1.dp, MusifyCardBorder, RoundedCornerShape(22.dp))
+                                        .background(Brush.horizontalGradient(listOf(Color(0xFF2A0F55), Color(0xFF12082A))))
                                 ) {
-                                    if (!artUrl.isNullOrBlank()) {
-                                        AsyncImage(
-                                            model = artUrl,
-                                            contentDescription = card.tag,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    }
+                                    AsyncImage(
+                                        model = slide.artUrl,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .background(
-                                                Brush.verticalGradient(
-                                                    listOf(
-                                                        Color.Black.copy(alpha = 0.12f),
-                                                        Color.Black.copy(alpha = 0.78f)
-                                                    )
+                                                Brush.horizontalGradient(
+                                                    listOf(Color(0xF2120726), Color(0x99120726), Color.Transparent)
                                                 )
                                             )
                                     )
-                                    Text(
-                                        text = card.tag,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 13.sp,
+                                    Column(
                                         modifier = Modifier
-                                            .align(Alignment.BottomStart)
-                                            .padding(10.dp)
+                                            .align(Alignment.CenterStart)
+                                            .padding(horizontal = 20.dp)
+                                            .fillMaxWidth(0.62f)
+                                    ) {
+                                        Text(
+                                            text = slide.title,
+                                            color = Color.White,
+                                            fontSize = 27.sp,
+                                            lineHeight = 30.sp,
+                                            fontWeight = FontWeight.Black
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = slide.subtitle,
+                                            color = Color.White.copy(alpha = 0.85f),
+                                            fontSize = 13.sp,
+                                            lineHeight = 17.sp
+                                        )
+                                        Spacer(Modifier.height(12.dp))
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(MusifyAccent)
+                                                .clickable {
+                                                    focusManager.clearFocus()
+                                                    vm.executeSearch(slide.query)
+                                                }
+                                                .padding(horizontal = 16.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(slide.button, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(end = 18.dp, bottom = 14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                repeat(heroSlides.size) { idx ->
+                                    val active = heroPager.currentPage == idx
+                                    Box(
+                                        modifier = Modifier
+                                            .height(7.dp)
+                                            .width(if (active) 22.dp else 7.dp)
+                                            .clip(CircleShape)
+                                            .background(if (active) MusifyAccent else Color.White.copy(alpha = 0.35f))
                                     )
                                 }
                             }
@@ -584,80 +767,105 @@ fun SearchScreen(
                     }
 
                     item {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            "Browse all",
-                            color = Color.White,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 18.sp
+                        ExploreSectionHeader(
+                            title = "Browse Categories",
+                            action = if (showAllCategories) "Show Less" else "See All",
+                            onAction = { showAllCategories = !showAllCategories }
                         )
                     }
-
-                    items(browseCategories.chunked(2)) { pair ->
+                    items((if (showAllCategories) allCategoryTiles else exploreCategories).chunked(2)) { pair ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             pair.forEach { cat ->
-                                val artUrl = mixCoverMap[cat.presetId]?.takeIf { it.isNotBlank() } ?: MusifyMediaArtCatalog.browseGenreImages[cat.title]
-                                Box(
+                                ExploreCategoryTile(
+                                    cat = cat,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        vm.executeSearch(cat.query)
+                                    }
+                                )
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+
+                    item {
+                        ExploreSectionHeader(title = "Mood & Vibe", action = null, onAction = {})
+                    }
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            exploreMoods.forEach { mood ->
+                                Column(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(94.dp)
-                                        .depth3DSurface(
-                                            shape = RoundedCornerShape(14.dp),
-                                            elevation = 7.dp,
-                                            rimColor = Color.White.copy(alpha = 0.18f)
-                                        )
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(Brush.linearGradient(listOf(cat.start, cat.end)))
+                                        .clip(RoundedCornerShape(12.dp))
                                         .clickable {
                                             focusManager.clearFocus()
-                                            vm.executeSearch(cat.query)
+                                            vm.executeSearch(mood.query)
+                                        },
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(52.dp)
+                                            .clip(CircleShape)
+                                            .background(mood.bg)
+                                            .border(1.dp, mood.tint.copy(alpha = 0.55f), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(mood.icon, contentDescription = mood.label, tint = mood.tint, modifier = Modifier.size(26.dp))
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(mood.label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+
+                    item {
+                        ExploreSectionHeader(title = "Featured Playlists", action = null, onAction = {})
+                    }
+                    item {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(featuredPlaylists) { pl ->
+                                val artUrl = mixCoverMap[pl.presetId]?.takeIf { it.isNotBlank() } ?: pl.artUrl
+                                Column(
+                                    modifier = Modifier
+                                        .width(132.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            focusManager.clearFocus()
+                                            vm.executeSearch(pl.query)
                                         }
                                 ) {
-                                    Text(
-                                        text = cat.title,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 15.sp,
-                                        lineHeight = 18.sp,
+                                    Box(
                                         modifier = Modifier
-                                            .align(Alignment.TopStart)
-                                            .padding(12.dp)
-                                            .fillMaxWidth(0.66f)
-                                    )
-
-                                    if (!artUrl.isNullOrBlank()) {
-                                        AsyncImage(
-                                            model = artUrl,
-                                            contentDescription = cat.title,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .size(60.dp)
-                                                .align(Alignment.BottomEnd)
-                                                .offset(x = 8.dp, y = 6.dp)
-                                                .rotate(22f)
-                                                .clip(RoundedCornerShape(6.dp))
-                                        )
-                                    } else {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(54.dp)
-                                                .align(Alignment.BottomEnd)
-                                                .offset(x = 6.dp, y = 6.dp)
-                                                .rotate(22f)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(Color.Black.copy(alpha = 0.25f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.GraphicEq,
-                                                contentDescription = null,
-                                                tint = Color.White.copy(alpha = 0.8f),
-                                                modifier = Modifier.size(26.dp)
+                                            .fillMaxWidth()
+                                            .height(92.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(Brush.verticalGradient(listOf(pl.colorTop, pl.colorBottom)))
+                                    ) {
+                                        if (!artUrl.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = artUrl,
+                                                contentDescription = pl.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
                                             )
                                         }
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(pl.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = MusifyTextMuted, modifier = Modifier.size(14.dp))
+                                        Spacer(Modifier.width(2.dp))
+                                        Text("Playlist", color = MusifyTextMuted, fontSize = 12.sp)
                                     }
                                 }
                             }
