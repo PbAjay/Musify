@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -623,9 +624,9 @@ fun LibraryScreen(
                                     Text("Create\nPlaylist", color = Color.White, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
                                 }
                             }
-                            val visiblePlaylists = remember(playlists, playlistFolders, selectedFolderId) {
-                                val fid = selectedFolderId ?: return@remember playlists
-                                val folder = playlistFolders.firstOrNull { it.id == fid } ?: return@remember playlists
+                            val visiblePlaylists = run {
+                                val fid = selectedFolderId ?: return@run playlists
+                                val folder = playlistFolders.firstOrNull { it.id == fid } ?: return@run playlists
                                 playlists.filter { it.id in folder.playlistIds }
                             }
                             items(visiblePlaylists) { pl ->
