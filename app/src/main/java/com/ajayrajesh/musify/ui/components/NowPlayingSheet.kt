@@ -43,7 +43,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -218,6 +217,18 @@ fun NowPlayingSheet(
         modifier = Modifier
             .fillMaxSize()
             .background(MusifyBackground)
+            .pointerInput(Unit) {
+                // Consume all unconsumed touches/drags on the Now Playing backdrop so taps
+                // on the animated background never fall through to Home/Library underneath.
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        event.changes.forEach { change ->
+                            if (!change.isConsumed) change.consume()
+                        }
+                    }
+                }
+            }
     ) {
         // Full-bleed smooth non-repeating obsidian-violet silk aurora background
         ObsidianAuroraCanvas(
@@ -1037,11 +1048,12 @@ fun NowPlayingSheet(
 }
 
 /**
- * Non-repeating Obsidian-Violet Silk Aurora Background.
+ * Seamless, Non-Repeating Obsidian-Violet Atmospheric Mesh Glow.
  *
- * Uses quasi-periodic irrational angular frequencies (1, phi, sqrt(2), sqrt(3), pi/3, e/2)
- * driven by a continuous monotonic clock so the aurora ribbons and nebula clouds NEVER visibly
- * loop, snap, or repeat. Pre-allocates paths once for zero per-frame garbage collection.
+ * Renders 6 overlapping, ultra-soft multi-stop radial plumes with zero hard borders, zero
+ * polygon edges, and zero separation bands. Driven by a continuous monotonic clock with
+ * mutually irrational frequency ratios so the ambient lighting drifts organically forever
+ * without looping or snapping.
  */
 @Composable
 private fun ObsidianAuroraCanvas(
@@ -1052,173 +1064,141 @@ private fun ObsidianAuroraCanvas(
     seedOffset: Float,
     modifier: Modifier = Modifier
 ) {
-    val ribbonPaths = remember { Array(4) { Path() } }
-
-    // Harmonize Musify's obsidian-violet palette gently with the song's artwork accent
-    val primaryViolet = remember(themeAccent) { lerp(MusifyAccent, themeAccent, 0.24f) }
+    // Harmonize Musify's obsidian-violet identity gently with the current track's artwork accent
+    val primaryViolet = remember(themeAccent) { lerp(MusifyAccent, themeAccent, 0.26f) }
     val glowViolet = remember(themeAccent) { lerp(MusifyVioletGlow, themeAccent, 0.22f) }
-    val silkMagenta = remember(themeAccent) { lerp(MusifyMagenta, themeAccent, 0.18f) }
-    val deepNebula = remember(themeAccent) { lerp(MusifyVioletDeep, themeAccent, 0.20f) }
+    val orchidMagenta = remember(themeAccent) { lerp(MusifyMagenta, themeAccent, 0.16f) }
+    val deepIndigo = remember(themeAccent) { lerp(MusifyVioletDeep, themeAccent, 0.24f) }
+    val artMist = remember(themeAccent) { lerp(themeAccent, MusifyVioletGlow, 0.42f) }
 
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
         if (w <= 1f || h <= 1f) return@Canvas
 
-        // Deep obsidian vertical base
+        // Smooth seamless obsidian base
         drawRect(
             brush = Brush.verticalGradient(
                 colorStops = arrayOf(
-                    0.00f to Color(0xFF0A0614),
-                    0.42f to Color(0xFF07050F),
-                    0.78f to Color(0xFF06040D),
+                    0.00f to Color(0xFF0A0615),
+                    0.45f to Color(0xFF070510),
+                    0.80f to Color(0xFF06040D),
                     1.00f to Color(0xFF040308)
                 )
             )
         )
 
         val t = flowTimeSec
-        val breath = 1f + bassPulse * 0.18f + energyPulse * 0.10f
+        val breath = 1f + bassPulse * 0.16f + energyPulse * 0.09f
+        val radBreath = 1f + bassPulse * 0.07f + energyPulse * 0.04f
 
-        // 1. Three slow, non-repeating drifting nebula clouds (irrational frequency ratios)
-        val orb1X = w * (0.18f + 0.24f * sin(t * 0.131 + seedOffset).toFloat() + 0.10f * cos(t * 0.212).toFloat())
-        val orb1Y = h * (0.28f + 0.16f * cos(t * 0.185 + 1.1).toFloat() + 0.07f * sin(t * 0.089).toFloat())
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    primaryViolet.copy(alpha = (0.30f * breath).coerceAtMost(0.46f)),
-                    deepNebula.copy(alpha = 0.14f),
-                    Color.Transparent
-                ),
-                center = Offset(orb1X, orb1Y),
-                radius = w * 0.92f
-            ),
-            radius = w * 0.92f,
-            center = Offset(orb1X, orb1Y)
-        )
-
-        val orb2X = w * (0.86f + 0.20f * cos(t * 0.163 + 2.3 + seedOffset).toFloat() + 0.09f * sin(t * 0.271).toFloat())
-        val orb2Y = h * (0.44f + 0.18f * sin(t * 0.141 + 0.7).toFloat() + 0.06f * cos(t * 0.229).toFloat())
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    silkMagenta.copy(alpha = (0.24f * breath).coerceAtMost(0.38f)),
-                    primaryViolet.copy(alpha = 0.11f),
-                    Color.Transparent
-                ),
-                center = Offset(orb2X, orb2Y),
-                radius = w * 0.86f
-            ),
-            radius = w * 0.86f,
-            center = Offset(orb2X, orb2Y)
-        )
-
-        val orb3X = w * (0.48f + 0.28f * sin(t * 0.107 + 4.1).toFloat() + 0.11f * cos(t * 0.173 + seedOffset).toFloat())
-        val orb3Y = h * (0.12f + 0.10f * sin(t * 0.197 + 1.7).toFloat())
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    glowViolet.copy(alpha = (0.20f * breath).coerceAtMost(0.32f)),
-                    Color.Transparent
-                ),
-                center = Offset(orb3X, orb3Y),
-                radius = w * 0.75f
-            ),
-            radius = w * 0.75f,
-            center = Offset(orb3X, orb3Y)
-        )
-
-        // 2. Four flowing diagonal violet/magenta silk aurora ribbons (non-repeating quasi-periodic curves)
-        val ribbonConfigs = arrayOf(
-            // baseYFrac, slopeFrac, freqA, freqB, ampFrac, thickFrac, alphaBase
-            floatArrayOf(0.24f, 0.26f, 0.191f, 0.309f, 0.095f, 0.15f, 0.26f),
-            floatArrayOf(0.46f, -0.22f, 0.149f, 0.241f, 0.110f, 0.18f, 0.24f),
-            floatArrayOf(0.34f, 0.30f, 0.223f, 0.361f, 0.080f, 0.11f, 0.22f),
-            floatArrayOf(0.58f, -0.18f, 0.173f, 0.279f, 0.090f, 0.14f, 0.18f)
-        )
-        val ribbonColors = arrayOf(primaryViolet, silkMagenta, glowViolet, deepNebula)
-
-        val segments = 24
-        for (r in 0 until 4) {
-            val cfg = ribbonConfigs[r]
-            val p = ribbonPaths[r]
-            p.rewind()
-
-            val baseY = h * cfg[0]
-            val slope = h * cfg[1]
-            val fA = cfg[2].toDouble()
-            val fB = cfg[3].toDouble()
-            val amp = h * cfg[4] * (0.88f + bassPulse * 0.24f)
-            val halfThick = h * cfg[5] * (0.85f + energyPulse * 0.25f)
-            val phase = seedOffset * (1.0 + r * 0.37) + r * 1.91
-
-            // Upper ribbon contour (left -> right)
-            for (i in 0..segments) {
-                val u = i.toFloat() / segments.toFloat()
-                val x = -w * 0.12f + w * 1.24f * u
-                val wave = sin(u * 4.2 + t * fA + phase).toFloat() * 0.62f +
-                    cos(u * 7.1 - t * fB + phase * 1.3).toFloat() * 0.38f
-                val driftY = sin(t * (fA * 0.618) + r * 2.1).toFloat() * h * 0.055f
-                val yCenter = baseY + (u - 0.5f) * slope + wave * amp + driftY
-                val localThick = halfThick * (0.45f + 0.55f * sin(u * 3.14159f).coerceAtLeast(0f)) *
-                    (0.82f + 0.18f * cos(u * 5.3 + t * fB).toFloat())
-                val yTop = yCenter - localThick
-                if (i == 0) p.moveTo(x, yTop) else p.lineTo(x, yTop)
-            }
-            // Lower ribbon contour (right -> left)
-            for (i in segments downTo 0) {
-                val u = i.toFloat() / segments.toFloat()
-                val x = -w * 0.12f + w * 1.24f * u
-                val wave = sin(u * 4.2 + t * fA + phase).toFloat() * 0.62f +
-                    cos(u * 7.1 - t * fB + phase * 1.3).toFloat() * 0.38f
-                val driftY = sin(t * (fA * 0.618) + r * 2.1).toFloat() * h * 0.055f
-                val yCenter = baseY + (u - 0.5f) * slope + wave * amp + driftY
-                val localThick = halfThick * (0.45f + 0.55f * sin(u * 3.14159f).coerceAtLeast(0f)) *
-                    (0.82f + 0.18f * sin(u * 4.7 - t * fA).toFloat())
-                p.lineTo(x, yCenter + localThick)
-            }
-            p.close()
-
-            val alpha = (cfg[6] * breath).coerceIn(0.08f, 0.38f)
-            val c = ribbonColors[r]
-            drawPath(
-                path = p,
-                brush = Brush.horizontalGradient(
+        fun drawSoftPlume(
+            cx: Float,
+            cy: Float,
+            radius: Float,
+            coreColor: Color,
+            midColor: Color,
+            peakAlpha: Float
+        ) {
+            val a = peakAlpha.coerceIn(0f, 0.50f)
+            drawCircle(
+                brush = Brush.radialGradient(
                     colorStops = arrayOf(
-                        0.00f to Color.Transparent,
-                        0.18f to c.copy(alpha = alpha),
-                        0.50f to glowViolet.copy(alpha = alpha * 0.72f),
-                        0.82f to c.copy(alpha = alpha),
+                        0.00f to coreColor.copy(alpha = a),
+                        0.28f to coreColor.copy(alpha = a * 0.72f),
+                        0.56f to midColor.copy(alpha = a * 0.34f),
+                        0.82f to midColor.copy(alpha = a * 0.10f),
                         1.00f to Color.Transparent
-                    )
-                )
-            )
-            // Fine luminous silk edge highlight along the center-edge of the ribbon
-            if (r < 2) {
-                drawPath(
-                    path = p,
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            glowViolet.copy(alpha = (alpha * 0.65f).coerceAtMost(0.24f)),
-                            silkMagenta.copy(alpha = (alpha * 0.55f).coerceAtMost(0.22f)),
-                            Color.Transparent
-                        )
                     ),
-                    style = Stroke(width = 1.6.dp.toPx())
-                )
-            }
+                    center = Offset(cx, cy),
+                    radius = radius
+                ),
+                radius = radius,
+                center = Offset(cx, cy)
+            )
         }
 
-        // Subtle bottom obsidian grounding scrim so controls & text stay ultra-legible
+        // Plume 1: Large electric-violet mist gliding smoothly across upper-left to center
+        val p1x = w * (0.24f + 0.28f * sin(t * 0.097 + seedOffset).toFloat() + 0.12f * cos(t * 0.157 + 0.6).toFloat())
+        val p1y = h * (0.22f + 0.16f * cos(t * 0.123 + 1.1).toFloat() + 0.07f * sin(t * 0.073).toFloat())
+        drawSoftPlume(
+            cx = p1x,
+            cy = p1y,
+            radius = w * 1.15f * radBreath,
+            coreColor = primaryViolet,
+            midColor = deepIndigo,
+            peakAlpha = 0.34f * breath
+        )
+
+        // Plume 2: Soft neon orchid-magenta haze drifting across right & mid-upper field
+        val p2x = w * (0.80f + 0.24f * cos(t * 0.113 + 2.3 + seedOffset).toFloat() + 0.10f * sin(t * 0.183).toFloat())
+        val p2y = h * (0.38f + 0.18f * sin(t * 0.101 + 0.9).toFloat() + 0.06f * cos(t * 0.167).toFloat())
+        drawSoftPlume(
+            cx = p2x,
+            cy = p2y,
+            radius = w * 1.05f * radBreath,
+            coreColor = orchidMagenta,
+            midColor = primaryViolet,
+            peakAlpha = 0.26f * breath
+        )
+
+        // Plume 3: Track-artwork tinted center-aura weaving softly behind the album cover
+        val p3x = w * (0.50f + 0.20f * sin(t * 0.083 + 3.7 + seedOffset).toFloat() + 0.09f * cos(t * 0.134).toFloat())
+        val p3y = h * (0.34f + 0.12f * cos(t * 0.109 + 2.1).toFloat() + 0.05f * sin(t * 0.179).toFloat())
+        drawSoftPlume(
+            cx = p3x,
+            cy = p3y,
+            radius = w * 0.96f * radBreath,
+            coreColor = artMist,
+            midColor = primaryViolet,
+            peakAlpha = 0.24f * breath
+        )
+
+        // Plume 4: Deep indigo-violet atmospheric swell in the mid-left background
+        val p4x = w * (0.14f + 0.22f * cos(t * 0.071 + 4.4).toFloat() + 0.10f * sin(t * 0.115 + seedOffset).toFloat())
+        val p4y = h * (0.52f + 0.14f * sin(t * 0.089 + 1.8).toFloat())
+        drawSoftPlume(
+            cx = p4x,
+            cy = p4y,
+            radius = w * 1.12f * radBreath,
+            coreColor = deepIndigo,
+            midColor = primaryViolet,
+            peakAlpha = 0.30f * breath
+        )
+
+        // Plume 5: Soft luminous violet crown mist near the top bar
+        val p5x = w * (0.52f + 0.30f * cos(t * 0.127 + 1.4).toFloat() + 0.08f * sin(t * 0.205 + seedOffset).toFloat())
+        val p5y = h * (0.09f + 0.09f * sin(t * 0.149 + 2.7).toFloat())
+        drawSoftPlume(
+            cx = p5x,
+            cy = p5y,
+            radius = w * 0.88f * radBreath,
+            coreColor = glowViolet,
+            midColor = primaryViolet,
+            peakAlpha = 0.22f * breath
+        )
+
+        // Plume 6: Gentle ambient undertow beneath the artwork, seamlessly fading into obsidian
+        val p6x = w * (0.62f + 0.24f * sin(t * 0.067 + 5.2).toFloat() + 0.09f * cos(t * 0.109 + seedOffset).toFloat())
+        val p6y = h * (0.62f + 0.10f * cos(t * 0.083 + 0.5).toFloat())
+        drawSoftPlume(
+            cx = p6x,
+            cy = p6y,
+            radius = w * 0.94f * radBreath,
+            coreColor = primaryViolet,
+            midColor = deepIndigo,
+            peakAlpha = 0.16f * breath
+        )
+
+        // Smooth vertical obsidian grounding vignette so title, seekbar & controls stay ultra-crisp
         drawRect(
             brush = Brush.verticalGradient(
                 colorStops = arrayOf(
-                    0.00f to Color.Black.copy(alpha = 0.22f),
+                    0.00f to Color.Black.copy(alpha = 0.18f),
                     0.22f to Color.Transparent,
-                    0.62f to Color.Black.copy(alpha = 0.18f),
-                    0.85f to Color(0xFF06040C).copy(alpha = 0.78f),
-                    1.00f to Color(0xFF05030A).copy(alpha = 0.94f)
+                    0.58f to Color.Black.copy(alpha = 0.14f),
+                    0.82f to Color(0xFF06040D).copy(alpha = 0.78f),
+                    1.00f to Color(0xFF05030A).copy(alpha = 0.95f)
                 )
             )
         )
