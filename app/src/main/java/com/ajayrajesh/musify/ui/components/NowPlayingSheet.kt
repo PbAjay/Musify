@@ -593,7 +593,7 @@ fun NowPlayingSheet(
                             AudiophileMinimalDeck(
                                 artworkUrl = activeCoverUrl,
                                 title = track.title,
-                                codecLabel = state.currentCredits.audioCodec,
+                                codecLabel = state.currentCredits?.audioCodec.orEmpty(),
                                 accentColor = themeAccent,
                                 secondaryAccent = activeCoverPalette.secondary,
                                 isPlaying = isActivelyPlaying
@@ -2147,6 +2147,9 @@ private fun CardSyncedLyricsLayer(
                     fontSize = fontSizeSp.sp,
                     fontWeight = if (focus > 0.48f) FontWeight.ExtraBold else FontWeight.Medium,
                     textAlign = TextAlign.Center,
+                    style = androidx.compose.ui.text.TextStyle(
+                        textDirection = BidiTextGuard.textDirectionFor(lines[i])
+                    ),
                     lineHeight = (fontSizeSp + 6f).sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
