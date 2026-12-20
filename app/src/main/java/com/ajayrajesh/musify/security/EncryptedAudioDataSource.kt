@@ -9,6 +9,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -307,13 +308,18 @@ Long {
                         }
                     }
                 }
+                val isGoogleVideo = urlStr.contains("googlevideo.com", ignoreCase = true)
                 val httpFactory = DefaultHttpDataSource.Factory()
                     .setUserAgent(ua)
                     .setDefaultRequestProperties(headers)
                     .setAllowCrossProtocolRedirects(true)
-                    .setConnectTimeoutMs(12_000)
-                    .setReadTimeoutMs(18_000)
-                val ds = DefaultDataSource.Factory(appContext, httpFactory).createDataSource()
+                    .setConnectTimeoutMs(if (isGoogleVideo) 7_000 else 12_000)
+                    .setReadTimeoutMs(if (isGoogleVideo) 8_000 else 18_000)
+                val ds: DataSource = if (isGoogleVideo && (uri.scheme.equals("https", ignoreCase = true) || uri.scheme.equals("http", ignoreCase = true))) {
+                    ChunkedYouTubeDataSource(httpFactory.createDataSource())
+                } else {
+                    DefaultDataSource.Factory(appContext, httpFactory).createDataSource()
+                }
                 transferListeners.forEach { ds.addTransferListener(it) }
                 ds
             }
@@ -334,6 +340,169 @@ Int, length: Int): Int {
         override fun close() {
             active?.close()
             active = null
+        }
+    }
+
+
+    /**
+     * Fetches unbounded `googlevideo.com` progressive streams in 512 KB HTTP Range chunks.
+     *
+     * YouTube's CDN throttles or drops unbounded full-file GETs on ~10% of tracks (especially
+     * SABR / range-gated audio), causing 5-15s 0:00 stalls even when a small header probe passed.
+     * Reading in 512 KB range chunks matches mobile player behavior, keeps throughput high, and
+     * preserves full seeking via `Content-Range` total length parsing.
+     */
+    private class ChunkedYouTubeDataSource(
+        private val inner: DefaultHttpDataSource
+    ) : DataSource {
+
+        private var baseSpec: DataSpec? = null
+        private var chunkedMode: Boolean = false
+        private var currentPos: Long = 0L
+        private var totalContentLength: Long = C.LENGTH_UNSET.toLong()
+        private var chunkRemaining: Long = 0L
+        private var chunkBytesRead: Long = 0L
+        private var reachedEof: Boolean = false
+
+        override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {
+            inner.addTransferListener(transferListener)
+        }
+
+        override fun open(dataSpec: DataSpec): Long {
+            close()
+            baseSpec = dataSpec
+            currentPos = dataSpec.position
+            totalContentLength = C.LENGTH_UNSET.toLong()
+            chunkRemaining = 0L
+            chunkBytesRead = 0L
+            reachedEof = false
+
+            // If ExoPlayer requested a bounded sub-range (e.g. WebM Cues / MP4 moov), pass through.
+            if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+                chunkedMode = false
+                return inner.open(dataSpec)
+            }
+
+            chunkedMode = true
+            val firstOpened = openNextChunk(isInitial = true)
+            if (!firstOpened) {
+                reachedEof = true
+                return 0L
+            }
+            return if (totalContentLength != C.LENGTH_UNSET.toLong() && totalContentLength >= currentPos) {
+                totalContentLength - currentPos
+            } else {
+                C.LENGTH_UNSET.toLong()
+            }
+        }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            if (length == 0) return 0
+            if (!chunkedMode) return inner.read(buffer, offset, length)
+            if (reachedEof) return C.RESULT_END_OF_INPUT
+
+            while (true) {
+                if (chunkRemaining == 0L) {
+                    if (totalContentLength != C.LENGTH_UNSET.toLong() && currentPos >= totalContentLength) {
+                        reachedEof = true
+                        return C.RESULT_END_OF_INPUT
+                    }
+                    if (!openNextChunk(isInitial = false)) {
+                        reachedEof = true
+                        return C.RESULT_END_OF_INPUT
+                    }
+                }
+
+                val toRead = if (chunkRemaining != Long.MAX_VALUE) {
+                    minOf(length.toLong(), chunkRemaining).toInt()
+                } else {
+                    length
+                }
+                val read = inner.read(buffer, offset, toRead)
+                if (read == C.RESULT_END_OF_INPUT) {
+                    val hadData = chunkBytesRead > 0L
+                    val hitKnownEnd = totalContentLength != C.LENGTH_UNSET.toLong() && currentPos >= totalContentLength
+                    val shortFinalChunk = chunkRemaining != Long.MAX_VALUE && chunkBytesRead < CHUNK_SIZE_BYTES
+                    if (!hadData || hitKnownEnd || shortFinalChunk) {
+                        reachedEof = true
+                        return C.RESULT_END_OF_INPUT
+                    }
+                    chunkRemaining = 0L
+                    continue
+                }
+
+                currentPos += read.toLong()
+                chunkBytesRead += read.toLong()
+                if (chunkRemaining != Long.MAX_VALUE) {
+                    chunkRemaining = (chunkRemaining - read.toLong()).coerceAtLeast(0L)
+                }
+                return read
+            }
+        }
+
+        private fun openNextChunk(isInitial: Boolean): Boolean {
+            val spec = baseSpec ?: return false
+            if (!isInitial) {
+                runCatching { inner.close() }
+            }
+            val desiredLen = if (totalContentLength != C.LENGTH_UNSET.toLong()) {
+                val left = totalContentLength - currentPos
+                if (left <= 0L) return false
+                minOf(CHUNK_SIZE_BYTES, left)
+            } else {
+                CHUNK_SIZE_BYTES
+            }
+            val chunkSpec = spec.buildUpon()
+                .setPosition(currentPos)
+                .setLength(desiredLen)
+                .build()
+
+            val openedLen = try {
+                inner.open(chunkSpec)
+            } catch (e: HttpDataSource.InvalidResponseCodeException) {
+                if (!isInitial && e.responseCode == 416) return false
+                throw e
+            }
+
+            // Parse total length from Content-Range header (e.g. "bytes 0-524287/5312904")
+            if (totalContentLength == C.LENGTH_UNSET.toLong()) {
+                val cr = inner.responseHeaders.entries
+                    .firstOrNull { it.key.equals("Content-Range", ignoreCase = true) }
+                    ?.value?.firstOrNull()
+                if (!cr.isNullOrBlank()) {
+                    val slashIdx = cr.lastIndexOf('/')
+                    if (slashIdx > 0 && slashIdx + 1 < cr.length) {
+                        val total = cr.substring(slashIdx + 1).trim().toLongOrNull()
+                        if (total != null && total > 0L) {
+                            totalContentLength = total
+                        }
+                    }
+                }
+            }
+
+            chunkBytesRead = 0L
+            chunkRemaining = when {
+                openedLen > 0L -> openedLen
+                openedLen == C.LENGTH_UNSET.toLong() -> Long.MAX_VALUE
+                else -> 0L
+            }
+            return chunkRemaining > 0L
+        }
+
+        override fun getUri(): Uri? = inner.uri ?: baseSpec?.uri
+
+        override fun getResponseHeaders(): Map<String, List<String>> = inner.responseHeaders
+
+        override fun close() {
+            runCatching { inner.close() }
+            chunkRemaining = 0L
+            chunkBytesRead = 0L
+            reachedEof = false
+            baseSpec = null
+        }
+
+        private companion object {
+            const val CHUNK_SIZE_BYTES = 512L * 1024L
         }
     }
 
