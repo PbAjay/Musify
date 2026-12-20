@@ -218,51 +218,6 @@ private fun SettingsRootList(
         }
         Spacer(Modifier.height(24.dp))
     }
-
-    if (showAutoEqImportDialog) {
-        AlertDialog(
-            onDismissRequest = { showAutoEqImportDialog = false },
-            containerColor = MusifySurface,
-            title = { Text("Import Custom AutoEQ", color = Color.White, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Paste any EqualizerAPO / AutoEQ parametric text (Preamp + Filter lines).",
-                        color = MusifyTextMuted,
-                        fontSize = 12.sp
-                    )
-                    OutlinedTextField(
-                        value = customEqName,
-                        onValueChange = { customEqName = it },
-                        label = { Text("Headphone Name") },
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = customEqText,
-                        onValueChange = { customEqText = it },
-                        label = { Text("AutoEQ Filter Lines") },
-                        maxLines = 6
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (vm.importCustomAutoEqText(customEqName, customEqText)) {
-                        customEqName = ""
-                        customEqText = ""
-                        showAutoEqImportDialog = false
-                    }
-                }) {
-                    Text("Apply Curve", color = MusifyEmerald, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAutoEqImportDialog = false }) {
-                    Text("Cancel", color = MusifyTextMuted)
-                }
-            }
-        )
-    }
 }
 
 @Composable
@@ -405,6 +360,12 @@ private fun SecurityVaultSettingsPage(vm: MusifyViewModel) {
                 ) {
                     Text("Restore Backup", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 }
+            }
+            OutlinedButton(
+                onClick = { vm.runLocalAutoBackupNow() },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Snapshot Verified Local Auto-Backup Now", color = MusifyEmerald, fontWeight = FontWeight.Bold, fontSize = 12.sp)
             }
         }
     }
@@ -609,6 +570,7 @@ private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
     val diagRunning by vm.isRunningNetworkDiagnostics.collectAsStateWithLifecycle()
     val skipSilenceOn by vm.skipSilenceEnabled.collectAsStateWithLifecycle()
     val crashLogs by vm.localCrashLogs.collectAsStateWithLifecycle()
+    val recentRoutes by vm.recentAudioRoutes.collectAsStateWithLifecycle()
     var showAutoEqImportDialog by remember { mutableStateOf(false) }
     var customEqName by remember { mutableStateOf("") }
     var customEqText by remember { mutableStateOf("") }
@@ -878,7 +840,72 @@ private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
                 onCheckedChange = { vm.updateSettings(autoAdjustQuality = it) }
             )
         }
+
+        if (recentRoutes.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MusifySurface)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text("Recent Audio Outputs (Per-Device DSP Memory)", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                recentRoutes.take(4).forEach { route ->
+                    Text(
+                        text = "• ${route.routeLabel} (${route.useCount}x • EQ: ${route.preferredAutoEqId ?: "Flat"} • ${route.preferredCrossfeed.name})",
+                        color = MusifyTextMuted,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
         Spacer(Modifier.height(24.dp))
+    }
+
+    if (showAutoEqImportDialog) {
+        AlertDialog(
+            onDismissRequest = { showAutoEqImportDialog = false },
+            containerColor = MusifySurface,
+            title = { Text("Import Custom AutoEQ", color = Color.White, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Paste any EqualizerAPO / AutoEQ parametric text (Preamp + Filter lines).",
+                        color = MusifyTextMuted,
+                        fontSize = 12.sp
+                    )
+                    OutlinedTextField(
+                        value = customEqName,
+                        onValueChange = { customEqName = it },
+                        label = { Text("Headphone Name") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = customEqText,
+                        onValueChange = { customEqText = it },
+                        label = { Text("AutoEQ Filter Lines") },
+                        maxLines = 6
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (vm.importCustomAutoEqText(customEqName, customEqText)) {
+                        customEqName = ""
+                        customEqText = ""
+                        showAutoEqImportDialog = false
+                    }
+                }) {
+                    Text("Apply Curve", color = MusifyEmerald, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAutoEqImportDialog = false }) {
+                    Text("Cancel", color = MusifyTextMuted)
+                }
+            }
+        )
     }
 }
 
