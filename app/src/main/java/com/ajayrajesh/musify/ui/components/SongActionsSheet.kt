@@ -35,7 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,11 +73,11 @@ fun SongThreeDotSheets(
     vm: MusifyViewModel,
     onDismiss: () -> Unit
 ) {
-    val likedSongs by vm.likedSongs.collectAsState()
-    val playlists by vm.playlists.collectAsState()
-    val downloadedTracks by vm.downloadedTracks.collectAsState()
-    val downloadingSongId by vm.downloadingSongId.collectAsState()
-    val reconstructionState by vm.reconstructionState.collectAsState()
+    val likedSongs by vm.likedSongs.collectAsStateWithLifecycle()
+    val playlists by vm.playlists.collectAsStateWithLifecycle()
+    val downloadedTracks by vm.downloadedTracks.collectAsStateWithLifecycle()
+    val downloadingSongId by vm.downloadingSongId.collectAsStateWithLifecycle()
+    val reconstructionState by vm.reconstructionState.collectAsStateWithLifecycle()
     var reconPickerSong by remember { mutableStateOf<Song?>(null) }
     var reconTargetSong by remember { mutableStateOf<Song?>(null) }
 
