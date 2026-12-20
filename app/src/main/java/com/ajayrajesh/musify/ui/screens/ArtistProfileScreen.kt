@@ -38,7 +38,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,8 +70,8 @@ fun ArtistProfileScreen(
     onBack: () -> Unit,
     onOpenPlayer: () -> Unit
 ) {
-    val profile by vm.openedArtistProfile.collectAsState()
-    val artistImageMap by vm.artistImageMap.collectAsState()
+    val profile by vm.openedArtistProfile.collectAsStateWithLifecycle()
+    val artistImageMap by vm.artistImageMap.collectAsStateWithLifecycle()
     val data = profile ?: return
     var menuSong by remember { mutableStateOf<Song?>(null) }
 
