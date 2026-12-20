@@ -60,21 +60,21 @@ class MusifyPhase2StudioDspTest {
         assertEquals(1.0, outMid * outMid + inMid * inMid, 1e-6)
 
         val cf = PcmCrossfadeController()
-        cf.configure(1_000) // 1 sample = 1 ms
+        cf.configure(8_000) // minimum supported rate: 8 samples = 1 ms (100 ms = 800 frames)
         cf.startFadeIn(durationMs = 100L, startLevel = 0.0)
 
         val frame = doubleArrayOf(1.0, 1.0)
         cf.applyFrame(frame)
         assertTrue(frame[0] < 0.05)
 
-        repeat(49) {
+        repeat(399) {
             frame[0] = 1.0; frame[1] = 1.0
             cf.applyFrame(frame)
         }
         // Halfway through equal-power fade-in: sin(PI/4) ~= 0.7071
         assertEquals(0.7071, frame[0], 0.03)
 
-        repeat(60) {
+        repeat(500) {
             frame[0] = 1.0; frame[1] = 1.0
             cf.applyFrame(frame)
         }
