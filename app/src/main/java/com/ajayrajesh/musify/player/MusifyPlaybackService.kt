@@ -1,5 +1,6 @@
 package com.ajayrajesh.musify.player
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -283,6 +284,9 @@ class MusifyPlaybackService : MediaSessionService() {
                     .build()
             }
 
+            // RESULT_ERROR_UNKNOWN is valid on every media3 version; newer lint
+            // only lists SessionError.* for this parameter.
+            @SuppressLint("WrongConstant")
             override fun onCustomCommand(
                 session: MediaSession,
                 controller: MediaSession.ControllerInfo,
