@@ -1,0 +1,36 @@
+name: Musify v1.6.0 APK Size & Safety Audit
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'app/build.gradle.kts'
+      - 'app/src/**'
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Run Unit Tests & Lint
+        run: ./gradlew testDebugUnitTest lintDebug --no-daemon
+
+      - name: Build Debug APK & Run Size Audit
+        run: ./gradlew assembleDebug auditApkSize --no-daemon
+
+      - name: Static Safety Scan (Zero Risky APIs)
+        run: |
+          if grep -rnE "DexClassLoader|PathClassLoader|Runtime\.getRuntime\(\)\.exec|sendTextMessage|READ_SMS|READ_CONTACTS" app/src/main/; then
+            echo "::error::Blocked unsafe API pattern detected in app/src/main!"
+            exit 1
+          fi
+          echo "Static safety scan passed cleanly."
