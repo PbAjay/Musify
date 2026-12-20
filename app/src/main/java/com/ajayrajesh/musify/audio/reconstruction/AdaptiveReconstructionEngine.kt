@@ -1,3 +1,4 @@
+
 package com.ajayrajesh.musify.audio.reconstruction
 
 import com.ajayrajesh.musify.audio.engine.Biquad64
@@ -215,8 +216,9 @@ class RemoteNeuralRestorationBackend(
         val payload = ByteArray(n * 8)
         val bb = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN)
         for (i in 0 until n) {
-            bb.putFloat(chunk.left[i])
-            bb.putFloat(chunk.right[i])
+            // Lossy decoders (Opus/AAC) can overshoot +-1.0 slightly; the server rejects out-of-range PCM.
+            bb.putFloat(chunk.left[i].coerceIn(-1f, 1f))
+            bb.putFloat(chunk.right[i].coerceIn(-1f, 1f))
         }
 
         val reqBuilder = Request.Builder()
