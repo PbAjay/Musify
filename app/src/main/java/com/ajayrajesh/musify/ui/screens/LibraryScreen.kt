@@ -1,6 +1,10 @@
 package com.ajayrajesh.musify.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.ui.text.style.TextAlign
+import com.ajayrajesh.musify.ui.components.MusifyBrandHeader
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -91,8 +95,10 @@ private enum class LibrarySubView {
 fun LibraryScreen(
     vm: MusifyViewModel,
     onOpenPlayer: () -> Unit,
-    onOpenStats: () -> Unit
+    onOpenStats: () -> Unit,
+    onOpenSettings: () -> Unit = {}
 ) {
+    val currentUser by vm.currentUser.collectAsStateWithLifecycle()
     val likedSongs by vm.likedSongs.collectAsStateWithLifecycle()
     val downloadedTracks by vm.downloadedTracks.collectAsStateWithLifecycle()
     val localSongs by vm.localDeviceSongs.collectAsStateWithLifecycle()
@@ -142,8 +148,26 @@ fun LibraryScreen(
             .statusBarsPadding()
             .padding(horizontal = 16.dp)
     ) {
-        Spacer(Modifier.height(10.dp))
-        Row(
+        Spacer(Modifier.height(4.dp))
+        if (subView == LibrarySubView.ROOT) {
+            MusifyBrandHeader(
+                avatarUri = currentUser?.avatarUri.orEmpty(),
+                onBellClick = onOpenStats,
+                onAvatarClick = onOpenSettings
+            )
+            Text(
+                text = "Library",
+                color = Color.White,
+                fontSize = 34.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = (-0.5).sp
+            )
+            Text(
+                text = "Your music, all in one place ♫",
+                color = Color.White.copy(alpha = 0.78f),
+                fontSize = 15.sp
+            )
+        } else Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
@@ -414,61 +438,52 @@ fun LibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     contentPadding = PaddingValues(bottom = 26.dp)
                 ) {
-                    // Premium 2x2 Obsidian Vault Grid
                     item {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                LibraryVaultTile(
-                                    icon = Icons.Rounded.Favorite,
-                                    title = "Liked Songs",
-                                    subtitle = "${likedSongs.size} tracks",
-                                    gradStart = Color(0xFF7C3AED),
-                                    gradEnd = Color(0xFFDB2777),
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { subView = LibrarySubView.LIKED }
-                                )
-                                LibraryVaultTile(
-                                    icon = Icons.Rounded.Download,
-                                    title = "Downloads",
-                                    subtitle = if (downloadedTracks.isEmpty()) "Offline music" else "${downloadedTracks.size} • ${DataUsageTracker.formatBytes(totalDlBytes)}",
-                                    gradStart = Color(0xFF4C1D95),
-                                    gradEnd = Color(0xFF7C3AED),
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { subView = LibrarySubView.DOWNLOADS }
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                LibraryVaultTile(
-                                    icon = Icons.Rounded.Folder,
-                                    title = "On This Device",
-                                    subtitle = if (localSongs.isEmpty()) "Scan MP3/FLAC" else "${localSongs.size} local files",
-                                    gradStart = Color(0xFF3730A3),
-                                    gradEnd = Color(0xFF1E1B4B),
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { subView = LibrarySubView.LOCAL_DEVICE }
-                                )
-                                LibraryVaultTile(
-                                    icon = Icons.Rounded.BarChart,
-                                    title = "Listening Stats",
-                                    subtitle = "${tasteProfile.totalPlays} plays • ${tasteProfile.totalMinutesListened}m",
-                                    gradStart = Color(0xFF86198F),
-                                    gradEnd = Color(0xFF4A044E),
-                                    modifier = Modifier.weight(1f),
-                                    onClick = onOpenStats
-                                )
-                            }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(Brush.verticalGradient(listOf(Color(0xFF1E1240), Color(0xFF140C2B))))
+                                .border(1.dp, MusifyCardBorder, RoundedCornerShape(22.dp))
+                                .padding(vertical = 4.dp)
+                        ) {
+                            LibraryListRow(
+                                icon = Icons.Rounded.Favorite,
+                                title = "Liked Songs",
+                                subtitle = "Songs you have saved",
+                                trailing = "${likedSongs.size}",
+                                onClick = { subView = LibrarySubView.LIKED }
+                            )
+                            LibraryListDivider()
+                            LibraryListRow(
+                                icon = Icons.Rounded.Download,
+                                title = "Downloads",
+                                subtitle = if (downloadedTracks.isEmpty()) "Offline music" else DataUsageTracker.formatBytes(totalDlBytes),
+                                trailing = "${downloadedTracks.size}",
+                                onClick = { subView = LibrarySubView.DOWNLOADS }
+                            )
+                            LibraryListDivider()
+                            LibraryListRow(
+                                icon = Icons.Rounded.Folder,
+                                title = "On This Device",
+                                subtitle = "MP3, FLAC and M4A files",
+                                trailing = if (localSongs.isEmpty()) "Scan" else "${localSongs.size}",
+                                onClick = { subView = LibrarySubView.LOCAL_DEVICE }
+                            )
+                            LibraryListDivider()
+                            LibraryListRow(
+                                icon = Icons.Rounded.BarChart,
+                                title = "Listening Stats",
+                                subtitle = "${tasteProfile.totalMinutesListened} min listened",
+                                trailing = "${tasteProfile.totalPlays}",
+                                onClick = onOpenStats
+                            )
                         }
                     }
 
                     if (recentPlayed.isNotEmpty()) {
                         item {
-                            Text("Recently played", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                            Text("Recently Played", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp)
                         }
                         item {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -501,8 +516,20 @@ fun LibraryScreen(
                                             SpecularSheenOverlay(modifier = Modifier.matchParentSize(), topAlpha = 0.12f)
                                         }
                                         Spacer(Modifier.height(6.dp))
-                                        Text(song.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(song.artist, color = MusifyTextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(song.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(song.artist, color = MusifyTextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            Icon(
+                                                Icons.Rounded.MoreVert,
+                                                contentDescription = "More",
+                                                tint = Color.White,
+                                                modifier = Modifier
+                                                    .size(20.dp)
+                                                    .clickable { menuSong = song }
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -515,60 +542,61 @@ fun LibraryScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Playlists (${playlists.size})", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                            Text("Playlists", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp)
                             Text(
                                 text = if (isImporting) "Importing..." else "+ Import Link",
-                                color = MusifyEmerald,
-                                fontSize = 12.sp,
+                                color = MusifyVioletGlow,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.clickable(enabled = !isImporting) { showImportDialog = true }
                             )
                         }
                     }
 
-                    if (playlists.isEmpty()) {
-                        item {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(MusifySurface)
-                                    .clickable { showCreateDialog = true }
-                                    .padding(20.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text("Tap + to create a playlist or import a playlist link", color = MusifyTextMuted, fontSize = 13.sp)
-                            }
-                        }
-                    } else {
-                        items(playlists) { pl ->
-                            Tactile3DCard(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(16.dp),
-                                baseColor = MusifySurface,
-                                rimColor = MusifyCardBorder,
-                                elevation = 6.dp,
-                                pressTiltX = -1.6f,
-                                pressTiltY = 2.0f,
-                                onClick = {
-                                    openedPlaylist = pl
-                                    subView = LibrarySubView.PLAYLIST
-                                }
-                            ) {
-                                Row(
+                    item {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            item {
+                                Column(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .width(112.dp)
+                                        .height(112.dp)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(MusifySurface)
+                                        .border(1.dp, MusifyCardBorder, RoundedCornerShape(18.dp))
+                                        .clickable { showCreateDialog = true }
+                                        .padding(8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
                                 ) {
-                                    PlaylistCoverCollage(songs = pl.songs, size = 58.dp, isLikedBadge = false)
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(pl.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                                        Text("Playlist • ${pl.songs.size} tracks", color = MusifyTextMuted, fontSize = 12.sp)
-                                    }
-                                    IconButton(onClick = { vm.deletePlaylist(pl.id) }) {
-                                        Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = MusifyTextMuted)
+                                    Icon(Icons.Rounded.Add, contentDescription = null, tint = MusifyVioletGlow, modifier = Modifier.size(34.dp))
+                                    Spacer(Modifier.height(6.dp))
+                                    Text("Create\nPlaylist", color = Color.White, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
+                                }
+                            }
+                            items(playlists) { pl ->
+                                Column(
+                                    modifier = Modifier
+                                        .width(112.dp)
+                                        .clickable {
+                                            openedPlaylist = pl
+                                            subView = LibrarySubView.PLAYLIST
+                                        }
+                                ) {
+                                    PlaylistCoverCollage(songs = pl.songs, size = 112.dp, isLikedBadge = false)
+                                    Spacer(Modifier.height(6.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(pl.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("${pl.songs.size} songs", color = MusifyTextMuted, fontSize = 12.sp)
+                                        }
+                                        Icon(
+                                            Icons.Rounded.Delete,
+                                            contentDescription = "Delete playlist",
+                                            tint = MusifyTextMuted,
+                                            modifier = Modifier
+                                                .size(20.dp)
+                                                .clickable { vm.deletePlaylist(pl.id) }
+                                        )
                                     }
                                 }
                             }
@@ -831,4 +859,50 @@ fun PlaylistCoverCollage(songs: List<Song>, size: Dp, isLikedBadge: Boolean) {
             }
         }
     }
+}
+
+@Composable
+private fun LibraryListRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    trailing: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(50.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF2E1A5C)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = MusifyVioletGlow, modifier = Modifier.size(26.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = MusifyTextMuted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(trailing, color = MusifyTextMuted, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.width(8.dp))
+        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MusifyVioletGlow, modifier = Modifier.size(24.dp))
+    }
+}
+
+@Composable
+private fun LibraryListDivider() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 78.dp, end = 14.dp)
+            .height(1.dp)
+            .background(Color.White.copy(alpha = 0.07f))
+    )
 }
