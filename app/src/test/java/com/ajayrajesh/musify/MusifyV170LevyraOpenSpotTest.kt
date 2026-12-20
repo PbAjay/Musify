@@ -85,8 +85,8 @@ class MusifyV170LevyraOpenSpotTest {
 
     @Test
     fun downloadHealthAuditorDetectsBrokenEntries() {
-        val okTrack = DownloadedTrack(Song("1", "Good", "A"), "file:///ok.m4a", AudioQuality.HIGH, "High", "M4A", 128, 3_500_000L)
-        val zeroTrack = DownloadedTrack(Song("2", "Zero", "B"), "file:///zero.m4a", AudioQuality.HIGH, "High", "M4A", 128, 0L)
+        val okTrack = DownloadedTrack(song = Song("1", "Good", "A"), quality = AudioQuality.HIGH, qualityLabel = "High", audioCodec = "M4A", bitrateKbps = 128, fileSizeBytes = 3_500_000L, mediaStoreUri = "file:///ok.m4a", fileName = "ok.m4a")
+        val zeroTrack = DownloadedTrack(song = Song("2", "Zero", "B"), quality = AudioQuality.HIGH, qualityLabel = "High", audioCodec = "M4A", bitrateKbps = 128, fileSizeBytes = 0L, mediaStoreUri = "file:///zero.m4a", fileName = "zero.m4a")
         val report = DownloadHealthAuditor.audit(listOf(okTrack, zeroTrack)) { it.contains("ok.m4a") }
         assertEquals(1, report.healthyCount)
         assertEquals(1, report.brokenCount)
