@@ -243,6 +243,7 @@ API_TOKEN = os.environ.get("MUSIFY_API_TOKEN", "").strip()
 # explicit development opt-in from a loopback client.
 ALLOW_INSECURE_LOCAL = os.environ.get("MUSIFY_ALLOW_INSECURE_LOCAL", "false").strip().lower() == "true"
 RATE_LIMIT_RPM = int(os.environ.get("MUSIFY_RATE_LIMIT_RPM", "60"))
+MAX_ABS_PCM = 4.0  # anything beyond this is not audio (corrupt/hostile payload)
 if RATE_LIMIT_RPM < 1:
     raise RuntimeError("MUSIFY_RATE_LIMIT_RPM must be at least 1")
 _rate_buckets: Dict[str, deque] = defaultdict(deque)
@@ -351,8 +352,11 @@ async def restore(
     stereo = np.frombuffer(raw, dtype="<f4").reshape(frames, 2).copy()
     if not np.isfinite(stereo).all():
         raise HTTPException(status_code=400, detail="PCM payload contains non-finite samples")
-    if np.any(np.abs(stereo) > 1.0):
-        raise HTTPException(status_code=400, detail="PCM samples must be within [-1.0, 1.0]")
+    # Decoded lossy audio legitimately overshoots +-1.0 a little. Clip mild overshoot instead of failing the
+    # whole chunk, and reject only values that cannot be real audio.
+    if np.any(np.abs(stereo) > MAX_ABS_PCM):
+        raise HTTPException(status_code=400, detail=f"PCM samples must be within [-{MAX_ABS_PCM}, {MAX_ABS_PCM}]")
+    np.clip(stereo, -1.0, 1.0, out=stereo)
 
     try:
         restored = _active_adapter.restore_stereo(stereo, x_musify_sample_rate)
