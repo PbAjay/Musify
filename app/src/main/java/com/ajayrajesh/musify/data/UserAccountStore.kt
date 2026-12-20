@@ -44,18 +44,27 @@ class UserAccountStore(context: Context) {
     private var lockoutUntilMs: Long = 0L
 
     init {
-        restoreLoginThrottleState()
+        runCatching { restoreLoginThrottleState() }
         runCatching { restoreFromExternalBackupIfNeeded(forceMerge = false) }
     }
 
     private fun readEncryptedPref(key: String): String? {
         val raw = prefs.getString(key, null) ?: return null
         if (raw.isBlank()) return null
-        return if (MusifyVaultCrypto.isEncryptedPayload(raw)) {
-            MusifyVaultCrypto.decryptString(raw).takeIf { it.isNotBlank() }
-        } else {
-            raw
-        }
+        if (!MusifyVaultCrypto.isEncryptedPayload(raw)) return raw
+        return MusifyVaultCrypto.decryptStringStrict(raw).fold(
+            onSuccess = { it.takeIf { v -> v.isNotBlank() } },
+            onFailure = {
+                // Never throw from a read (every caller treats null as "nothing stored", and throwing here
+                // crashed the login screen when the Keystore key was lost). Instead keep a copy of the
+                // undecryptable account blob so a transient Keystore failure cannot destroy recoverable data
+                // when the store is rewritten.
+                if (key == KEY_ACCOUNTS && !prefs.contains(KEY_ACCOUNTS_UNREADABLE_BACKUP)) {
+                    prefs.edit().putString(KEY_ACCOUNTS_UNREADABLE_BACKUP, raw).commit()
+                }
+                null
+            }
+        )
     }
 
     private fun writeEncryptedPref(key: String, plainValue: String): Boolean {
@@ -532,6 +541,7 @@ class UserAccountStore(context: Context) {
         private const val KEY_DELETED_IDS = "deleted_account_ids_v1"
         private const val KEY_DELETED_USERS = "deleted_usernames_v1"
         private const val KEY_LOGIN_THROTTLE = "login_throttle_v1"
+        private const val KEY_ACCOUNTS_UNREADABLE_BACKUP = "accounts_unreadable_backup_v1"
         private const val PBKDF2_PREFIX = "pbkdf2_sha256$"
         private const val PBKDF2_ITERATIONS = 120_000
     }
