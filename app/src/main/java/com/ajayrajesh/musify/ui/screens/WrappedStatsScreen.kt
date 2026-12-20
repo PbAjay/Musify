@@ -52,6 +52,7 @@ import com.ajayrajesh.musify.ui.theme.MusifyMagenta
 import com.ajayrajesh.musify.ui.theme.MusifySurface
 import com.ajayrajesh.musify.ui.theme.MusifySurfaceElevated
 import com.ajayrajesh.musify.ui.theme.MusifyTextMuted
+import com.ajayrajesh.musify.insights.ListeningReceiptOverlay
 import com.ajayrajesh.musify.insights.MusifyWrappedEngine
 import com.ajayrajesh.musify.insights.MusifyWrappedStoryOverlay
 import com.ajayrajesh.musify.insights.TimeMachineEngine
@@ -68,7 +69,9 @@ fun WrappedStatsScreen(
     val pastWeeks = remember(history) { vm.computePastWeeks() }
     val wrappedSummary = remember(history) { MusifyWrappedEngine.buildWrapped(history, "Musify Wrapped") }
     val timeMachineCapsules = remember(history) { TimeMachineEngine.buildMonthlyCapsules(history) }
+    val settings by vm.settings.collectAsStateWithLifecycle()
     var showStoryWrapped by remember { mutableStateOf(false) }
+    var showReceipt by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize()) {
     Column(
@@ -94,14 +97,25 @@ fun WrappedStatsScreen(
                 fontWeight = FontWeight.ExtraBold,
                 modifier = Modifier.weight(1f)
             )
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(MusifyAccent.copy(alpha = 0.28f))
-                    .clickable { showStoryWrapped = true }
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-            ) {
-                Text("Play Story", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(MusifyEmerald.copy(alpha = 0.24f))
+                        .clickable { showReceipt = true }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text("Receipt", color = MusifyEmerald, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(MusifyAccent.copy(alpha = 0.28f))
+                        .clickable { showStoryWrapped = true }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text("Play Story", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
 
@@ -337,6 +351,13 @@ fun WrappedStatsScreen(
             summary = wrappedSummary,
             accentColor = MusifyEmerald,
             onDismiss = { showStoryWrapped = false }
+        )
+    }
+    if (showReceipt) {
+        ListeningReceiptOverlay(
+            history = history,
+            listenerName = settings.listenerName,
+            onDismiss = { showReceipt = false }
         )
     }
     }
