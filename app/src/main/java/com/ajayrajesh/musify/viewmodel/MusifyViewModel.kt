@@ -3441,6 +3441,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
+    private val liveFlacHotSwapEnabled = false
+
     private fun launchLosslessFlacUpgrade(
         song: Song,
         streamUrl: String,
@@ -3498,6 +3500,9 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             )
             res.onSuccess { flacFile ->
                 refreshLosslessCacheStats()
+                // Do not swap the stream mid-song: the swap is a suspected cause of audio going silent
+                // 10-30 s into a track. The FLAC stays cached for the next play.
+                if (!liveFlacHotSwapEnabled) return@launch
                 if (playRequestSeq.get() != reqToken ||
                     activeTrackId != song.id ||
                     !LosslessFlacCacheManager.isEligibleForLosslessFlac(getActiveStreamQuality())
