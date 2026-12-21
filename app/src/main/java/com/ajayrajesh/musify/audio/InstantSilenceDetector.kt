@@ -95,7 +95,9 @@ class DspSilenceSelfHealWatchdog(
     private val dryAudibleRmsThreshold: Double = 0.008,
     private val wetSilentRmsThreshold: Double = 0.0001,
     private val triggerDurationMs: Double = 200.0,
-    private val nonFiniteBurstThreshold: Int = 8
+    private val nonFiniteBurstThreshold: Int = 8,
+    /** Wet output more than ~34 dB below the dry input counts as a collapse, not only exact silence. */
+    private val relativeCollapseRatio: Double = 0.02
 ) {
     private var collapsedDurationMs: Double = 0.0
     private var nonFiniteAccumulator: Int = 0
@@ -135,7 +137,7 @@ class DspSilenceSelfHealWatchdog(
 
         val bufferMs = (frameCount.toDouble() * 1000.0) / sampleRate.toDouble()
         val dryAudible = dryRms >= dryAudibleRmsThreshold
-        val wetCollapsed = wetRms <= wetSilentRmsThreshold
+        val wetCollapsed = wetRms <= wetSilentRmsThreshold || wetRms <= dryRms * relativeCollapseRatio
 
         return if (dryAudible && wetCollapsed) {
             collapsedDurationMs += bufferMs
