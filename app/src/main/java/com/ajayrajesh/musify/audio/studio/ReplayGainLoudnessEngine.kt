@@ -66,14 +66,22 @@ object ReplayGainLoudnessEngine {
         val preFilter = buildKWeightShelf(sr)
         val rlbFilter = buildKWeightHighPass(sr)
 
-        val sqL = DoubleArray(totalFrames)
-        val sqR = DoubleArray(totalFrames)
+        // Stream directly into 100 ms hop buckets (O(numHops) RAM instead of 4 * DoubleArray(totalFrames)).
+        val numHops = totalFrames / hopFrames
+        val numBlocks = ((totalFrames - blockFrames) / hopFrames) + 1
+        val hopSumL = DoubleArray(numHops.coerceAtLeast(4))
+        val hopSumR = DoubleArray(numHops.coerceAtLeast(4))
         var peak = 0.0
 
         var p1z1L = 0.0; var p1z2L = 0.0; var p1z1R = 0.0; var p1z2R = 0.0
         var p2z1L = 0.0; var p2z2L = 0.0; var p2z1R = 0.0; var p2z2R = 0.0
 
-        for (i in 0 until totalFrames) {
+        val limitFrames = numHops * hopFrames
+        var hopIdx = 0
+        var inHop = 0
+        var accL = 0.0
+        var accR = 0.0
+        for (i in 0 until limitFrames) {
             val rawL = interleavedPcm[i * 2].toDouble().let { if (it.isFinite()) it else 0.0 }
             val rawR = interleavedPcm[i * 2 + 1].toDouble().let { if (it.isFinite()) it else 0.0 }
             peak = max(peak, max(abs(rawL), abs(rawR)))
@@ -96,28 +104,26 @@ object ReplayGainLoudnessEngine {
             p2z1R = rlbFilter.b1 * s1R - rlbFilter.a1 * s2R + p2z2R
             p2z2R = rlbFilter.b2 * s1R - rlbFilter.a2 * s2R
 
-            sqL[i] = if (s2L.isFinite()) s2L * s2L else 0.0
-            sqR[i] = if (s2R.isFinite()) s2R * s2R else 0.0
+            if (s2L.isFinite()) accL += s2L * s2L
+            if (s2R.isFinite()) accR += s2R * s2R
+            if (++inHop == hopFrames) {
+                hopSumL[hopIdx] = accL
+                hopSumR[hopIdx] = accR
+                hopIdx++
+                inHop = 0
+                accL = 0.0
+                accR = 0.0
+            }
         }
 
-        // Prefix sums allow O(1) exact 400 ms block mean-square energy at every 100 ms hop.
-        val prefixL = DoubleArray(totalFrames + 1)
-        val prefixR = DoubleArray(totalFrames + 1)
-        for (i in 0 until totalFrames) {
-            prefixL[i + 1] = prefixL[i] + sqL[i]
-            prefixR[i + 1] = prefixR[i] + sqR[i]
-        }
-
-        val numBlocks = ((totalFrames - blockFrames) / hopFrames) + 1
         val blockEnergies = DoubleArray(numBlocks)
-        val invBlock = 1.0 / blockFrames.toDouble()
+        val invBlock = 1.0 / (hopFrames * 4).toDouble()
         for (b in 0 until numBlocks) {
-            val start = b * hopFrames
-            val end = start + blockFrames
-            val meanL = (prefixL[end] - prefixL[start]) * invBlock
-            val meanR = (prefixR[end] - prefixR[start]) * invBlock
+            if (b + 3 >= numHops) break
+            val sumL = hopSumL[b] + hopSumL[b + 1] + hopSumL[b + 2] + hopSumL[b + 3]
+            val sumR = hopSumR[b] + hopSumR[b + 1] + hopSumR[b + 2] + hopSumR[b + 3]
             // BS.1770 stereo channel weights are both 1.0.
-            blockEnergies[b] = (meanL + meanR).coerceAtLeast(0.0)
+            blockEnergies[b] = ((sumL + sumR) * invBlock).coerceAtLeast(0.0)
         }
 
         val integrated = computeGatedIntegratedLufs(blockEnergies) ?: return null
