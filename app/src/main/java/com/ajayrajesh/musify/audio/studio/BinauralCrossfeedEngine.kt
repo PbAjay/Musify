@@ -61,9 +61,13 @@ class BinauralCrossfeedEngine {
     fun configure(newSampleRate: Int) {
         sampleRate = newSampleRate.coerceIn(8_000, 192_000)
         val needed = ((sampleRate * 0.004).toInt() + 16).coerceAtLeast(128)
-        if (delayBufL.size < needed) {
-            delayBufL = DoubleArray(needed)
-            delayBufR = DoubleArray(needed)
+        if (delayBufL.size < needed || delayBufR.size < needed) {
+            // Reset writePos first and allocate matching sizes so processFrame never reads out of bounds.
+            writePos = 0
+            val newL = DoubleArray(needed)
+            val newR = DoubleArray(needed)
+            delayBufL = newL
+            delayBufR = newR
         }
         recomputeParameters()
         reset()
@@ -117,13 +121,17 @@ class BinauralCrossfeedEngine {
             return
         }
 
-        // 2. Write direct samples into circular ITD buffer.
-        val size = delayBufL.size
-        delayBufL[writePos] = l
-        delayBufR[writePos] = r
+        // 2. Write direct samples into circular ITD buffer using local snapshots.
+        val bufL = delayBufL
+        val bufR = delayBufR
+        val size = minOf(bufL.size, bufR.size)
+        if (size <= 0) return
+        if (writePos >= size) writePos = 0
+        bufL[writePos] = l
+        bufR[writePos] = r
 
-        val delayedL = readFractional(delayBufL, writePos, delaySamples, size)
-        val delayedR = readFractional(delayBufR, writePos, delaySamples, size)
+        val delayedL = readFractional(bufL, writePos, delaySamples, size)
+        val delayedR = readFractional(bufR, writePos, delaySamples, size)
 
         writePos++
         if (writePos >= size) writePos = 0
