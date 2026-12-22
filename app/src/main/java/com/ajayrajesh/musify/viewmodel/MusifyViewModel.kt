@@ -451,6 +451,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         crossfadeHandoffUntilMs = 0L
         crossfadeOutgoingSong = null
         playerController.cancelCrossfadeTail()
+        MusifyAudioEnhancer.processor.pcmCrossfade.resetToUnity()
         playerController.setVolume(1f)
         if (_playerState.value.crossfade.isActive) {
             _playerState.update { it.copy(crossfade = CrossfadeUiState()) }
@@ -534,8 +535,11 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         if (errorRetryCountForTrack < 3) {
             errorRetryCountForTrack++
             val attempt = errorRetryCountForTrack
-            val useMirror = attempt >= 2
-            val skipNewPipe = attempt >= 1
+            // Attempt 1: refresh the EXACT same videoId via NewPipe -> Innertube (no mirror substitution).
+            // Attempt 2: refresh the EXACT same videoId via alternate Innertube clients (skipNewPipe = true).
+            // Attempt 3: only if the original videoId itself is dead, try strictly verified mirror rescue.
+            val useMirror = attempt >= 3
+            val skipNewPipe = attempt == 2
             val excludedSnapshot = failedStreamUrlsForTrack.toSet()
             Log.w("MusifyPlayback", "[song=${song.id}] playback error ($message) -> retry $attempt/3 (skipNewPipe=$skipNewPipe, mirror=$useMirror)")
             _playerState.update { it.copy(isLoadingStream = true) }
@@ -549,7 +553,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                         excludeUrl = lastPlayedStreamUrl,
                         forceMirrorRescue = useMirror,
                         excludeUrls = excludedSnapshot,
-                        skipNewPipe = skipNewPipe
+                        skipNewPipe = skipNewPipe,
+                        allowMirrorRescue = useMirror
                     )
                     if (playRequestSeq.get() != reqToken || _playerState.value.currentSong?.id != song.id) {
                         return@launch
@@ -3054,6 +3059,16 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             )
             return
         }
+        // Clear any lingering crossfade/fade-in mute state so manual pause/resume never goes silent.
+        fadeInJob?.cancel()
+        fadeInJob = null
+        crossfadeTailPending = false
+        crossfadeHandoffUntilMs = 0L
+        crossfadeOutgoingSong = null
+        MusifyAudioEnhancer.processor.pcmCrossfade.resetToUnity()
+        if (_playerState.value.crossfade.isActive) {
+            _playerState.update { it.copy(crossfade = CrossfadeUiState()) }
+        }
         playbackClockStallDetector.reset()
         playerController.togglePlayPause()
     }
@@ -3531,20 +3546,28 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             statusLabel = "Background full-track 24-bit / 44.1 kHz FLAC build starting..."
         )
         losslessUpgradeJob = viewModelScope.launch {
-            // Wait until live playback is stably playing (> 1.5s) so background FLAC fetching
-            // NEVER competes with ExoPlayer's initial buffering or triggers YouTube 403/throttling!
+            // Only cache background FLAC on Wi-Fi after playback is solidly buffered (>= 15s)
+            // so a second simultaneous HTTP download NEVER triggers googlevideo.com throttling or 403s mid-song!
+            if (!dataTracker.isOnWifi()) {
+                MusifyNeuralCore.updateFlacPipelineStatus(
+                    losslessModeActive = true,
+                    flacContainerActive = false,
+                    statusLabel = "Live High-Res PCM (mobile data protected)"
+                )
+                return@launch
+            }
             var waited = 0
-            while (waited < 40) {
-                delay(250L)
+            while (waited < 90) {
+                delay(500L)
                 waited++
                 if (playRequestSeq.get() != reqToken || activeTrackId != song.id || !LosslessFlacCacheManager.isEligibleForLosslessFlac(getActiveStreamQuality())) {
                     return@launch
                 }
-                if (playerController.isPlaying() && playerController.currentPositionMs() >= 1_500L) {
+                if (playerController.isPlaying() && !_playerState.value.isLoadingStream && playerController.currentPositionMs() >= 15_000L) {
                     break
                 }
             }
-            if (!playerController.isPlaying() || playRequestSeq.get() != reqToken || activeTrackId != song.id) {
+            if (!playerController.isPlaying() || _playerState.value.isLoadingStream || playRequestSeq.get() != reqToken || activeTrackId != song.id || !dataTracker.isOnWifi()) {
                 return@launch
             }
             val res = losslessFlacCache.buildAndCacheLosslessFlac(
