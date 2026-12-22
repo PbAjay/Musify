@@ -170,6 +170,7 @@ fun HomeScreen(
     val settings by vm.settings.collectAsStateWithLifecycle()
     val history by vm.history.collectAsStateWithLifecycle()
     val activeOutput by MusifyAudioEnhancer.activeOutputLabel.collectAsStateWithLifecycle()
+    val isChristmasActive = rememberIsChristmasActive()
     val currentUser by vm.currentUser.collectAsStateWithLifecycle()
     val detectedEmotion by vm.detectedEmotion.collectAsStateWithLifecycle()
     val hasUnreadNotifs by vm.hasUnreadDevNotifs.collectAsStateWithLifecycle()
@@ -279,7 +280,7 @@ fun HomeScreen(
             .statusBarsPadding(),
         contentPadding = PaddingValues(bottom = 32.dp)
     ) {
-        if (rememberIsChristmasActive()) {
+        if (isChristmasActive) {
             item {
                 ChristmasFestiveLightsBar()
             }
@@ -985,13 +986,13 @@ private fun HeroMoodBannerCard(
                     modifier = Modifier.size(30.dp)
                 )
             }
-            if (rememberIsChristmasActive()) {
-                ChristmasSnowCapOverlay(
-                    modifier = Modifier.align(Alignment.TopCenter),
-                    heightDp = 42,
-                    alpha = 0.92f
-                )
-            }
+        }
+        if (rememberIsChristmasActive()) {
+            ChristmasSnowCapOverlay(
+                modifier = Modifier.align(Alignment.TopCenter),
+                heightDp = 42,
+                alpha = 0.92f
+            )
         }
     }
 }
