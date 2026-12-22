@@ -735,15 +735,27 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
 
     private suspend fun fetchFreshNextBatch(anchorSong: Song, currentQueue: List<Song>): List<Song> {
         val existingIds = currentQueue.mapTo(mutableSetOf()) { it.id }
+        val existingCoreKeys = currentQueue
+            .mapNotNull { YouTubeMetadataNormalizer.coreTrackKey(it.title).takeIf { k -> k.length >= 3 } }
+            .toMutableSet()
+        YouTubeMetadataNormalizer.coreTrackKey(anchorSong.title).takeIf { it.length >= 3 }?.let { existingCoreKeys.add(it) }
         val freshTracks = mutableListOf<Song>()
 
-        // 1. Official YouTube Music Up-Next radio for the playing track (pure audio songs, zero videos!)
+        fun tryAddCandidate(s: Song) {
+            if (s.id in existingIds) return
+            val key = YouTubeMetadataNormalizer.coreTrackKey(s.title)
+            if (key.length >= 3 && existingCoreKeys.any { ex -> ex == key || (ex.length >= 5 && key.contains(ex)) || (key.length >= 5 && ex.contains(key)) }) {
+                return
+            }
+            freshTracks.add(s)
+            existingIds.add(s.id)
+            if (key.length >= 3) existingCoreKeys.add(key)
+        }
+
+        // 1. Official YouTube Music Up-Next radio for the playing track (pure ATV audio songs, zero videos!)
         val ytmUpNext = ytRepo.fetchYouTubeMusicUpNext(anchorSong.id, anchorSong.artist)
         for (s in ytmUpNext) {
-            if (s.id !in existingIds && freshTracks.none { it.id == s.id }) {
-                freshTracks.add(s)
-                existingIds.add(s.id)
-            }
+            tryAddCandidate(s)
         }
 
         // 2. If AI Upcoming is ON and not locked to a single artist radio, diversify with similar artists & TasteEngine
@@ -751,10 +763,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         if (!lockedArtist.isNullOrBlank()) {
             val strictFound = ytRepo.searchArtistTracksStrict(lockedArtist, _settings.value.youtubeApiKey)
             for (s in strictFound) {
-                if (s.id !in existingIds && freshTracks.none { it.id == s.id }) {
-                    freshTracks.add(s)
-                    existingIds.add(s.id)
-                }
+                tryAddCandidate(s)
             }
         } else {
             val queries = mutableListOf<String>()
@@ -775,10 +784,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 if (freshTracks.size >= 24) break
                 val found = ytRepo.searchMusicOnly(q, _settings.value.youtubeApiKey)
                 for (s in found) {
-                    if (s.id !in existingIds && freshTracks.none { it.id == s.id }) {
-                        freshTracks.add(s)
-                        existingIds.add(s.id)
-                    }
+                    tryAddCandidate(s)
                 }
             }
         }
@@ -1988,9 +1994,21 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                         val idx = st.queue.indexOfFirst { it.id == cur.id }.coerceAtLeast(0)
                         val head = st.queue.take(idx + 1)
                         val existingTail = st.queue.drop(idx + 1)
+                        val curCoreKey = YouTubeMetadataNormalizer.coreTrackKey(cur.title)
+                        val seenTailKeys = mutableSetOf<String>()
+                        if (curCoreKey.length >= 3) seenTailKeys.add(curCoreKey)
                         val combinedTail = (existingTail + freshBatch).distinctBy { it.id }
                             .filterNot { it.id == cur.id }
                             .filter { YouTubeMetadataNormalizer.isQueueAdmissible(it) }
+                            .filter { cand ->
+                                val k = YouTubeMetadataNormalizer.coreTrackKey(cand.title)
+                                if (k.length < 3) true
+                                else if (seenTailKeys.any { ex -> ex == k || (ex.length >= 5 && k.contains(ex)) || (k.length >= 5 && ex.contains(k)) }) false
+                                else {
+                                    seenTailKeys.add(k)
+                                    true
+                                }
+                            }
                         val finalTail = if (_aiUpcomingMode.value && _settings.value.personalAiEnabled) {
                             tasteEngine.rankUpcomingCandidates(
                                 candidates = combinedTail,
