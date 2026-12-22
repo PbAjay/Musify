@@ -179,7 +179,11 @@ class SubBassHarmonicsStage : AudioStage {
     }
 
     override fun configure(sampleRate: Int) {
-        this.sampleRate = sampleRate.coerceAtLeast(ENGINE_MIN_SAMPLE_RATE)
+        val clampedSr = sampleRate.coerceAtLeast(ENGINE_MIN_SAMPLE_RATE)
+        if (clampedSr != this.sampleRate) {
+            reset()
+        }
+        this.sampleRate = clampedSr
         val sr = this.sampleRate.toDouble()
 
         amountSmoothCoef = onePoleCoef(0.018, this.sampleRate)
@@ -356,7 +360,7 @@ class SubBassHarmonicsStage : AudioStage {
     private fun synthesizeHarmonics(subMono: Double, drive: Double, safetyGain: Double): Double {
         // Odd-order saturation (tanh) + subtle 2nd-order even harmonic (subMono * subMono)
         val oddHarmonic = tanh(subMono * drive) - subMono * 0.82
-        val evenHarmonic = (subMono * abs(subMono)) * 0.24
+        val evenHarmonic = (subMono * subMono) * 0.24
         val rawShaped = (oddHarmonic * 0.82 + evenHarmonic * 0.18) * safetyGain
         val bandLimited = harmonicBandBp.processMono(rawShaped)
         return subPolishLp.processMono(bandLimited)
