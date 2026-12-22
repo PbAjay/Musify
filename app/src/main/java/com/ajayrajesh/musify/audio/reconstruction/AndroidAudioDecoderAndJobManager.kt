@@ -274,8 +274,6 @@ class ReconstructionJobManager(
         song: Song,
         sourceUriOrPath: String,
         level: ReconstructionQualityLevel,
-        remoteEndpointUrl: String = "",
-        remoteApiToken: String = "",
         onState: (ReconstructionJobState) -> Unit
     ): Result<ReconstructionJobState> = withContext(Dispatchers.IO) {
         if (!hasSufficientMemoryForFullTrack()) {
@@ -322,34 +320,14 @@ class ReconstructionJobManager(
             )
             val degradation = degAnalyzer?.finish() ?: AudioDegradationReport(sampleRateHz = sourceMeta.sampleRateHz)
 
-            // Verify remote neural server handshake if configured (never trusts HTTPS URL alone!)
-            var remoteFallbackWarning: String? = null
-            var processingSampleRateHz = sourceMeta.sampleRateHz
-            val neuralBackend: NeuralRestorationBackend? = when {
-                level.preferRemoteForHeavyModels && remoteEndpointUrl.isNotBlank() -> {
-                    emit("Verifying remote neural server handshake...", 0.30f)
-                    val remote = RemoteNeuralRestorationBackend(remoteEndpointUrl, apiToken = remoteApiToken)
-                    // Check general server availability & supported rates (adapt input SR cleanly if needed!)
-                    val handshake = remote.verifyHandshake(requiredSampleRateHz = 0)
-                    if (handshake.isSuccess) {
-                        val srvInfo = handshake.getOrThrow()
-                        processingSampleRateHz = if (sourceMeta.sampleRateHz in srvInfo.supportedSampleRates) {
-                            sourceMeta.sampleRateHz
-                        } else {
-                            srvInfo.preferredSampleRateHz
-                        }
-                        remote
-                    } else {
-                        remoteFallbackWarning = "Remote neural server unavailable (${handshake.exceptionOrNull()?.message}); using local fallback"
-                        if (level.allowNeuralBackend && liteRtRuntime.isReadyForInference()) {
-                            LiteRtChunkRestorationBackend(liteRtRuntime)
-                        } else null
-                    }
-                }
-                level.allowNeuralBackend && liteRtRuntime.isReadyForInference() ->
+            // 100% on-device reconstruction: use local LiteRT runtime if loaded, otherwise Adaptive DSP
+            val processingSampleRateHz = sourceMeta.sampleRateHz
+            val neuralBackend: NeuralRestorationBackend? =
+                if (level.allowNeuralBackend && liteRtRuntime.isReadyForInference()) {
                     LiteRtChunkRestorationBackend(liteRtRuntime)
-                else -> null
-            }
+                } else {
+                    null
+                }
             val plan = controller.buildPlan(level, degradation, neuralBackend)
 
             // Pass 2: Optional Pre-Model Resample (e.g. 96/32 kHz -> 44.1 kHz Apollo native) ->
@@ -451,16 +429,11 @@ class ReconstructionJobManager(
                 runCatching { flacEncoder.close() }
                 throw t
             }
-            val baseValidation = qualityValidator.buildReport(
+            val validationReport = qualityValidator.buildReport(
                 honestBackendLabel = plan.backendDescription,
                 neuralChunksVerified = neuralChunksOk,
                 totalChunksProcessed = totalChunks
             )
-            val validationReport = if (remoteFallbackWarning != null) {
-                baseValidation.copy(warnings = (baseValidation.warnings + remoteFallbackWarning).distinct())
-            } else {
-                baseValidation
-            }
 
             // Pass 3: Bit-Exact RFC 9639 Decode-Back Verification!
             emit("Verifying 24-bit/44.1 kHz FLAC integrity (bit-exact decode + MD5)...", 0.91f)
