@@ -18,7 +18,6 @@ object SettingsSearchIndex {
 
     val entries: List<SettingsSearchEntry> = listOf(
         SettingsSearchEntry("quality", "Wi-Fi & Cellular Quality", "Streaming bitrate & Lossless FLAC cache", "flac lossless bitrate wifi mobile audio", "MEDIA_QUALITY"),
-        SettingsSearchEntry("dsp_v2", "Studio DSP v2 & AutoEQ", "Headphone curves, Bauer bs2b crossfeed, HRTF, Limiter", "autoeq eq crossfeed hrtf limiter headphone", "MEDIA_QUALITY"),
         SettingsSearchEntry("night", "Night Listening Mode", "Soft bedtime loudness ceiling & warm treble roll-off", "night sleep bedtime quiet warm soft", "MEDIA_QUALITY"),
         SettingsSearchEntry("pedalboard", "Pedalboard Studio FX", "Noise Gate, Tube Warmth soft-clipper & Stereo Chorus", "pedalboard chorus warmth gate distortion fx", "MEDIA_QUALITY"),
         SettingsSearchEntry("skip_silence", "Skip Silence", "Trim dead air automatically during playback", "silence skip podcast dead air", "MEDIA_QUALITY"),
