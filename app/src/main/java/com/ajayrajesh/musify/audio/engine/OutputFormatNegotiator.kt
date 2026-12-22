@@ -248,7 +248,7 @@ object OutputFormatNegotiator {
         sampleRateHz: Int,
         channelMask: Int
     ): Boolean {
-        val advertised = deviceEncodings.isEmpty() || deviceEncodings.contains(AudioFormat.ENCODING_PCM_24BIT_PACKED)
+        val advertised = deviceEncodings.contains(AudioFormat.ENCODING_PCM_24BIT_PACKED)
         if (!advertised) return false
         return safeMinBufferPositive(sampleRateHz, channelMask, AudioFormat.ENCODING_PCM_24BIT_PACKED)
     }
