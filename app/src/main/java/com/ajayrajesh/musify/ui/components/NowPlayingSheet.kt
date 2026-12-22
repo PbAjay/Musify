@@ -68,6 +68,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
+import com.ajayrajesh.musify.christmas.ChristmasAlbumFrostOverlay
+import com.ajayrajesh.musify.christmas.rememberIsChristmasActive
 import coil.imageLoader
 import coil.request.CachePolicy
 import coil.request.ImageRequest
@@ -587,6 +589,13 @@ fun NowPlayingSheet(
                             .blur(if (isCrossfading && !lyricsOnTop) ((1f - smoothCrossfadeProgress).coerceIn(0f, 1f) * 6f).dp else coverBlurRadius)
                             .alpha(1f - lyricsReveal * 0.28f)
                     )
+
+                    if (rememberIsChristmasActive() && !lyricsOnTop) {
+                        ChristmasAlbumFrostOverlay(
+                            trackId = track.id,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
 
                     // Warm artwork-tinted frosted veil & top/bottom depth vignette for crisp lyrics contrast
                     if (lyricsReveal > 0.01f) {
