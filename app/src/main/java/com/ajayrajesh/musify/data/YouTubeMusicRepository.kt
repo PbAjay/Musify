@@ -937,9 +937,10 @@ class YouTubeMusicRepository {
                         // Pool saturated by concurrent resolutions: leave this candidate "unknown", don't block.
                     }
                 }
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(6)
+                val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(2_200)
                 var graceDeadline = Long.MAX_VALUE
                 var pending = submitted
+                val topCand = batch.firstOrNull()
                 while (pending > 0) {
                     val waitNs = minOf(deadline, graceDeadline) - System.nanoTime()
                     if (waitNs <= 0) break
@@ -949,11 +950,12 @@ class YouTubeMusicRepository {
                     when (outcome) {
                         ProbeOutcome.OK -> {
                             verified.add(cand)
-                            // First healthy stream found: short grace window for the rest, then go.
+                            // Fast-start: if our #1 top-ranked stream passed immediately, start right away!
+                            if (cand == topCand) break
                             if (graceDeadline == Long.MAX_VALUE) {
-                                graceDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(400)
+                                graceDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(120)
                             }
-                            if (verified.size >= 3) break
+                            if (verified.size >= 2) break
                         }
                         ProbeOutcome.HARD_REJECT -> rejected.add(cand)
                         ProbeOutcome.TRANSIENT_ERROR -> Unit // availability unknown, NOT rejected
@@ -1482,14 +1484,13 @@ class YouTubeMusicRepository {
         if (streams.isEmpty()) return null
         return when (quality) {
             AudioQuality.LOW -> {
-                val under56 = streams.filter { it.bitrateKbps in 16..56 }
-                val pool = under56.ifEmpty { streams }
-                pool.minWithOrNull(
-                    compareBy<CandidateStream> { it.bitrateKbps }.thenBy { if (isOpus(it)) 0 else 1 }
-                )
+                // Data Saver floor: never pick low-grade 16-48 kbps when clean >= 64 kbps Opus is available
+                val cleanLow = streams.filter { it.bitrateKbps >= 64 }
+                val pool = cleanLow.ifEmpty { streams }
+                closestTo(pool, 96)
             }
-            AudioQuality.NORMAL -> closestTo(streams, 70)
-            AudioQuality.HIGH, AudioQuality.AUTO -> closestTo(streams, 128)
+            AudioQuality.NORMAL -> closestTo(streams, 128)
+            AudioQuality.HIGH, AudioQuality.AUTO -> closestTo(streams, 160)
             AudioQuality.VERY_HIGH -> {
                 val pool = flacFirst(streams)
                 pool.maxWithOrNull(
