@@ -94,7 +94,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.ajayrajesh.musify.R
+import androidx.compose.ui.platform.LocalContext
 import com.ajayrajesh.musify.audio.MusifyAudioEnhancer
+import com.ajayrajesh.musify.christmas.ChristmasFestiveLightsBar
+import com.ajayrajesh.musify.christmas.ChristmasSeasonManager
+import com.ajayrajesh.musify.christmas.ChristmasSnowCapOverlay
+import com.ajayrajesh.musify.christmas.rememberIsChristmasActive
 import com.ajayrajesh.musify.model.MixPreset
 import com.ajayrajesh.musify.model.Song
 import com.ajayrajesh.musify.ui.components.MusifyMediaArtCatalog
@@ -274,6 +279,12 @@ fun HomeScreen(
             .statusBarsPadding(),
         contentPadding = PaddingValues(bottom = 32.dp)
     ) {
+        if (rememberIsChristmasActive()) {
+            item {
+                ChristmasFestiveLightsBar()
+            }
+        }
+
         // 1. Brand Header: Musify By Ajay Rajesh + Bell (Stats) + Avatar (Settings)
         item {
             Row(
@@ -295,8 +306,13 @@ fun HomeScreen(
                             )
                             .clip(RoundedCornerShape(14.dp))
                     ) {
+                        val isXmas = rememberIsChristmasActive()
+                        val ctx = LocalContext.current
+                        val xmasLogoId = remember(isXmas) {
+                            if (isXmas) ChristmasSeasonManager.resolveDrawableId(ctx, "christmas_musify_logo") else 0
+                        }
                         Image(
-                            painter = painterResource(id = R.drawable.ic_musify_brand_logo),
+                            painter = painterResource(id = if (xmasLogoId != 0) xmasLogoId else R.drawable.ic_musify_brand_logo),
                             contentDescription = "Musify",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
@@ -969,6 +985,13 @@ private fun HeroMoodBannerCard(
                     modifier = Modifier.size(30.dp)
                 )
             }
+            if (rememberIsChristmasActive()) {
+                ChristmasSnowCapOverlay(
+                    modifier = Modifier.align(Alignment.TopCenter),
+                    heightDp = 42,
+                    alpha = 0.92f
+                )
+            }
         }
     }
 }
@@ -1260,6 +1283,13 @@ private fun StationRadioCard(
                     modifier = Modifier.align(Alignment.BottomStart)
                 )
             }
+            if (rememberIsChristmasActive()) {
+                ChristmasSnowCapOverlay(
+                    modifier = Modifier.align(Alignment.TopCenter),
+                    heightDp = 30,
+                    alpha = 0.90f
+                )
+            }
         }
         Spacer(Modifier.height(6.dp))
         Text(preset.subtitle, color = MusifyTextMuted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -1301,6 +1331,13 @@ private fun AlbumTrackCard(song: Song, onMoreClick: () -> Unit = {}, onClick: ()
                 modifier = Modifier.fillMaxSize()
             )
             SpecularSheenOverlay(modifier = Modifier.matchParentSize(), topAlpha = 0.12f)
+            if (rememberIsChristmasActive()) {
+                ChristmasSnowCapOverlay(
+                    modifier = Modifier.align(Alignment.TopCenter),
+                    heightDp = 28,
+                    alpha = 0.90f
+                )
+            }
         }
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
