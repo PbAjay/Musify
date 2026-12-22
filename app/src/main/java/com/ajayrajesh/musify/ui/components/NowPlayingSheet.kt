@@ -78,7 +78,6 @@ import com.ajayrajesh.musify.audio.MusifyAudioEnhancer
 import com.ajayrajesh.musify.audio.core.MusifyNeuralCore
 import com.ajayrajesh.musify.audio.reconstruction.ReconstructionQualityLevel
 import com.ajayrajesh.musify.audio.reconstruction.ReconstructionStatus
-import com.ajayrajesh.musify.data.lyrics.LyricsOffsetStore
 import com.ajayrajesh.musify.data.lyrics.LyricsRomanizer
 import com.ajayrajesh.musify.model.AudioFxPreset
 import com.ajayrajesh.musify.model.LyricLine
@@ -278,8 +277,6 @@ fun NowPlayingSheet(
 
     var modal by remember { mutableStateOf(NowPlayingModal.NONE) }
     var lyricsOnTop by remember(track.id) { mutableStateOf(false) }
-    var activeDeckStyle by remember { mutableStateOf(PlayerDeckStyle.CLASSIC_CARD) }
-    var showPitchGuide by remember { mutableStateOf(false) }
     var scrubbing by remember { mutableStateOf(false) }
     var scrubMs by remember { mutableFloatStateOf(0f) }
     var swipeDragAccum by remember { mutableFloatStateOf(0f) }
@@ -574,32 +571,6 @@ fun NowPlayingSheet(
                         ) { lyricsOnTop = !lyricsOnTop },
                     contentAlignment = Alignment.Center
                 ) {
-                    // Optional Obsidian Glass 2.0 alternate decks (Vinyl Turntable / 18-Band Audiophile Scope)
-                    if (!lyricsOnTop && activeDeckStyle == PlayerDeckStyle.VINYL_TURNTABLE) {
-                        VinylTurntableDeck(
-                            artworkUrl = activeCoverUrl,
-                            accentColor = themeAccent,
-                            isPlaying = isActivelyPlaying,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else if (!lyricsOnTop && activeDeckStyle == PlayerDeckStyle.AUDIOPHILE_MINIMAL) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color(0xFF0C0B14))
-                                .padding(10.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            AudiophileMinimalDeck(
-                                artworkUrl = activeCoverUrl,
-                                title = track.title,
-                                codecLabel = state.currentCredits?.audioCodec.orEmpty(),
-                                accentColor = themeAccent,
-                                secondaryAccent = activeCoverPalette.secondary,
-                                isPlaying = isActivelyPlaying
-                            )
-                        }
-                    } else {
                     // Base artwork layer (blurs cleanly into the warm glass backdrop when lyrics reveal)
                     AsyncImage(
                         model = hdCoverRequest,
@@ -616,71 +587,6 @@ fun NowPlayingSheet(
                             .blur(if (isCrossfading && !lyricsOnTop) ((1f - smoothCrossfadeProgress).coerceIn(0f, 1f) * 6f).dp else coverBlurRadius)
                             .alpha(1f - lyricsReveal * 0.28f)
                     )
-                    }
-
-                    // Compact top-right Deck Switcher & Live Pitch Guide pills (subtle, non-intrusive)
-                    if (!lyricsOnTop) {
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .zIndex(3f)
-                                .padding(10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(Color.Black.copy(alpha = 0.50f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(50))
-                                    .clickable {
-                                        val entries = PlayerDeckStyle.entries
-                                        activeDeckStyle = entries[(entries.indexOf(activeDeckStyle) + 1) % entries.size]
-                                    }
-                                    .padding(horizontal = 9.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = when (activeDeckStyle) {
-                                        PlayerDeckStyle.CLASSIC_CARD -> "Card"
-                                        PlayerDeckStyle.VINYL_TURNTABLE -> "Vinyl"
-                                        PlayerDeckStyle.AUDIOPHILE_MINIMAL -> "Scope"
-                                    },
-                                    color = Color.White,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(if (showPitchGuide) themeAccent.copy(alpha = 0.34f) else Color.Black.copy(alpha = 0.50f))
-                                    .border(
-                                        1.dp,
-                                        if (showPitchGuide) themeAccent.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.18f),
-                                        RoundedCornerShape(50)
-                                    )
-                                    .clickable { showPitchGuide = !showPitchGuide }
-                                    .padding(horizontal = 9.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = "Pitch",
-                                    color = Color.White,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-
-                    if (!lyricsOnTop && showPitchGuide) {
-                        LivePitchGuideOverlay(
-                            accentColor = themeAccent,
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .zIndex(3f)
-                                .padding(10.dp)
-                        )
-                    }
 
                     // Warm artwork-tinted frosted veil & top/bottom depth vignette for crisp lyrics contrast
                     if (lyricsReveal > 0.01f) {
@@ -2075,10 +1981,6 @@ private fun CardSyncedLyricsLayer(
 ) {
     val ctx = LocalContext.current
     val reducedMotion = rememberReducedMotionEnabled()
-    val offsetStore = remember(ctx) {
-        LyricsOffsetStore(File(ctx.filesDir, "musify_lyrics_offsets.tsv"))
-    }
-    var syncOffsetMs by remember(trackId) { mutableLongStateOf(offsetStore.getOffsetMs(trackId)) }
     var romanizeEnabled by remember(trackId) { mutableStateOf(false) }
 
     val synced = remember(lyrics) {
@@ -2130,30 +2032,27 @@ private fun CardSyncedLyricsLayer(
 
     var anchorPosMs by remember(lyrics) { mutableLongStateOf(positionMs) }
     var anchorNanos by remember(lyrics) { mutableLongStateOf(System.nanoTime()) }
-    var displayIndex by remember(lyrics, syncOffsetMs) {
-        val adj = (positionMs + syncOffsetMs).coerceAtLeast(0L)
-        mutableFloatStateOf(computeTargetLyricIndex(synced, lines.size, adj, totalDurationMs))
+    var displayIndex by remember(lyrics) {
+        mutableFloatStateOf(computeTargetLyricIndex(synced, lines.size, positionMs.coerceAtLeast(0L), totalDurationMs))
     }
 
-    LaunchedEffect(positionMs, lyrics, syncOffsetMs) {
+    LaunchedEffect(positionMs, lyrics) {
         anchorPosMs = positionMs
         anchorNanos = System.nanoTime()
         if (!isPlaying) {
-            val adj = (positionMs + syncOffsetMs).coerceAtLeast(0L)
-            displayIndex = computeTargetLyricIndex(synced, lines.size, adj, totalDurationMs)
+            displayIndex = computeTargetLyricIndex(synced, lines.size, positionMs.coerceAtLeast(0L), totalDurationMs)
         }
     }
 
-    LaunchedEffect(lyrics, isPlaying, totalDurationMs, syncOffsetMs, reducedMotion) {
+    LaunchedEffect(lyrics, isPlaying, totalDurationMs, reducedMotion) {
         if (!isPlaying) {
-            val adj = (anchorPosMs + syncOffsetMs).coerceAtLeast(0L)
-            displayIndex = computeTargetLyricIndex(synced, lines.size, adj, totalDurationMs)
+            displayIndex = computeTargetLyricIndex(synced, lines.size, anchorPosMs.coerceAtLeast(0L), totalDurationMs)
             return@LaunchedEffect
         }
         while (true) {
             withFrameNanos {
                 val elapsedMs = ((System.nanoTime() - anchorNanos) / 1_000_000L).coerceIn(0L, 900L)
-                val livePos = (anchorPosMs + elapsedMs + syncOffsetMs).coerceIn(0L, totalDurationMs.coerceAtLeast(1L))
+                val livePos = (anchorPosMs + elapsedMs).coerceIn(0L, totalDurationMs.coerceAtLeast(1L))
                 val target = computeTargetLyricIndex(synced, lines.size, livePos, totalDurationMs)
                 val diff = target - displayIndex
                 displayIndex = if (reducedMotion || abs(diff) > 3.5f) target else displayIndex + diff * 0.14f
@@ -2204,7 +2103,7 @@ private fun CardSyncedLyricsLayer(
                         .then(
                             if (revealProgress > 0.7f && seekTimeMs != null) {
                                 Modifier.clickable {
-                                    onSeekToLineMs((seekTimeMs - syncOffsetMs).coerceAtLeast(0L))
+                                    onSeekToLineMs(seekTimeMs.coerceAtLeast(0L))
                                 }
                             } else Modifier
                         )
@@ -2222,46 +2121,6 @@ private fun CardSyncedLyricsLayer(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (synced.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(Color.Black.copy(alpha = 0.56f))
-                            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(50))
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "−",
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.clickable {
-                                syncOffsetMs = offsetStore.nudgeOffsetMs(trackId, -100L)
-                            }
-                        )
-                        Text(
-                            text = if (syncOffsetMs == 0L) "0ms" else "${if (syncOffsetMs > 0) "+" else ""}${syncOffsetMs}ms",
-                            color = if (syncOffsetMs == 0L) Color.White.copy(alpha = 0.78f) else MusifyMintStatus,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.clickable {
-                                offsetStore.clearOffset(trackId)
-                                syncOffsetMs = 0L
-                            }
-                        )
-                        Text(
-                            text = "+",
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.clickable {
-                                syncOffsetMs = offsetStore.nudgeOffsetMs(trackId, 100L)
-                            }
-                        )
-                    }
-                }
                 if (canRomanize) {
                     Box(
                         modifier = Modifier
