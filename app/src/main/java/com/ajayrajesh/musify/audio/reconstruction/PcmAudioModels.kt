@@ -63,20 +63,6 @@ data class InstalledModelInfo(
     val installedAt: Long = 0L
 )
 
-data class RemoteServerInfo(
-    val baseUrl: String = "",
-    val modelName: String = "",
-    val modelVersion: String = "",
-    val adapterName: String = "",
-    val preferredSampleRateHz: Int = 44_100,
-    val supportedSampleRates: List<Int> = emptyList(),
-    val maxChunkFrames: Int = 132_300,
-    val authRequired: Boolean = false,
-    val verifiedAtMs: Long = 0L
-) {
-    val exactModelIdentity: String get() = "$modelName@$modelVersion"
-}
-
 enum class DegradationSeverity(val label: String) {
     CLEAN("Clean Source"),
     LIGHT("Light Compression"),
@@ -113,7 +99,6 @@ enum class ReconstructionQualityLevel(
     val stereoCoherenceStrength: Float,
     val multiStagePasses: Int,
     val allowNeuralBackend: Boolean,
-    val preferRemoteForHeavyModels: Boolean,
     val encodeFlac24Bit441kHz: Boolean
 ) {
     LOW(
@@ -127,7 +112,6 @@ enum class ReconstructionQualityLevel(
         stereoCoherenceStrength = 0.0f,
         multiStagePasses = 1,
         allowNeuralBackend = false,
-        preferRemoteForHeavyModels = false,
         encodeFlac24Bit441kHz = true
     ),
     MEDIUM(
@@ -141,7 +125,6 @@ enum class ReconstructionQualityLevel(
         stereoCoherenceStrength = 0.15f,
         multiStagePasses = 1,
         allowNeuralBackend = true,
-        preferRemoteForHeavyModels = false,
         encodeFlac24Bit441kHz = true
     ),
     HIGH(
@@ -155,7 +138,6 @@ enum class ReconstructionQualityLevel(
         stereoCoherenceStrength = 0.28f,
         multiStagePasses = 1,
         allowNeuralBackend = true,
-        preferRemoteForHeavyModels = false,
         encodeFlac24Bit441kHz = true
     ),
     VERY_HIGH(
@@ -169,7 +151,6 @@ enum class ReconstructionQualityLevel(
         stereoCoherenceStrength = 0.38f,
         multiStagePasses = 2,
         allowNeuralBackend = true,
-        preferRemoteForHeavyModels = true,
         encodeFlac24Bit441kHz = true
     ),
     BEST_AVAILABLE_LOSSLESS(
@@ -183,7 +164,6 @@ enum class ReconstructionQualityLevel(
         stereoCoherenceStrength = 0.45f,
         multiStagePasses = 2,
         allowNeuralBackend = true,
-        preferRemoteForHeavyModels = true,
         encodeFlac24Bit441kHz = true
     )
 }
