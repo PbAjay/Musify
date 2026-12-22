@@ -313,8 +313,8 @@ class MusifyRoutingDataSourceFactory(
                     .setUserAgent(ua)
                     .setDefaultRequestProperties(headers)
                     .setAllowCrossProtocolRedirects(true)
-                    .setConnectTimeoutMs(if (isGoogleVideo) 7_000 else 12_000)
-                    .setReadTimeoutMs(if (isGoogleVideo) 8_000 else 18_000)
+                    .setConnectTimeoutMs(if (isGoogleVideo) 12_000 else 14_000)
+                    .setReadTimeoutMs(if (isGoogleVideo) 15_000 else 20_000)
                 val ds: DataSource = if (isGoogleVideo && (uri.scheme.equals("https", ignoreCase = true) || uri.scheme.equals("http", ignoreCase = true))) {
                     ChunkedYouTubeDataSource(httpFactory.createDataSource())
                 } else {
@@ -362,6 +362,7 @@ Int, length: Int): Int {
         private var totalContentLength: Long = C.LENGTH_UNSET.toLong()
         private var chunkRemaining: Long = 0L
         private var chunkBytesRead: Long = 0L
+        private var consecutiveZeroReadReopens: Int = 0
         private var reachedEof: Boolean = false
 
         override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {
@@ -375,6 +376,7 @@ Int, length: Int): Int {
             totalContentLength = C.LENGTH_UNSET.toLong()
             chunkRemaining = 0L
             chunkBytesRead = 0L
+            consecutiveZeroReadReopens = 0
             reachedEof = false
 
             // If ExoPlayer requested a bounded sub-range (e.g. WebM Cues / MP4 moov), pass through.
@@ -423,6 +425,13 @@ Int, length: Int): Int {
                     val hitKnownEnd = totalContentLength != C.LENGTH_UNSET.toLong() && currentPos >= totalContentLength
                     val shortFinalChunkWithUnknownTotal = totalContentLength == C.LENGTH_UNSET.toLong() &&
                         chunkRemaining != Long.MAX_VALUE && chunkBytesRead in 1L until CHUNK_SIZE_BYTES
+                    val hasMoreKnownBytes = totalContentLength != C.LENGTH_UNSET.toLong() && currentPos < totalContentLength
+                    if (chunkBytesRead == 0L && hasMoreKnownBytes && consecutiveZeroReadReopens < 2) {
+                        // Transient empty TCP close mid-song while known bytes remain: reopen range cleanly.
+                        consecutiveZeroReadReopens++
+                        chunkRemaining = 0L
+                        continue
+                    }
                     if (hitKnownEnd || shortFinalChunkWithUnknownTotal || chunkBytesRead == 0L) {
                         reachedEof = true
                         return C.RESULT_END_OF_INPUT
@@ -432,6 +441,7 @@ Int, length: Int): Int {
                     continue
                 }
 
+                consecutiveZeroReadReopens = 0
                 currentPos += read.toLong()
                 chunkBytesRead += read.toLong()
                 if (chunkRemaining != Long.MAX_VALUE) {
@@ -521,12 +531,13 @@ Int, length: Int): Int {
             runCatching { inner.close() }
             chunkRemaining = 0L
             chunkBytesRead = 0L
+            consecutiveZeroReadReopens = 0
             reachedEof = false
             baseSpec = null
         }
 
         private companion object {
-            const val CHUNK_SIZE_BYTES = 512L * 1024L
+            const val CHUNK_SIZE_BYTES = 2L * 1024L * 1024L
         }
     }
 
