@@ -301,12 +301,24 @@ class TasteEngine {
         val liveEmotion = detectCurrentEmotion(history, currentSong)
 
         val recentPlayedIds = history.take(recentExclusionCount).mapTo(mutableSetOf()) { it.song.id }
-        val heavilySkippedArtists = history
-            .filter { it.skippedEarly }
-            .groupingBy { primaryArtist(it.song.artist).lowercase() }
-            .eachCount()
-            .filterValues { it >= 2 }
-            .keys
+        val completedArtistAffinity = mutableMapOf<String, Double>()
+        val skippedArtistCounts = mutableMapOf<String, Int>()
+        for (rec in history) {
+            val allArtists = splitAllArtists(rec.song.artist)
+            for (art in allArtists) {
+                if (rec.skippedEarly) {
+                    skippedArtistCounts[art] = (skippedArtistCounts[art] ?: 0) + 1
+                } else if (rec.completed || rec.listenedMs >= 45_000L) {
+                    completedArtistAffinity[art] = (completedArtistAffinity[art] ?: 0.0) + if (rec.completed) 1.5 else 0.8
+                }
+            }
+        }
+        for (liked in likedSongs) {
+            for (art in splitAllArtists(liked.artist)) {
+                completedArtistAffinity[art] = (completedArtistAffinity[art] ?: 0.0) + 2.2
+            }
+        }
+        val heavilySkippedArtists = skippedArtistCounts.filterValues { it >= 2 }.keys
 
         val currentSignals = currentSong?.let { extractRichSignals(it) }
         val currentGenres = currentSignals?.typeAndGenre.orEmpty()
@@ -353,8 +365,11 @@ class TasteEngine {
                     emotionScore += 6.5
                 }
 
-                // 3. Controlled artist & composer score (logarithmic cap so one artist never dominates)
-                val rawArtistPref = ln(1.0 + (artistRankMap[candArtistLower] ?: 0).toDouble()) * 3.8
+                // 3. Controlled multi-artist, co-artist & composer score (learns ALL artists & completion rate)
+                val candAllArtists = splitAllArtists(candidate.artist)
+                val bestCoArtistCompletion = candAllArtists.maxOfOrNull { a -> completedArtistAffinity[a] ?: 0.0 } ?: 0.0
+                val rawArtistPref = ln(1.0 + (artistRankMap[candArtistLower] ?: 0).toDouble()) * 3.8 +
+                    ln(1.0 + bestCoArtistCompletion) * 5.2
                 val candidateDirectors = candidate.tags.mapNotNull { t ->
                     val lt = t.lowercase()
                     when {
@@ -912,6 +927,25 @@ class TasteEngine {
 
         val haystack = "${song.title} ${song.artist} ${song.album}".lowercase()
 
+        // Detect regional language directly from Unicode script in title/artist/album
+        if (haystack.any { it in 'ഀ'..'ൿ' }) typeGenre.add("malayalam")
+        if (haystack.any { it in '஀'..'௿' }) typeGenre.add("tamil")
+        if (haystack.any { it in 'ऀ'..'ॿ' }) typeGenre.add("hindi")
+        if (haystack.any { it in 'ఀ'..'౿' }) typeGenre.add("telugu")
+        if (haystack.any { it in 'ಀ'..'೿' }) typeGenre.add("kannada")
+
+        // Infer musical style & language from known composers & regional/indie artists
+        val artistStyleMap = listOf(
+            listOf("sushin shyam", "vishnu vijay", "jakes bejoy", "hesham abdul wahab", "rex vijayan", "gopi sundar", "shaan rahman", "bijibal", "m. jayachandran", "vineeth sreenivasan", "dabzee", "fejo", "vedan", "thirumaLi", "lil payyan", "hanumankind") to listOf("malayalam", "indie"),
+            listOf("anirudh", "santhosh narayanan", "sai abhyankkar", "yuvan shankar raja", "harris jayaraj", "g. v. prakash", "dhee", "paal dabba", "saurav srisan", "pradeep kumar", "sid sriram", "a. r. rahman", "ar rahman", "ilayaraja", "sean roldan", "govind vasantha") to listOf("tamil", "melody"),
+            listOf("arijit singh", "pritam", "amit trivedi", "vishal mishra", "anuv jain", "aditya rikhari", "prateek kuhad", "shreya ghoshal", "sonu nigam", "darshan raval", "jubin nautiyal", "atif aslam") to listOf("hindi", "melody")
+        )
+        for ((names, tags) in artistStyleMap) {
+            if (names.any { n -> haystack.contains(n.lowercase()) }) {
+                typeGenre.addAll(tags)
+            }
+        }
+
         val genreKeywords = listOf(
             "malayalam" to "malayalam",
             "tamil" to "tamil",
@@ -1171,6 +1205,12 @@ class TasteEngine {
      * Infers a normalized 8-D [AudioVibeVector] from a song's extracted musical signals so
      * [VibeAttributesFilter] can score every candidate even before PCM decoding.
      */
+    private fun splitAllArtists(rawArtist: String): List<String> =
+        rawArtist.split(Regex(",|&|\bfeat\.?\b|\bft\.?\b|\bx\b", RegexOption.IGNORE_CASE))
+            .map { it.trim().lowercase() }
+            .filter { it.length >= 2 && it != "unknown artist" && it != "musify artist" }
+            .distinct()
+
     fun estimateAudioVibeVector(song: Song, signals: SongSignals? = null): AudioVibeVector {
         val sig = signals ?: extractRichSignals(song)
         val tokens = (sig.typeAndGenre + sig.emotions + song.tags.map { it.lowercase() }).toSet()
