@@ -107,12 +107,14 @@ class Biquad64 {
 
     fun setLowShelf(sampleRate: Int, freqHz: Double, gainDb: Double, slope: Double = 0.7071) {
         val sr = sampleRate.coerceAtLeast(ENGINE_MIN_SAMPLE_RATE).toDouble()
-        val f0 = freqHz.coerceIn(20.0, sr * 0.45)
-        val a = Math.pow(10.0, gainDb / 40.0)
+        val f0 = (if (freqHz.isFinite()) freqHz else 120.0).coerceIn(20.0, sr * 0.45)
+        val safeGainDb = (if (gainDb.isFinite()) gainDb else 0.0).coerceIn(-24.0, 24.0)
+        val safeSlope = (if (slope.isFinite()) slope else 0.7071).coerceIn(0.1, 10.0)
+        val a = Math.pow(10.0, safeGainDb / 40.0)
         val w0 = 2.0 * Math.PI * f0 / sr
         val cosW0 = Math.cos(w0)
         val sinW0 = Math.sin(w0)
-        val alpha = sinW0 / (2.0 * slope.coerceAtLeast(0.1))
+        val alpha = sinW0 / (2.0 * safeSlope)
         val twoSqrtAAlpha = 2.0 * Math.sqrt(a) * alpha
         val a0 = (a + 1.0) + (a - 1.0) * cosW0 + twoSqrtAAlpha
         b0 = (a * ((a + 1.0) - (a - 1.0) * cosW0 + twoSqrtAAlpha)) / a0
