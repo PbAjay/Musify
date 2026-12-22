@@ -38,8 +38,8 @@ class GenuineFlacServerSource(context: Context) {
     /** songId -> time of a "no genuine FLAC on server" answer (avoids re-searching constantly). */
     private val missCache = ConcurrentHashMap<String, Long>()
     private val hitCache = ConcurrentHashMap<String, Pair<Long, SubsonicFlacClient.Match>>()
-    /** songIds whose server FLAC failed to play this session; never retried until restart. */
-    private val failedThisSession: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    /** songIds whose server FLAC recently failed; cooled down for 5 minutes instead of permanently blacklisted. */
+    private val failedCooldown: ConcurrentHashMap<String, Long> = ConcurrentHashMap()
 
     init {
         loadFromPrefs()
@@ -81,7 +81,7 @@ class GenuineFlacServerSource(context: Context) {
             .apply()
         missCache.clear()
         hitCache.clear()
-        failedThisSession.clear()
+        failedCooldown.clear()
         loadFromPrefs()
         null
     }
@@ -90,19 +90,20 @@ class GenuineFlacServerSource(context: Context) {
         prefs.edit().clear().apply()
         missCache.clear()
         hitCache.clear()
-        failedThisSession.clear()
+        failedCooldown.clear()
         loadFromPrefs()
     }
 
     fun markPlaybackFailed(songId: String) {
-        failedThisSession.add(songId)
+        failedCooldown[songId] = System.currentTimeMillis()
         hitCache.remove(songId)
     }
 
     /** Genuine-FLAC match for [song] on the server, or null (never throws, never returns a lossy file). */
     suspend fun findFor(song: Song): SubsonicFlacClient.Match? {
         val c = client ?: return null
-        if (song.id in failedThisSession) return null
+        val failedAt = failedCooldown[song.id]
+        if (failedAt != null && (System.currentTimeMillis() - failedAt) < 300_000L) return null
         val now = System.currentTimeMillis()
         missCache[song.id]?.let { if (now - it < MISS_TTL_MS) return null }
         hitCache[song.id]?.let { (t, m) -> if (now - t < HIT_TTL_MS) return m }
