@@ -2275,31 +2275,92 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
 
         val playedOrCurrent = state.queue.take(idx + 1)
         val remaining = state.queue.drop(idx + 1)
-        if (remaining.isEmpty()) return
 
-        val reorderedUpcoming = if (nextMode) {
-            tasteEngine.rankUpcomingCandidates(
-                candidates = remaining,
-                currentSong = current,
-                history = _history.value,
-                likedSongs = _likedSongs.value,
-                onboarding = _onboarding.value
-            )
-        } else {
+        if (!nextMode) {
+            // Normal Queue: cancel any AI refresh and immediately restore pure original order
+            queueExpandJob?.cancel()
+            isExpandingQueue = false
             val baseUpcoming = baseUnrankedQueue.filterNot { q -> playedOrCurrent.any { it.id == q.id } }
-            if (baseUpcoming.isNotEmpty()) baseUpcoming else remaining
+            val restored = if (baseUpcoming.isNotEmpty()) baseUpcoming else remaining
+            _playerState.update { it.copy(queue = playedOrCurrent + restored) }
+            _snackbarMessage.value = "Normal Queue ON • Standard playlist order"
+            return
         }
 
-        _playerState.update {
-            it.copy(queue = playedOrCurrent + reorderedUpcoming)
-        }
-        if (nextMode) {
-            ensureEndlessQueue(current, playedOrCurrent + reorderedUpcoming)
-        }
-        _snackbarMessage.value = if (nextMode) {
-            "AI Taste Queue ON • Ranked for your personal taste"
-        } else {
-            "Normal Queue ON • Standard playlist order"
+        // AI Taste Queue ON: immediately rank existing tracks, then actively fetch fresh taste-matched tracks!
+        val instantRanked = tasteEngine.rankUpcomingCandidates(
+            candidates = remaining,
+            currentSong = current,
+            history = _history.value,
+            likedSongs = _likedSongs.value,
+            onboarding = _onboarding.value
+        )
+        _playerState.update { it.copy(queue = playedOrCurrent + instantRanked) }
+        _snackbarMessage.value = "AI Taste Queue ON • Building queue for your taste..."
+
+        queueExpandJob?.cancel()
+        isExpandingQueue = true
+        queueExpandJob = viewModelScope.launch {
+            try {
+                val curKey = YouTubeMetadataNormalizer.coreTrackKey(current.title)
+                val seenIds = playedOrCurrent.mapTo(mutableSetOf()) { it.id }
+                val seenKeys = mutableSetOf<String>()
+                if (curKey.length >= 3) seenKeys.add(curKey)
+
+                val tastePool = mutableListOf<Song>()
+                fun addFresh(s: Song) {
+                    if (s.id in seenIds) return
+                    if (!YouTubeMetadataNormalizer.isQueueAdmissible(s)) return
+                    if (persistentQueueStore.isDismissed(s.id) || contentExclusionFilter.shouldFilterOut(s)) return
+                    val k = YouTubeMetadataNormalizer.coreTrackKey(s.title)
+                    if (k.length >= 3 && seenKeys.any { ex -> ex == k || (ex.length >= 5 && k.contains(ex)) || (k.length >= 5 && ex.contains(k)) }) return
+                    tastePool.add(s)
+                    seenIds.add(s.id)
+                    if (k.length >= 3) seenKeys.add(k)
+                }
+
+                // Pull fresh tracks from user's top liked/played artists & taste queries
+                val profile = _tasteProfile.value
+                val queries = mutableListOf<String>()
+                profile.topArtists.take(3).forEach { (art, _) ->
+                    if (art.length >= 2) queries.add("$art songs")
+                }
+                profile.recommendedQueries.take(2).forEach { q ->
+                    queries.add(q.replace(Regex("\b(mix|playlist)\b", RegexOption.IGNORE_CASE), "").trim())
+                }
+                val baseArtist = current.artist.substringBefore(",").substringBefore("&").trim()
+                if (baseArtist.length >= 2) {
+                    ytRepo.fetchSimilarArtists(baseArtist).take(2).forEach { sim ->
+                        queries.add("$sim top songs")
+                    }
+                }
+                for (q in queries.filter { it.isNotBlank() }.distinct().take(4)) {
+                    if (tastePool.size >= 24) break
+                    ytRepo.searchMusicOnly(q, _settings.value.youtubeApiKey).forEach { addFresh(it) }
+                }
+                // Blend in best remaining candidates as fallback if pool is small
+                if (tastePool.size < 10) {
+                    remaining.forEach { addFresh(it) }
+                }
+
+                if (tastePool.isNotEmpty() && _aiUpcomingMode.value) {
+                    val rankedTasteQueue = tasteEngine.rankUpcomingCandidates(
+                        candidates = tastePool,
+                        currentSong = current,
+                        history = _history.value,
+                        likedSongs = _likedSongs.value,
+                        onboarding = _onboarding.value
+                    )
+                    _playerState.update { st ->
+                        if (st.currentSong?.id != current.id || !_aiUpcomingMode.value) return@update st
+                        val curIdx = st.queue.indexOfFirst { it.id == current.id }.coerceAtLeast(0)
+                        val head = st.queue.take(curIdx + 1)
+                        st.copy(queue = head + rankedTasteQueue, currentIndex = curIdx)
+                    }
+                }
+            } finally {
+                isExpandingQueue = false
+            }
         }
     }
 
