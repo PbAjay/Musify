@@ -94,12 +94,12 @@ enum class AudioQuality(
     val targetBitrate: Int,
     val approxMbPerMinute: Float
 ) {
-    AUTO("Automatic", "Wi-Fi: Highest Available • Mobile: High Bitrate", 160, 1.2f),
-    LOW("Low", "Data Saver • ~1 MB per 3–4 min song", 40, 0.30f),
-    NORMAL("Medium", "Balanced stream • lightweight data use", 70, 0.5f),
-    HIGH("High", "High bitrate stream • Adaptive DSP", 128, 1.0f),
-    VERY_HIGH("Very High", "Highest available stream • Adaptive DSP", 160, 1.2f),
-    LOSSLESS_DAC("Lossless", "Full-track 24-bit / 44.1 kHz FLAC reconstruction • Highest source + Neural/DSP", 320, 10.5f);
+    AUTO("Automatic", "Wi-Fi: Highest Opus/FLAC • Mobile: High Bitrate Opus", 160, 1.2f),
+    LOW("Low", "Data Saver • Clean 96 kbps Opus • Adaptive DSP", 96, 0.72f),
+    NORMAL("Medium", "Balanced • 128 kbps Opus • Adaptive DSP", 128, 0.96f),
+    HIGH("High", "High Clarity • 160 kbps Opus • Adaptive DSP", 160, 1.2f),
+    VERY_HIGH("Very High", "Peak Stream • Highest Opus/FLAC • Full DSP", 256, 1.8f),
+    LOSSLESS_DAC("Lossless", "Full-track 24-bit / 44.1 kHz FLAC • Highest source + On-Device Restoration", 320, 10.5f);
 
     fun linkedEnhancerLevel(): EnhancerLevel = when (this) {
         LOW -> EnhancerLevel.X1
@@ -112,9 +112,9 @@ enum class AudioQuality(
 
 enum class SpatialAudioMode(val label: String, val shortBadge: String, val description: String) {
     MUSIFY_AI(
-        "Musify AI (Adaptive)",
-        "Musify AI",
-        "Unified PCM analysis, adaptive mastering & dynamic tonal balance"
+        "Musify EQ (Adaptive)",
+        "Musify EQ",
+        "Adaptive mastering, dynamic tonal balance & clean headroom"
     ),
     CONCERT_3D(
         "3D Atmos Dome",
