@@ -19,6 +19,12 @@ class WindowedSincResampler(
     val inputSampleRateHz: Int,
     val outputSampleRateHz: Int = 44_100
 ) {
+    init {
+        require(inputSampleRateHz > 0 && outputSampleRateHz > 0) {
+            "Sample rates must be positive (in=$inputSampleRateHz, out=$outputSampleRateHz)"
+        }
+    }
+
     private val step = inputSampleRateHz.toDouble() / outputSampleRateHz.toDouble()
     private val cutoffScale = minOf(1.0, outputSampleRateHz.toDouble() / inputSampleRateHz.toDouble()) * 0.94
     private val halfTaps = HALF_TAPS
