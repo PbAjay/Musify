@@ -1050,8 +1050,16 @@ class YouTubeMusicRepository {
                             fromYouTubeMusicSongs = false
                         )
                 }
-                .take(25)
                 .map { it.toSong(song.artist) }
+                .filter { it.id != song.id }
+                .distinctBy { it.id }
+                .distinctBy {
+                    val normTitle = TrackVersionMatcher.normalizeCoreText(it.title)
+                    val normArtist = TrackVersionMatcher.normalizeCoreText(it.artist.substringBefore(",").substringBefore("&"))
+                    val markers = TrackVersionMatcher.extractVersionMarkers(it.title).sorted().joinToString(",")
+                    "$normTitle|$normArtist|$markers|${it.durationSec / 10L}"
+                }
+                .take(25)
 
             val upgradedSongThumb = upgradeArtworkUrl(song.thumbnailUrl, 1200)
             val streamBestThumb = pickBestThumbnailUrl(info.thumbnails, song.id)
@@ -1199,7 +1207,11 @@ class YouTubeMusicRepository {
                     val body = resp.body?.string() ?: return@use
                     val root = JsonParser.parseString(body).asJsonObject
                     val status = root.getAsJsonObject("playabilityStatus")?.get("status")?.asString
-                    if (!status.equals("OK", ignoreCase = true)) return@use
+                    if (!status.equals("OK", ignoreCase = true)) {
+                        // Per-video playability restriction (e.g. UNPLAYABLE / LOGIN_REQUIRED / region block) is not a broken client.
+                        specSucceeded = true
+                        return@use
+                    }
 
                     val streamingData = root.getAsJsonObject("streamingData") ?: return@use
                     val parsed = mutableListOf<CandidateStream>()
@@ -1207,12 +1219,14 @@ class YouTubeMusicRepository {
                     parseInnertubeFormats(
                         array = streamingData.getAsJsonArray("adaptiveFormats"),
                         audioOnlyRequired = true,
+                        isProgressive = false,
                         clientUa = spec.ua,
                         out = parsed
                     )
                     parseInnertubeFormats(
                         array = streamingData.getAsJsonArray("formats"),
                         audioOnlyRequired = false,
+                        isProgressive = true,
                         clientUa = spec.ua,
                         out = parsed
                     )
@@ -1255,6 +1269,7 @@ class YouTubeMusicRepository {
     private fun parseInnertubeFormats(
         array: JsonArray?,
         audioOnlyRequired: Boolean,
+        isProgressive: Boolean,
         clientUa: String,
         out: MutableList<CandidateStream>
     ) {
@@ -1288,7 +1303,7 @@ class YouTubeMusicRepository {
                     codecName = if (isOpus) "WEBMA_OPUS" else "M4A",
                     mimeType = mime.substringBefore(";").trim(),
                     ext = if (isOpus) "webm" else "m4a",
-                    isProgressive = true,
+                    isProgressive = isProgressive,
                     userAgent = clientUa
                 )
             )
