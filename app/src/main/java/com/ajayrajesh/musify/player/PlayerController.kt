@@ -153,12 +153,16 @@ class PlayerController(
                 val result = runCatching { future.get() }
                 val mc = result.getOrNull()
                 if (mc == null) {
-                    // Reset failed future so subsequent play requests can cleanly reconnect!
+                    // Reset failed future and unblock UI loading spinner on connect failure.
                     controllerFuture = null
+                    pendingActions.clear()
+                    onBufferingChanged(false)
+                    onStreamError("MEDIA_CONTROLLER_CONNECT_FAILED")
                     return@addListener
                 }
                 controller = mc
                 mc.addListener(listener)
+                onPlaybackStateChanged(mc.isPlaying, false)
                 if (mc.playbackState == Player.STATE_ENDED && !hasReportedEndedForTrack && currentTrackId != null) {
                     hasReportedEndedForTrack = true
                     onPlaybackStateChanged(false, true)
@@ -188,7 +192,6 @@ class PlayerController(
         }
         artworkJob?.cancel()
         autoPlayWatchdogJob?.cancel()
-        initialStallWatchdogJob?.cancel()
         initialStallWatchdogJob?.cancel()
 
         isSwitchingTrack = true
@@ -385,7 +388,7 @@ class PlayerController(
 
     fun togglePlayPause() {
         val mc = controller ?: return
-        if (mc.isPlaying) {
+        if (mc.isPlaying || (mc.playWhenReady && mc.playbackState == Player.STATE_BUFFERING)) {
             cancelCrossfadeTail()
             autoPlayPendingForTrack = null
             initialStallWatchdogJob?.cancel()
