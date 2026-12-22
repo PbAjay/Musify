@@ -79,15 +79,19 @@ object MusifyAudioEnhancer {
             return
         }
 
-        releaseSessionEffectOnly()
-        currentSessionId = audioSessionId
-        hardwareCalibration = OutputHardwareOptimizer.detectAndCalibrate(appCtx)
-        _activeOutputLabel.value = hardwareCalibration.type.displayLabel
+        synchronized(this) {
+            releaseSessionEffectOnly()
+            currentSessionId = audioSessionId
+            hardwareCalibration = OutputHardwareOptimizer.detectAndCalibrate(appCtx)
+            _activeOutputLabel.value = hardwareCalibration.type.displayLabel
 
-        runCatching {
-            loudnessEnhancer = LoudnessEnhancer(audioSessionId).apply {
-                setTargetGain(if (normalizeVolume && activeMode != SpatialAudioMode.OFF) 120 else 0)
-                enabled = normalizeVolume && activeMode != SpatialAudioMode.OFF
+            val is16BitSink = processor.currentOutputEncoding() == androidx.media3.common.C.ENCODING_PCM_16BIT
+            val shouldEnableLoudness = is16BitSink && normalizeVolume && activeMode != SpatialAudioMode.OFF
+            runCatching {
+                loudnessEnhancer = LoudnessEnhancer(audioSessionId).apply {
+                    setTargetGain(if (shouldEnableLoudness) 120 else 0)
+                    enabled = shouldEnableLoudness
+                }
             }
         }
         pushDsp()
