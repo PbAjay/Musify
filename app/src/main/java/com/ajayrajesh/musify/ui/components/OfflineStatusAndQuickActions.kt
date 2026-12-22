@@ -105,14 +105,8 @@ fun OfflineStatusBanner(
 @Composable
 fun OpenSpotGreetingAndQuickActions(
     listenerName: String,
-    likedCount: Int,
-    downloadCount: Int,
-    onShuffleLiked: () -> Unit,
-    onOpenExplore: () -> Unit,
-    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val haptic = LocalHapticFeedback.current
     val (title, subtitle) = remember(listenerName) {
         val hr = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         DynamicGreetingProvider.greetingForHour(hr, listenerName)
@@ -121,48 +115,10 @@ fun OpenSpotGreetingAndQuickActions(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = 16.dp, vertical = 4.dp)
     ) {
-        Column {
-            Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
-            Text(subtitle, color = MusifyTextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            QuickActionChip(
-                icon = Icons.Rounded.Shuffle,
-                label = if (likedCount > 0) "Shuffle Liked ($likedCount)" else "Shuffle Mix",
-                accent = MusifyEmerald,
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onShuffleLiked()
-                }
-            )
-            QuickActionChip(
-                icon = Icons.Rounded.DownloadDone,
-                label = "Offline ($downloadCount)",
-                accent = MusifyVioletGlow,
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onOpenExplore()
-                }
-            )
-            QuickActionChip(
-                icon = Icons.Rounded.LibraryMusic,
-                label = "Studio",
-                accent = MusifyAccent,
-                modifier = Modifier.weight(0.78f),
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onOpenSettings()
-                }
-            )
-        }
+        Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+        Text(subtitle, color = MusifyTextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
