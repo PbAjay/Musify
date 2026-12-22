@@ -383,15 +383,7 @@ fun HomeScreen(
         // OpenSpot Dynamic Greeting + Quick Actions + Levyra Smart Resume
         item {
             OpenSpotGreetingAndQuickActions(
-                listenerName = currentUser?.displayName ?: settings.listenerName,
-                likedCount = likedSongs.size,
-                downloadCount = downloadedTracks.size,
-                onShuffleLiked = {
-                    vm.shufflePlayLikedOrHome()
-                    onOpenPlayer()
-                },
-                onOpenExplore = { onOpenExplore(null) },
-                onOpenSettings = onOpenSettings
+                listenerName = currentUser?.displayName ?: settings.listenerName
             )
             smartResume?.let { sess ->
                 SmartResumeBannerCard(
