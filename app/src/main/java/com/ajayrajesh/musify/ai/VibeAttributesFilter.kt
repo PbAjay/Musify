@@ -69,6 +69,9 @@ enum class VibeMoodPreset(
 object VibeAttributesFilter {
 
     fun matchesHardBounds(vec: AudioVibeVector, query: VibeAttributeQuery): Boolean {
+        if (!vec.energy.isFinite() || !vec.bpmNorm.isFinite() || !vec.bassDensity.isFinite() ||
+            !vec.brightness.isFinite() || !vec.vocalProminence.isFinite()
+        ) return false
         if (query.minEnergy != null && vec.energy < query.minEnergy) return false
         if (query.maxEnergy != null && vec.energy > query.maxEnergy) return false
         if (query.minBpmNorm != null && vec.bpmNorm < query.minBpmNorm) return false
