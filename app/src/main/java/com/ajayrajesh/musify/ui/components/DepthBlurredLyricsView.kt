@@ -242,7 +242,6 @@ fun DepthBlurredLyricsView(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .alpha(lineAlpha)
                         .then(if (blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier)
                         .then(
                             if (seekTarget != null) {
