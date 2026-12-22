@@ -61,25 +61,38 @@ object OklchThemeEngine {
 
     /** Android entry point: samples a decoded cover [Bitmap] on an even grid (~28x28). */
     fun extractFromBitmap(bitmap: Bitmap): OklchCoverSeed {
-        val w = bitmap.width
-        val h = bitmap.height
-        if (w <= 0 || h <= 0) return defaultObsidianSeed()
-        val stepX = (w / 28).coerceAtLeast(1)
-        val stepY = (h / 28).coerceAtLeast(1)
-        val cols = (w + stepX - 1) / stepX
-        val rows = (h + stepY - 1) / stepY
-        val samples = IntArray(cols * rows)
-        var count = 0
-        var y = 0
-        while (y < h) {
-            var x = 0
-            while (x < w) {
-                samples[count++] = bitmap.getPixel(x, y)
-                x += stepX
-            }
-            y += stepY
+        if (bitmap.isRecycled) return defaultObsidianSeed()
+        val softBitmap = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+            bitmap.config == Bitmap.Config.HARDWARE
+        ) {
+            bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return defaultObsidianSeed()
+        } else {
+            bitmap
         }
-        return extractFromArgbPixels(if (count == samples.size) samples else samples.copyOf(count))
+        val ownsCopy = softBitmap !== bitmap
+        return try {
+            val w = softBitmap.width
+            val h = softBitmap.height
+            if (w <= 0 || h <= 0) return defaultObsidianSeed()
+            val stepX = (w / 28).coerceAtLeast(1)
+            val stepY = (h / 28).coerceAtLeast(1)
+            val cols = (w + stepX - 1) / stepX
+            val rows = (h + stepY - 1) / stepY
+            val samples = IntArray(cols * rows)
+            var count = 0
+            var y = 0
+            while (y < h) {
+                var x = 0
+                while (x < w) {
+                    samples[count++] = softBitmap.getPixel(x, y)
+                    x += stepX
+                }
+                y += stepY
+            }
+            extractFromArgbPixels(if (count == samples.size) samples else samples.copyOf(count))
+        } finally {
+            if (ownsCopy && !softBitmap.isRecycled) softBitmap.recycle()
+        }
     }
 
     /** Pure-Kotlin entry point usable from JVM unit tests and off-UI threads. */
@@ -261,6 +274,7 @@ object OklchThemeEngine {
 
     /** Converts OKLCH to packed opaque `0xFFRRGGBB` ARGB after clamping cleanly inside sRGB gamut. */
     fun oklchToArgb(l: Double, c: Double, hDeg: Double): Int {
+        if (!l.isFinite() || !c.isFinite() || !hDeg.isFinite()) return defaultObsidianSeed().primaryArgb
         val safeL = l.coerceIn(0.0, 1.0)
         val safeC = floorTo(clampChromaToGamut(safeL, c.coerceAtLeast(0.0), hDeg), 4)
         val (lr, lg, lb) = oklchToLinearRgb(safeL, safeC, hDeg)
