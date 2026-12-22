@@ -622,8 +622,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                         if (wasOffline) {
                             val st = _playerState.value
                             val cur = st.currentSong
-                            if (cur != null && !st.isPlaying && !st.isLoadingStream && cur.localUri.isBlank() && playerController.isPlaybackIdleOrEnded()) {
-                                playSong(cur, st.queue.ifEmpty { listOf(cur) }, contextLabel = st.queueContextLabel)
+                            if (cur != null && !st.isPlaying && !st.isLoadingStream && cur.localUri.isBlank() && playerController.isIdleOrEnded()) {
+                                playSong(cur, st.queue.ifEmpty { listOf(cur) }, contextLabel = st.playingFromContext)
                             }
                         }
                     }
@@ -773,7 +773,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 similar.forEach { sim -> queries.add("$sim top songs") }
             }
             _tasteProfile.value.recommendedQueries.take(3).forEach { q ->
-                queries.add(q.replace(Regex("\b(mix|playlist)\b", RegexOption.IGNORE_CASE), "").trim())
+                queries.add(q.replace(Regex("\\b(mix|playlist)\\b", RegexOption.IGNORE_CASE), "").trim())
             }
             if (queries.isEmpty()) {
                 val lang = _onboarding.value.favoriteStyles.firstOrNull() ?: "Malayalam"
@@ -2326,7 +2326,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                     if (art.length >= 2) queries.add("$art songs")
                 }
                 profile.recommendedQueries.take(2).forEach { q ->
-                    queries.add(q.replace(Regex("\b(mix|playlist)\b", RegexOption.IGNORE_CASE), "").trim())
+                    queries.add(q.replace(Regex("\\b(mix|playlist)\\b", RegexOption.IGNORE_CASE), "").trim())
                 }
                 val baseArtist = current.artist.substringBefore(",").substringBefore("&").trim()
                 if (baseArtist.length >= 2) {
