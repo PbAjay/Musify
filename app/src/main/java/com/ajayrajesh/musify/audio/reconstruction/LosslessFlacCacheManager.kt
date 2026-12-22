@@ -167,8 +167,6 @@ class LosslessFlacCacheManager(
         song: Song,
         streamUrl: String,
         sourceIsGenuineFlac: Boolean = false,
-        remoteEndpointUrl: String = "",
-        remoteApiToken: String = "",
         onProgress: (stage: String, progress: Float) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
         getVerifiedFlacFile(song.id)?.let { existing ->
@@ -214,8 +212,6 @@ class LosslessFlacCacheManager(
                 song = song,
                 sourceUriOrPath = tmpSrc.absolutePath,
                 level = ReconstructionQualityLevel.BEST_AVAILABLE_LOSSLESS,
-                remoteEndpointUrl = remoteEndpointUrl,
-                remoteApiToken = remoteApiToken,
                 onState = { st ->
                     val scaled = 0.28f + st.progress.coerceIn(0f, 1f) * 0.70f
                     onProgress(st.stageLabel.ifBlank { "Reconstructing 24-bit / 44.1 kHz FLAC..." }, scaled)
