@@ -71,6 +71,47 @@ object YouTubeMetadataNormalizer {
         RegexOption.IGNORE_CASE
     )
 
+    /** Rejects DJ remixes, mashups ("Song A X Song B"), instrumentals, karaoke, slowed/reverb, 8D, BGM, and fan edits. */
+    private val unwantedVariantTitleRegex = Regex(
+        """\s+[xX×]\s+|\b(instrumental|karaoke|ringtone|bgm|8d\s*audio|bass\s*boosted|""" +
+            """slowed|reverb|sped\s*up|nightcore|dj\s*remix|dj\s*song|dj\s*mix|mashup|""" +
+            """club\s*mix|party\s*mix|trap\s*remix|lofi\s*flip|lo-?fi\s*remix|fan\s*made|""" +
+            """song\s*[-–—]\s*(female|male)\s*version)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** Rejects DJ uploaders ("DJ VIM", "DJ Hari") and fan lyric/status/remix channels ("Tamil Song lyrics"). */
+    private val unwantedChannelOrArtistRegex = Regex(
+        """^\s*dj\b|\bdj\s+[a-z0-9]|\b(song\s*lyrics?|lyrics?\s*(video|channel|world|hub|status)?|""" +
+            """whatsapp\s*status|status\s*video|karaoke|instrumental|bgm\s*(world|hub|channel)?|""" +
+            """mashup|remix(es)?|8d\s*audio|slowed\s*&?\s*reverb|edits?)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val coreKeyStripParens = Regex("""\([^)]*\)|\[[^\]]*\]""")
+    private val coreKeyStripSuffix = Regex(
+        """\s*[-–—|:]\s*(instrumental|karaoke|remix|mix|mashup|female|male|unplugged|acoustic|reprise|slowed|reverb|lofi|lo-?fi|cover|version|song|audio|video|from\b).*$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val coreKeyStripFeat = Regex("""\b(feat\.?|ft\.?|featuring)\b.*$""", RegexOption.IGNORE_CASE)
+    private val coreKeyNonAlnum = Regex("""[^\p{L}\p{Nd}]+""")
+
+    /**
+     * Canonical core track key for deduplicating duplicate song variants in Queue / Up Next
+     * (e.g. "Rathinamo", "Rathinamo (Female Version)", "Rathinamo (Instrumental Version)" -> "rathinamo").
+     */
+    fun coreTrackKey(title: String): String {
+        val cleaned = decodeEntities(title)
+            .replace(coreKeyStripParens, " ")
+            .replace(coreKeyStripSuffix, " ")
+            .replace(coreKeyStripFeat, " ")
+            .lowercase()
+            .replace(Regex("""\b(song|version|official|audio|video|original|full|hd|4k)\b"""), " ")
+            .replace(coreKeyNonAlnum, " ")
+            .trim()
+        return cleaned
+    }
+
     private val noisePhrases = listOf(
         "official music video", "official video song", "official video", "official audio",
         "official lyric video", "official teaser", "music video", "video song",
@@ -180,6 +221,12 @@ object YouTubeMetadataNormalizer {
         if (hoursRegex.containsMatchIn(cleanTitle)) return true
         if (bracketMixRegex.containsMatchIn(cleanTitle)) return true
         if (genericMixTitleRegex.containsMatchIn(cleanTitle)) return true
+        if (unwantedVariantTitleRegex.containsMatchIn(cleanTitle)) return true
+
+        val cleanChannel = decodeEntities(channel.orEmpty()).trim()
+        if (cleanChannel.isNotBlank() && unwantedChannelOrArtistRegex.containsMatchIn(cleanChannel)) {
+            return true
+        }
 
         if (unwantedMixOrVideoRegex.containsMatchIn(cleanTitle)) {
             if (!fromYouTubeMusicSongs) return true
