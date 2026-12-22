@@ -126,8 +126,9 @@ class LocalStorage(context: Context) {
         }.getOrDefault(emptyList())
     }
 
+    @Synchronized
     fun saveLikedSongs(songs: List<Song>) {
-        writeEncrypted(KEY_LIKED, gson.toJson(songs))
+        writeEncrypted(KEY_LIKED, gson.toJson(songs.distinctBy { it.id }))
     }
 
     fun getDownloadedTracks(): List<DownloadedTrack> {
@@ -150,8 +151,10 @@ class LocalStorage(context: Context) {
         }.getOrDefault(emptyList())
     }
 
+    @Synchronized
     fun savePlaylists(playlists: List<Playlist>) {
-        writeEncrypted(KEY_PLAYLISTS, gson.toJson(playlists))
+        val deduped = playlists.distinctBy { it.id }.map { pl -> pl.copy(songs = pl.songs.distinctBy { it.id }) }
+        writeEncrypted(KEY_PLAYLISTS, gson.toJson(deduped))
     }
 
     fun getHistory(): List<ListeningRecord> {
@@ -355,10 +358,17 @@ class LocalStorage(context: Context) {
                         .map { it.withUpgradedArt() }
                     saveLikedSongs(mergedLikes)
 
+                    val existingById = getPlaylists().associateBy { it.id }
                     val mergedPlaylists = (payload.playlists + getPlaylists())
                         .distinctBy { it.id }
                         .filterNot { it.id in allDelPlaylists }
-                        .map { pl -> pl.copy(songs = pl.songs.map { it.withUpgradedArt() }) }
+                        .map { pl ->
+                            val existingSongs = existingById[pl.id]?.songs.orEmpty()
+                            val combinedSongs = (pl.songs + existingSongs)
+                                .distinctBy { it.id }
+                                .map { it.withUpgradedArt() }
+                            pl.copy(songs = combinedSongs)
+                        }
                     savePlaylists(mergedPlaylists)
 
                     val mergedHistory = (payload.history + getHistory())
