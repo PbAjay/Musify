@@ -62,6 +62,7 @@ object MusifyVaultCrypto {
         }.getOrDefault(false)
     }
 
+    @Synchronized
     private fun getOrCreateMasterKey(): SecretKey {
         val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         val existing = ks.getKey(MASTER_KEY_ALIAS, null) as? SecretKey
@@ -367,9 +368,19 @@ object MusifyVaultCrypto {
 
     private fun derivePassphraseKey(passphrase: String, salt: ByteArray): SecretKeySpec {
         val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-        val spec = PBEKeySpec(passphrase.toCharArray(), salt, 100_000, 256)
-        val encoded = factory.generateSecret(spec).encoded
-        return SecretKeySpec(encoded, "AES")
+        val chars = passphrase.toCharArray()
+        val spec = PBEKeySpec(chars, salt, 100_000, 256)
+        return try {
+            val encoded = factory.generateSecret(spec).encoded
+            try {
+                SecretKeySpec(encoded, "AES")
+            } finally {
+                encoded.fill(0)
+            }
+        } finally {
+            spec.clearPassword()
+            chars.fill('\u0000')
+        }
     }
 
     /** Store a PIN using a per-PIN random salt and PBKDF2; never use a fixed salt. */
