@@ -143,7 +143,12 @@ class YouTubeMusicRepository {
                 val items = searchInfo.relatedItems
                     .filterIsInstance<StreamInfoItem>()
                     .filter {
-                        it.duration in YouTubeMetadataNormalizer.MIN_SONG_DURATION_SEC..YouTubeMetadataNormalizer.MAX_SONG_DURATION_SEC &&
+                        val hasSquareYtmArt = it.thumbnails.any { t ->
+                            t.url.contains("googleusercontent.com", ignoreCase = true) ||
+                                (t.width > 0 && t.height > 0 && t.width.toFloat() / t.height.toFloat() <= 1.18f)
+                        }
+                        hasSquareYtmArt &&
+                            it.duration in YouTubeMetadataNormalizer.MIN_SONG_DURATION_SEC..YouTubeMetadataNormalizer.MAX_SONG_DURATION_SEC &&
                             !YouTubeMetadataNormalizer.isUnwantedVideoOrMix(
                                 url = it.url,
                                 title = it.name.orEmpty(),
@@ -218,7 +223,9 @@ class YouTubeMusicRepository {
                 val root = JsonParser.parseString(body).asJsonObject
                 val out = mutableListOf<Song>()
                 collectYtmPanelRenderers(root, contextHint, out)
-                out.filter { it.id != cleanId }.distinctBy { it.id }
+                out.filter { it.id != cleanId }
+                    .distinctBy { it.id }
+                    .distinctBy { YouTubeMetadataNormalizer.coreTrackKey(it.title).ifBlank { it.id } }
             }
         }.getOrDefault(emptyList())
     }
@@ -250,17 +257,40 @@ class YouTubeMusicRepository {
         }
     }
 
+    private fun isWidescreenVideoThumbnail(thumbArr: com.google.gson.JsonArray?): Boolean {
+        val last = thumbArr?.lastOrNull()?.takeIf { it.isJsonObject }?.asJsonObject ?: return false
+        val w = last.get("width")?.asInt ?: 0
+        val h = last.get("height")?.asInt ?: 0
+        if (w > 0 && h > 0 && w.toFloat() / h.toFloat() > 1.18f) return true
+        val url = last.get("url")?.asString.orEmpty()
+        // Regular YouTube video thumbnails (i.ytimg.com) without square YTM art indicate a video upload
+        if (url.contains("i.ytimg.com", ignoreCase = true) && !url.contains("lh3.googleusercontent.com", ignoreCase = true)) {
+            return w == 0 || h == 0 || w != h
+        }
+        return false
+    }
+
     private fun parseYtmResponsiveSong(renderer: JsonObject, contextQuery: String): Song? {
+        val playWatchEndpoint = renderer.getAsJsonObject("overlay")
+            ?.getAsJsonObject("musicItemThumbnailOverlayRenderer")
+            ?.getAsJsonObject("content")
+            ?.getAsJsonObject("musicPlayButtonRenderer")
+            ?.getAsJsonObject("playNavigationEndpoint")
+            ?.getAsJsonObject("watchEndpoint")
         val videoId = renderer.getAsJsonObject("playlistItemData")?.get("videoId")?.asString
-            ?: renderer.getAsJsonObject("overlay")
-                ?.getAsJsonObject("musicItemThumbnailOverlayRenderer")
-                ?.getAsJsonObject("content")
-                ?.getAsJsonObject("musicPlayButtonRenderer")
-                ?.getAsJsonObject("playNavigationEndpoint")
-                ?.getAsJsonObject("watchEndpoint")
-                ?.get("videoId")?.asString
+            ?: playWatchEndpoint?.get("videoId")?.asString
             ?: return null
         if (videoId.length != 11) return null
+
+        // STRICT YOUTUBE MUSIC AUDIO-ONLY GATE: allow ONLY official Art Track Audio (ATV),
+        // rejecting YouTube Music Videos (OMV), UGC fan videos, and podcasts.
+        val musicVideoType = playWatchEndpoint
+            ?.getAsJsonObject("watchEndpointMusicSupportedConfigs")
+            ?.getAsJsonObject("watchEndpointMusicConfig")
+            ?.get("musicVideoType")?.asString.orEmpty()
+        if (musicVideoType.isNotBlank() && !musicVideoType.equals("MUSIC_VIDEO_TYPE_ATV", ignoreCase = true)) {
+            return null
+        }
 
         val flexCols = renderer.getAsJsonArray("flexColumns") ?: return null
         val rawTitle = extractRunsText(
@@ -290,7 +320,10 @@ class YouTubeMusicRepository {
                     durationSec = parsedDur
                     continue
                 }
-                if (txt.equals("Song", ignoreCase = true) || txt.equals("Video", ignoreCase = true) || txt.contains("plays", ignoreCase = true)) {
+                if (txt.equals("Video", ignoreCase = true) || txt.equals("Episode", ignoreCase = true) || txt.equals("Podcast", ignoreCase = true)) {
+                    return null
+                }
+                if (txt.equals("Song", ignoreCase = true) || txt.contains("plays", ignoreCase = true)) {
                     continue
                 }
                 val browseId = rObj.getAsJsonObject("navigationEndpoint")
@@ -330,6 +363,7 @@ class YouTubeMusicRepository {
             ?.getAsJsonObject("musicThumbnailRenderer")
             ?.getAsJsonObject("thumbnail")
             ?.getAsJsonArray("thumbnails")
+        if (isWidescreenVideoThumbnail(thumbArr)) return null
         val rawThumb = thumbArr?.lastOrNull()?.asJsonObject?.get("url")?.asString
             ?: "https://i.ytimg.com/vi/$videoId/sddefault.jpg"
         val thumb = upgradeArtworkUrl(rawThumb, 1200)
@@ -382,7 +416,10 @@ class YouTubeMusicRepository {
             ?.getAsJsonObject("watchEndpointMusicSupportedConfigs")
             ?.getAsJsonObject("watchEndpointMusicConfig")
             ?.get("musicVideoType")?.asString.orEmpty()
-        if (upNextVideoType.contains("PODCAST", ignoreCase = true)) return null
+        // STRICT YOUTUBE MUSIC AUDIO-ONLY GATE: reject OMV/UGC videos & podcasts in Up Next
+        if (upNextVideoType.isNotBlank() && !upNextVideoType.equals("MUSIC_VIDEO_TYPE_ATV", ignoreCase = true)) {
+            return null
+        }
         val upNextWatchUrl = buildString {
             append("https://music.youtube.com/watch?v=").append(videoId)
             if (upNextPlaylistId.startsWith("RD")) {
@@ -434,6 +471,7 @@ class YouTubeMusicRepository {
         }
 
         val thumbArr = item.getAsJsonObject("thumbnail")?.getAsJsonArray("thumbnails")
+        if (isWidescreenVideoThumbnail(thumbArr)) return null
         val rawThumb = thumbArr?.lastOrNull()?.asJsonObject?.get("url")?.asString
             ?: "https://i.ytimg.com/vi/$videoId/sddefault.jpg"
         val thumb = upgradeArtworkUrl(rawThumb, 1200)
