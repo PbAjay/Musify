@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -324,7 +325,7 @@ fun LibraryScreen(
                             }
                         }
                     } else {
-                        items(downloadedTracks, key = { it.song.id }) { item ->
+                        itemsIndexed(downloadedTracks, key = { idx, item -> "${item.song.id}_$idx" }) { _, item ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -402,7 +403,7 @@ fun LibraryScreen(
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
-                        items(localSongs, key = { it.id }) { song ->
+                        itemsIndexed(localSongs, key = { idx, song -> "${song.id}_$idx" }) { _, song ->
                             SongResultRow(
                                 song = song,
                                 isLiked = likedSongs.any { it.id == song.id },
