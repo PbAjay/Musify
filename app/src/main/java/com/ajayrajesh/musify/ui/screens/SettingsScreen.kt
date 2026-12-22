@@ -597,19 +597,13 @@ private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val losslessCacheBytes by vm.losslessCacheBytes.collectAsStateWithLifecycle()
     val losslessCacheCount by vm.losslessCacheCount.collectAsStateWithLifecycle()
-    val activeAutoEqId by vm.activeAutoEqId.collectAsStateWithLifecycle()
-    val activeCrossfeed by vm.activeCrossfeedLevel.collectAsStateWithLifecycle()
-    val binauralOn by vm.binauralMonitorsEnabled.collectAsStateWithLifecycle()
-    val limiterOn by vm.lookaheadLimiterEnabled.collectAsStateWithLifecycle()
     val diagReport by vm.networkDiagnosticReport.collectAsStateWithLifecycle()
     val diagRunning by vm.isRunningNetworkDiagnostics.collectAsStateWithLifecycle()
-    val skipSilenceOn by vm.skipSilenceEnabled.collectAsStateWithLifecycle()
     val crashLogs by vm.localCrashLogs.collectAsStateWithLifecycle()
     val nightModeOn by vm.nightListeningEnabled.collectAsStateWithLifecycle()
     val noiseGateOn by vm.studioNoiseGateEnabled.collectAsStateWithLifecycle()
     val tubeWarmth by vm.studioTubeWarmth.collectAsStateWithLifecycle()
     val chorusMix by vm.studioChorusMix.collectAsStateWithLifecycle()
-    var showAutoEqImportDialog by remember { mutableStateOf(false) }
     var customEqName by remember { mutableStateOf("") }
     var customEqText by remember { mutableStateOf("") }
 
@@ -691,103 +685,6 @@ private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
 
 
 
-
-        // Studio DSP Engine v2 Controls (AutoEQ + Bauer bs2b / HRTF Crossfeed + 8ms Lookahead Limiter)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(MusifySurface)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text("Studio DSP Engine v2", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            Text(
-                "8 ms lookahead brickwall limiter, Bauer bs2b / Woodworth HRTF headphone crossfeed, and AutoEQ headphone curves.",
-                color = MusifyTextMuted,
-                fontSize = 11.sp
-            )
-            SettingsSwitchRow(
-                title = "Skip Silence",
-                subtitle = "Automatically trims long dead air between tracks or podcasts",
-                checked = skipSilenceOn,
-                onCheckedChange = { vm.setSkipSilenceEnabled(it) }
-            )
-            SettingsSwitchRow(
-                title = "8 ms Lookahead Limiter",
-                subtitle = "Stereo-linked -1.0 dBFS soft-knee protection against clipping",
-                checked = limiterOn,
-                onCheckedChange = { vm.setLookaheadLimiterEnabled(it) }
-            )
-            SettingsSwitchRow(
-                title = "Woodworth HRTF Virtual Monitors",
-                subtitle = "Adds natural head-shadow ILD + ITD staging on earphones/headphones",
-                checked = binauralOn,
-                onCheckedChange = { vm.setHeadphoneCrossfeed(activeCrossfeed, it) }
-            )
-            Text("Headphone Crossfeed (bs2b)", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                CrossfeedLevel.entries.forEach { lvl ->
-                    val sel = activeCrossfeed == lvl
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (sel) MusifyEmerald.copy(alpha = 0.25f) else MusifySurfaceElevated)
-                            .clickable { vm.setHeadphoneCrossfeed(lvl, binauralOn) }
-                            .padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = lvl.name,
-                            color = if (sel) MusifyEmerald else Color.White.copy(alpha = 0.78f),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("AutoEQ Headphone Profile", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text(
-                    text = "+ Paste AutoEQ",
-                    color = MusifyEmerald,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clickable { showAutoEqImportDialog = true }
-                )
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                AutoEqProfileCatalog.builtInProfiles.take(8).forEach { prof ->
-                    val isOff = prof.id == "musify:flat"
-                    val sel = if (isOff) activeAutoEqId == null else activeAutoEqId == prof.id
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (sel) MusifyEmerald.copy(alpha = 0.18f) else MusifySurfaceElevated)
-                            .clickable { vm.selectAutoEqProfile(if (isOff) null else prof.id) }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(prof.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            Text("${prof.brand} • ${prof.formFactor}", color = MusifyTextMuted, fontSize = 11.sp)
-                        }
-                        if (sel) {
-                            Text("ACTIVE", color = MusifyEmerald, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
-                        }
-                    }
-                }
-            }
-        }
 
         // Antra-inspired TLS / DNS / SNI Stream Network Diagnostics
         Column(
@@ -919,50 +816,6 @@ private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
         Spacer(Modifier.height(24.dp))
     }
 
-    if (showAutoEqImportDialog) {
-        AlertDialog(
-            onDismissRequest = { showAutoEqImportDialog = false },
-            containerColor = MusifySurface,
-            title = { Text("Import Custom AutoEQ", color = Color.White, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Paste any EqualizerAPO / AutoEQ parametric text (Preamp + Filter lines).",
-                        color = MusifyTextMuted,
-                        fontSize = 12.sp
-                    )
-                    OutlinedTextField(
-                        value = customEqName,
-                        onValueChange = { customEqName = it },
-                        label = { Text("Headphone Name") },
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = customEqText,
-                        onValueChange = { customEqText = it },
-                        label = { Text("AutoEQ Filter Lines") },
-                        maxLines = 6
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (vm.importCustomAutoEqText(customEqName, customEqText)) {
-                        customEqName = ""
-                        customEqText = ""
-                        showAutoEqImportDialog = false
-                    }
-                }) {
-                    Text("Apply Curve", color = MusifyEmerald, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAutoEqImportDialog = false }) {
-                    Text("Cancel", color = MusifyTextMuted)
-                }
-            }
-        )
-    }
 }
 
 @Composable
