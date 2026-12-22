@@ -3,5 +3,6 @@
     <cache-path name="apk_updates" path="updates/" />
     <cache-path name="shared_cards" path="shared_cards/" />
     <cache-path name="vault_backups" path="vault_backups/" />
+    <cache-path name="playlist_exports" path="playlist_exports/" />
     <external-cache-path name="ext_apk_updates" path="updates/" />
 </paths>
