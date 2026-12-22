@@ -43,6 +43,8 @@ import com.ajayrajesh.musify.viewmodel.MusifyViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.ajayrajesh.musify.christmas.ChristmasSeasonManager
+import com.ajayrajesh.musify.christmas.rememberIsChristmasActive
 import com.ajayrajesh.musify.ui.components.Tactile3DCard
 
 
@@ -58,7 +60,13 @@ private enum class SettingsPage(val title: String) {
 }
 
 @Composable
-fun SettingsScreen(vm: MusifyViewModel, onBack: (() -> Unit)? = null, onSignOut: () -> Unit = {}) {
+fun SettingsScreen(
+    vm: MusifyViewModel,
+    onBack: (() -> Unit)? = null,
+    onSignOut: () -> Unit = {},
+    onReplayChristmasIntro: () -> Unit = {},
+    onReplayChristmasGreeting: () -> Unit = {}
+) {
     var activePage by remember { mutableStateOf(SettingsPage.ROOT) }
 
     LaunchedEffect(activePage) {
@@ -109,7 +117,7 @@ fun SettingsScreen(vm: MusifyViewModel, onBack: (() -> Unit)? = null, onSignOut:
 
         Crossfade(targetState = activePage, label = "settingsNav") { page ->
             when (page) {
-                SettingsPage.ROOT -> SettingsRootList(vm = vm, onOpenPage = { activePage = it }, onSignOut = onSignOut)
+                SettingsPage.ROOT -> SettingsRootList(vm = vm, onOpenPage = { activePage = it }, onSignOut = onSignOut, onReplayChristmasIntro = onReplayChristmasIntro, onReplayChristmasGreeting = onReplayChristmasGreeting)
                 SettingsPage.SECURITY -> SecurityVaultSettingsPage(vm = vm)
                 SettingsPage.ACCOUNT -> AccountSettingsPage(vm = vm)
                 SettingsPage.MEDIA_QUALITY -> MediaQualitySettingsPage(vm = vm)
@@ -126,7 +134,9 @@ fun SettingsScreen(vm: MusifyViewModel, onBack: (() -> Unit)? = null, onSignOut:
 private fun SettingsRootList(
     vm: MusifyViewModel,
     onOpenPage: (SettingsPage) -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    onReplayChristmasIntro: () -> Unit,
+    onReplayChristmasGreeting: () -> Unit
 ) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val usage by vm.dataUsage.collectAsStateWithLifecycle()
@@ -249,6 +259,57 @@ private fun SettingsRootList(
             subtitle = "Version ${BuildConfig.VERSION_NAME} • Check for updates",
             onClick = { onOpenPage(SettingsPage.ABOUT) }
         )
+
+        if (rememberIsChristmasActive()) {
+            val ctx = LocalContext.current
+            val hasIntro = remember { ChristmasSeasonManager.resolveRawId(ctx, "christmas_santa_intro") != 0 }
+            val hasGreeting = remember { ChristmasSeasonManager.resolveRawId(ctx, "christmas_santa_greeting") != 0 }
+            if (hasIntro || hasGreeting) {
+                Spacer(Modifier.height(4.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MusifySurface)
+                        .border(1.dp, Color(0x55FFD166), RoundedCornerShape(16.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Christmas Edition",
+                        color = Color(0xFFFFE599),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Rewatch the festive 3D Santa videos anytime before January 1st.",
+                        color = MusifyTextMuted,
+                        fontSize = 12.sp
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (hasIntro) {
+                            OutlinedButton(
+                                onClick = onReplayChristmasIntro,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Opening Intro", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        if (hasGreeting) {
+                            OutlinedButton(
+                                onClick = onReplayChristmasGreeting,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Santa Greeting", color = Color(0xFFFFE599), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         Spacer(Modifier.height(6.dp))
         OutlinedButton(
