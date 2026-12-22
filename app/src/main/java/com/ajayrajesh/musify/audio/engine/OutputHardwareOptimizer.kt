@@ -101,15 +101,17 @@ object OutputHardwareOptimizer {
      * the current hardware, then only when the detected hardware actually changes. Bursts of
      * add/remove events (typical while a Bluetooth device connects) are coalesced into one update.
      */
-    @Synchronized
     fun startMonitoring(context: Context, onHardwareChanged: (HardwareCalibration) -> Unit) {
         val appCtx = context.applicationContext
         val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
 
-        stopMonitoring()
-
-        val initial = detectAndCalibrate(appCtx)
-        lastDispatched = initial
+        val initial: HardwareCalibration
+        synchronized(this) {
+            stopMonitoring()
+            initial = detectAndCalibrate(appCtx)
+            lastDispatched = initial
+        }
+        // Dispatch outside monitor lock to prevent lock-ordering deadlocks if callback calls back into optimizer.
         onHardwareChanged(initial)
 
         val cb = object : AudioDeviceCallback() {
