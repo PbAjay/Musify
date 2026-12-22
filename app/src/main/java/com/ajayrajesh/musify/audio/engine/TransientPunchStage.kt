@@ -59,7 +59,7 @@ class TransientPunchStage : AudioStage {
 
         punchAmount = targetPunch + (punchAmount - targetPunch) * amountCoef
 
-        val peak = maxOf(abs(frame[0]), abs(frame[1]))
+        val peak = maxOf(if (frame[0].isFinite()) abs(frame[0]) else 0.0, if (frame[1].isFinite()) abs(frame[1]) else 0.0)
         fastEnv = fastCoef * fastEnv + (1.0 - fastCoef) * peak
         slowEnv = slowCoef * slowEnv + (1.0 - slowCoef) * peak
 
