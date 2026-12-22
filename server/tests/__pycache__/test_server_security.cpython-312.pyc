@@ -1,47 +1,0 @@
-�
-
-�U'k�����ddlZddlmZddlZddlZddlmZee	�j�jddzZejjde�Zejj!e�Zej$�J�ej$j'e�Gd�dej(�Zej,d	��Zd
-�Zd�Zd�Zd
-�Zd�Zd�Zd�Zd�Zd�Z d�Z!y)�N)�Path)�
-TestClient�zmusify_neural_server.py�musify_neural_server_under_testc�2�eZdZdZdZdZdZdgZdZd�Z	d�Z
-y)	�IdentityAdapter�testz
-test-model�1iD��c��y�N�)�selfs �test_server_security.py�loadzIdentityAdapter.loads���c�"�|j�Sr
-)�copy)r�
-stereo_f32�sample_rates   r�restore_stereozIdentityAdapter.restore_stereos����� � rN)�__name__�
-__module__�__qualname__�adapter_name�
-model_name�
-model_version�preferred_sample_rate�supported_sample_rates�max_chunk_framesrrrrrrrs/���L��J��M�!��#�W����
-�!rrc#�tK�|jtdd�|jtdd�|jtdd�|jtdt��tjj	�ttj�5}|��ddd�y#1swYyxYw�w)N�	API_TOKENztest-secret�ALLOW_INSECURE_LOCALF�RATE_LIMIT_RPM�d�_active_adapter)�setattr�serverr�
-_rate_buckets�clearr�app)�monkeypatch�test_clients  r�clientr.s����������]�;����� 6��>����� 0�#�6����� 1�?�3D�E�
-����� �	�F�J�J�	��;������s�BB8�B,�#	B8�,B5�1B8c�H�|jd�}|jdk(sJ�y)N�/health���get�status_code�r.�responses  r�%test_missing_bearer_token_is_rejectedr7)s$���z�z�)�$�H����3�&�&�&rc�P�|jdddi��}|jdk(sJ�y)Nr0�
-AuthorizationzBearer wrong��headersr1r2r5s  r�%test_invalid_bearer_token_is_rejectedr<.s-���z�z�)�o�~�-N�z�O�H����3�&�&�&rc�~�|jdddi��}|jdk(sJ�|j�ddusJ�y)Nr0r9�Bearer test-secretr:���
-auth_requiredT)r3r4�jsonr5s  r�'test_valid_bearer_token_can_read_healthrB3sG���z�z�)�o�?S�-T�z�U�H����3�&�&�&��=�=�?�?�+�t�3�3�3rc���tjtjdggd��j�}|j	d|ddi��}|j
-dk(sJ�d	|j
-�d
-vsJ�y)N��<f4��dtype�/restorer9r>��contentr;�z
-non-finite�detail)�np�array�nan�tobytes�postr4rA�r.�samplesr6s   r�test_non_finite_pcm_is_rejectedrT9sv���h�h�����
-��e�4�<�<�>�G��{�{��� �"6�7���H�
-���3�&�&�&��8�=�=�?�8�4�4�4�4rc�J�tjddggd��j�}|jd|ddi��}|jd	k(sJ�tj
-|jd��jd
-d�}tjj|dd
-gg�y)Ng�?g333333�rErFrHr9r>rIr?������g�?g�)
-rMrNrPrQr4�
-frombufferrJ�reshape�testing�assert_allclose)r.rSr6�outs    r�+test_mild_overshoot_is_clipped_not_rejectedr]Ds����h�h��d��}�E�2�:�:�<�G��{�{��� �"6�7���H�
-���3�&�&�&�
-�-�-��(�(��
-6�
->�
->�r�1�
-E�C��J�J���s�c�4�[�M�2rc���tjddggd��j�}|jd|ddi��}|jd	k(sJ�d
-|j�dvsJ�y)Ng"@rDrErFrHr9r>rIrKzPCM samples must be withinrL)rMrNrPrQr4rArRs   r�#test_absurd_pcm_values_are_rejectedr_Qsr���h�h��c�
-�|�5�1�9�9�;�G��{�{��� �"6�7���H�
-���3�&�&�&�'�8�=�=�?�8�+D�D�D�Drc��tjdd��j�}|jd|ddi��}|jdk(sJ�y)	N)�rWrErFrHr9r>rIi�)rM�zerosrPrQr4rRs   r�test_oversized_pcm_is_rejectedrc\sS���h�h�v�U�+�3�3�5�G��{�{��� �"6�7���H�
-���3�&�&�&rc�n�tjddgddggd��}|jd|j�dd	i�
-�}|jdk(sJ�|j
-dd
-k(sJ�tjjtj|jd��jdd�|�y)Ng�������?g��������g�������?g������ɿrErFrHr9r>rIr?zx-musify-model-usedztest-model@1rVrW)rMrNrQrPr4r;rZr[rXrJrYrRs   r�*test_valid_pcm_round_trips_through_adapterrefs����h�h��d��c�4�[�1��?�G��{�{�����!� �"6�7���H�
-���3�&�&�&����1�2�n�D�D�D��J�J���r�}�}�X�-=�-=�U�K�S�S�TV�XY�Z�\c�drc��|jtdd�|jd�}|jdk(sJ�|j	�ddk(sJ�y)Nr"�r0��rL�'Server authentication is not configured�r'r(r3r4rA�r.r,r6s   r�#test_unconfigured_auth_fails_closedrlrsP�������R�0��z�z�)�$�H����3�&�&�&��=�=�?�8�$�(Q�Q�Q�Qrc���|jtdd�|jtdd�|jd�}|jdk(sJ�|j	�ddk(sJ�y)	Nr"rgr#Tr0rhrLrirjrks   r�.test_insecure_mode_rejects_non_loopback_clientrnysc�������R�0����� 6��=��z�z�)�$�H����3�&�&�&��=�=�?�8�$�(Q�Q�Q�Qr)"�importlib.util�	importlib�pathlibr�numpyrM�pytest�fastapi.testclientr�__file__�resolve�parents�MODULE_PATH�util�spec_from_file_location�spec�module_from_specr(�loader�exec_module�ModelAdapterr�fixturer.r7r<rBrTr]r_rcrerlrnrrr�<module>r�s������
-�)��8�n�$�$�&�.�.�q�1�4M�M���~�~�-�-�.O�Q\�]��	���	(�	(��	.���{�{�����������!�f�)�)�!�������'�
-'�
-4�5�
-3�E�'�	e�R�Rr

@@ -1,237 +1,0 @@
-�
-
-�U'kA����UdZddlmZmZddlmZmZddlZddlZddl	Z	ddl
-Z
-ddlZddlm
-Z
-mZmZmZddlZddlmZmZmZmZmZGd�de�ZGd	�d
-e�ZGd�de�ZGd
-�d�Zed��Zej<d�Ze	j@jCdd�jE�Z#e	j@jCdd�jE�jI�dk(Z%e&e	j@jCdd��Z'dZ(e'dkre)d��ee�Z*e
-e+efe,d<dZ-eee,d<dZ.e+e,d<	ej_�Z-d!ed"ee+d#dfd$�Z2ejCd%�ed�&�fd!ed"ee+fd'��Z3ejid(�ed�&�ed)�&�ed*�&�ed�&�fd!ed"ee+d+e&d,e&d-e+f
-d.��Z5y#e0$rejcd�d Z.Y��wxYw)/u
-Musify Companion Neural Audio Restoration Server (FastAPI + Model-Specific Adapter Registry).
-
-Supported Verified Adapters:
-  1. `apollo` (PRIMARY — JusperLee/Apollo, Tsinghua University & Tencent AI Lab, CC BY-SA 4.0):
-     - Native 44,100 Hz full-mix compressed music restoration (trained on MUSDB18-HQ + MoisesDB MP3 24-128 kbps).
-     - Max-abs peak normalization, 132,300-sample (3.0 s) windowing, stereo channel-wise processing,
-       exact output length restoration & peak denormalization.
-  2. `onnx_stereo` (Validated Stereo ONNX Adapter):
-     - Inspects ONNX input/output tensor shapes & FLOAT32 dtype at startup; explicitly adapts
-       verified `[1, 2, T]`, `[1, T, 2]`, or `[2, T]` layouts and rejects incompatible models.
-
-Security & Protocol (verified by Musify's RemoteNeuralRestorationBackend):
-  - Bearer token authentication required by default (`MUSIFY_API_TOKEN`).
-  - Per-IP sliding-window rate limiting (`MUSIFY_RATE_LIMIT_RPM`, default 60 req/min).
-  - Exact model identity handshake (`GET /health`) and per-request identity verification
-    (`X-Musify-Model-Expected` -> `X-Musify-Model-Used: <model_name>@<model_version>`).
-
-Deployment Example (PC or Google Colab GPU + Cloudflare Tunnel / HTTPS reverse proxy):
-  pip install fastapi uvicorn numpy torch onnxruntime
-  export MUSIFY_ADAPTER=apollo
-  export MUSIFY_APOLLO_REPO=/path/to/JusperLee/Apollo
-  export MUSIFY_MODEL_PATH=/path/to/pytorch_model.bin
-  export MUSIFY_API_TOKEN="your-strong-random-token"
-  uvicorn musify_neural_server:app --host 127.0.0.1 --port 8080
-�)�ABC�abstractmethod)�defaultdict�dequeN)�Dict�List�Optional�Tuple)�FastAPI�Header�
-HTTPException�Request�Responsec��eZdZUdZeed<eed<eed<eed<eeed<eed<edd
-��Z	ede
-jdede
-jfd
-��Zy	)�ModelAdapterz)Strict model-specific inference contract.�adapter_name�
-model_name�
-model_version�preferred_sample_rate�supported_sample_rates�max_chunk_frames�returnNc��y)N�)�selfs �../musify_neural_server.py�loadzModelAdapter.load3s����
-stereo_f32�sample_ratec��y)zTAccepts float32 array shape (frames, 2) in [-1, 1]; returns exact shape (frames, 2).Nr)rrr s   r�restore_stereozModelAdapter.restore_stereo7s��	r�rN)
-�__name__�
-__module__�__qualname__�__doc__�str�__annotations__�intrrr�np�ndarrayr"rrrrr)so��3����O����� ��I�%�������������#��"�*�*���rrc���eZdZdZdZejjdd�Zejjdd�Z	dZ
-dgZdZd	e
-d
-e
-fd�Zdd�Zdej"dedej"fd�Zy
-)�ApolloPyTorchAdaptera�
-    Model-specific adapter for JusperLee/Apollo (44.1 kHz Band-Sequence Music Restoration).
-    License: CC BY-SA 4.0 (attribution & share-alike required if redistributed).
-    Contract:
-      - Native sample rate: 44,100 Hz
-      - Normalization: max-abs peak scaling (rescaled back on output)
-      - Chunk size: 132,300 samples (3.0 s) with linear fade overlap for longer segments
-      - Channels: processes stereo safely channel-by-channel (or native 2-ch if checkpoint supports it)
-    �apollo_pytorch�MUSIFY_MODEL_NAMEzJusperLee-Apollo-44k�MUSIFY_MODEL_VERSION�1.0.0�D�i��repo_dir�weights_pathc�<�||_||_d|_d|_y)N�cpu)r4r5�_model�_device)rr4r5s   r�__init__zApolloPyTorchAdapter.__init__Os�� ��
-�(��������rrNc��|jr)tjj|j�st	d|j����|j
-rotjj
-|j
-�rF|j
-tjvr*tjjd|j
-�ddl	}ddl
-m}|jj�rdnd|_|dddd	�
-�}|j|j|jd��}t!|t"�r	d
-|vr|d
-}|j%|d��}|j&s|j(r%t	d|j&�d|j(����|j+|j�|j-�||_y)NzApollo weights not found: r)�Apollo�cudar7r3���)�sr�win�feature_dim�layerT)�map_location�weights_only�
-state_dictF)�strictzLApollo checkpoint is incompatible with the configured architecture: missing=z
-, unexpected=)r5�os�path�isfile�RuntimeErrorr4�isdir�sys�insert�torch�look2hear.models.apollor<r=�is_availabler9r�
-isinstance�dict�load_state_dict�missing_keys�unexpected_keys�to�evalr8)rrPr<�model�state�incompatibles      rrzApolloPyTorchAdapter.loadUsi��� � ������t�7H�7H�(I��!;�D�<M�<M�;N�O�P�P��=�=�R�W�W�]�]�4�=�=�9�d�m�m�SV�S[�S[�>[��H�H�O�O�A�t�}�}�-��2�!&���!8�!8�!:�v�����%�R�S��B���
-�
-���������
-��
-�e�T�"�|�u�'<��,�'�E��,�,�U�5�,�A���$�$��(D�(D���'�4�4�5�6�*�:�:�;�=��
-�
-	�������
-�
-�
-����rrr c���|j�td��|dk7rtd|�d���ddl}|jd}tt
-jt
-j|���}|dkr|j�S||zjtj�}t
-j|tj��}|j�5td�D]�}|j|dd�|f�j!d�j!d�j#|j$�}	|j|	�}
-|
-j'�j)�j+�j-�jtj�}|j.d	k7s|jd|k7rtd
-|�d|j����||dd�|f<��	ddd�||z}t
-j0|�j3�std��t
-j4|d
-d�jtj�S#1swY�pxYw)NzApollo model not loadedr3z%Apollo requires 44,100 Hz input, got z Hzrg�����ư>��dtype��z(Apollo output shape mismatch: expected (z,), got z)Apollo produced non-finite output samples����?)r8rL�
-ValueErrorrP�shape�floatr+�max�abs�copy�astype�float32�
-zeros_like�no_grad�range�
-from_numpy�	unsqueezerXr9�squeeze�detachr7�numpy�ndim�isfinite�all�clip)
-rrr rP�frames�peak�normed�out�ch�x�y�y_np�restoreds
-             rr"z#ApolloPyTorchAdapter.restore_stereoqs����;�;���8�9�9��%���D�[�M�QT�U�V�V���!�!�!�$���R�V�V�B�F�F�:�.�/�0���$�;��?�?�$�$��t�#�+�+�B�J�J�7���m�m�F�"�*�*�5��
-�]�]�_�	"��A�h�
-"���$�$�V�A�r�E�]�3�=�=�a�@�J�J�1�M�P�P�QU�Q]�Q]�^���K�K��N���y�y�{�)�)�+�/�/�1�7�7�9�@�@����L���9�9��>�T�Z�Z��]�f�%<�&�)Q�RX�QY�Ya�bf�bl�bl�am�'n�o�o�!��A�r�E�
-�
-
-"�	"���:���{�{�8�$�(�(�*��J�K�K��w�w�x��s�+�2�2�2�:�:�>�>�	"�	"�s
-�DI�I#r#)r$r%r&r'rrI�environ�getrrrrrr(r:rr+r,r*r"rrrr.r.=s����$�L������ 3�5K�L�J��J�J�N�N�#9�7�C�M�!��#�W�������C���8?����?�#�?�"�*�*�?rr.c�b�eZdZdZdZejjdd�Zejjdd�Z	e
-ejjdd��ZegZe
-ejjd	d
-��Z
-defd�Zdd�Zdej$de
-d
-ej$fd�Zy)�ValidatedStereoOnnxAdapteru�
-    Startup-validated Stereo ONNX Adapter.
-    Inspects actual ONNX input/output tensor ranks, static channel dimension (must == 2),
-    and float32 element type at startup — rejects incompatible ONNX graphs immediately.
-    �onnx_stereor0zCustom-ONNX-Restorerr1r2�MUSIFY_SAMPLE_RATE�44100�MUSIFY_MAX_CHUNK_FRAMES�131072�	onnx_pathc�<�||_d|_d|_d|_y)N�)r��_session�_input_name�_layout)rr�s  rr:z#ValidatedStereoOnnxAdapter.__init__�s��"�����
-������rrNc�~�|jr)tjj|j�st	d|j����ddl}|j
-|jddg��}|j�d}|j�d}|jdk7s|jdk7r%t	d|j�d|j����t|j�}t|�d	k(r|d
-dk(rd|_
-nKt|�d	k(r|ddk(rd
-|_
-n-t|�dk(r|ddk(rd|_
-nt	d|�d���||_|j|_tj"j%d�s/tjj'|j�|_yy)NzONNX model not found: r�CUDAExecutionProvider�CPUExecutionProvider)�	providersz
-tensor(float)z'ONNX model must use tensor(float), got z -> �rar`�BCT�BTC�CTz$Unsupported stereo ONNX input shape z%; expected [1,2,T], [1,T,2], or [2,T]r0)r�rIrJrKrL�onnxruntime�InferenceSession�
-get_inputs�get_outputs�type�listre�lenr�r��namer�r�r��basenamer)r�ort�session�inpr{res      rrzValidatedStereoOnnxAdapter.load�st���~�~�R�W�W�^�^�D�N�N�%C��!7����7G�H�I�I�!��&�&�t�~�~�BY�[q�Ar�&�s��� � �"�1�%���!�!�#�A�&���8�8��&�#�(�(�o�*E��!H����
-�RV�WZ�W_�W_�V`�a�b�b��S�Y�Y����u�:��?�u�Q�x�1�}� �D�L�
-��Z�1�_��q��Q�� �D�L�
-��Z�1�_��q��Q���D�L��!E�e�W�Lq�r�s�s���
-��8�8����z�z�~�~�1�2� �g�g�.�.�t�~�~�>�D�O�3rrr c��|j�td��||jvrtd|�d|j�d���|jd}|j
-dk(r>t
-j|d�ddd�dd�fjtj�}nl|j
-dk(r*|ddd�dd�fjtj�}n3t
-j|d�jtj�}|jjd|j|i�d}|j
-dk(re|jd	k7s$|jd
-dk7s|jd|k7rtd|j����t
-j|dd�}n�|j
-dk(rQ|jd	k7s$|jd
-|k7s|jddk7rtd
-|j����|d}na|jdk7s$|jddk7s|jd
-|k7rtd|j����t
-j|d�}t
-j|�j�std��t
-j|dd�jtj�S)NzONNX session not loadedzUnsupported sample rate z (expected �)rr�)rarr�r�rar`z ONNX BCT output shape mismatch: z ONNX BTC output shape mismatch: zONNX CT output shape mismatch: z&ONNX model produced non-finite samplesrbrc)r�rLrrdrer�r+�	transposerjrk�runr�rtrurvrw)rrr rxr��raw_out�
-out_stereos       rr"z)ValidatedStereoOnnxAdapter.restore_stereo�sU���=�=� ��8�9�9��d�9�9�9��7��}�K�PT�Pk�Pk�Ol�lm�n�o�o��!�!�!�$���<�<�5� ��,�,�z�6�2�4��A�:�>�E�E�b�j�j�Q�C�
-�\�\�U�
-"��T�1�a�Z�(�/�/��
-�
-�;�C��,�,�z�6�2�9�9�"�*�*�E�C��-�-�#�#�D�4�+;�+;�S�*A�B�1�E���<�<�5� ��|�|�q� �G�M�M�!�$4��$9�W�]�]�1�=M�QW�=W�"�%E�g�m�m�_�#U�V�V����g�a�j�&�9�J�
-�\�\�U�
-"��|�|�q� �G�M�M�!�$4��$>�'�-�-�PQ�BR�VW�BW�"�%E�g�m�m�_�#U�V�V� ���J��|�|�q� �G�M�M�!�$4��$9�W�]�]�1�=M�QW�=W�"�%D�W�]�]�O�#T�U�U����g�v�6�J��{�{�:�&�*�*�,��G�H�H��w�w�z�4��-�4�4�R�Z�Z�@�@rr#)r$r%r&r'rrIr�r�rrr*rrrr(r:rr+r,r"rrrr�r��s����!�L������ 3�5K�L�J��J�J�N�N�#9�7�C�M���
-�
-���/C�W� M�N��3�4���2�:�:�>�>�*C�X�N�O���#��?�4A����A�#�A�"�*�*�Arr�c�(�eZdZedeefd��Zy)�ModelAdapterRegistryrc��tjjdd�j�j	�}tjjdtjjdd��j�}|sy|dk(r*ttjjdd�|�n
-t
-|�}|j�|S)N�MUSIFY_ADAPTERr��MUSIFY_MODEL_PATH�MUSIFY_ONNX_MODELr��apollo�MUSIFY_APOLLO_REPO)rIr�r��strip�lowerr.r�r)�adapter_kind�
-model_path�adapters   r�build_from_envz#ModelAdapterRegistry.build_from_env�s����z�z�~�~�&6�
-�F�L�L�N�T�T�V���Z�Z�^�^�$7������H[�]_�9`�a�g�g�i�
-����x�'�
-!������0D�b�!I�:�V�+�J�7�	�
-	�����rN)r$r%r&�staticmethodr	rr�rrrr�r��s ����H�\�2���rr�z&Musify Neural Audio Restoration Server)�titlezmusify.neural_server�MUSIFY_API_TOKENr��MUSIFY_ALLOW_INSECURE_LOCAL�false�true�MUSIFY_RATE_LIMIT_RPM�60g@raz(MUSIFY_RATE_LIMIT_RPM must be at least 1�
-_rate_buckets�_active_adapter�_startup_errorz"Neural model initialization failedz7Neural model initialization failed; inspect server logs�request�
-authorizationrc��|jr|jjnd}tstr|dvspt	dd���|xsdjd�\}}}|j
-�dk7s*|r(tj|j�t�s
-t	d	d
-���|jr|jjnd}tj�}t|}|r)||dz
-dkDr|j�|r||dz
-dkDr�t|�tk\r
-t	d
-d���|j!|�y)N�unknown>�::1�	127.0.0.1�	localhost��z'Server authentication is not configured��status_code�detailr�� �beareri�zInvalid or missing Bearer tokenrgN@i�zRate limit exceeded)�client�host�	API_TOKEN�ALLOW_INSECURE_LOCALr
-�	partitionr��hmac�compare_digestr��time�	monotonicr��popleftr��RATE_LIMIT_RPM�append)r�r��	client_ip�scheme�	separator�provided�now�buckets        r�_check_auth_and_rater�s��'.�~�~����#�#�9�I��$��6W�)W���@��
-�
-(5�':��&E�&E�c�&J�#��	�8��<�<�>�X�%�Y�d�>Q�>Q�RZ�R`�R`�Rb�dm�>n��C�8Y�Z�Z�'.�~�~����#�#�9�I�
-�.�.�
-�C�
-�9�
-%�F�
-�c�F�1�I�o��-������c�F�1�I�o��-�
-�6�{�n�$���4I�J�J�
-�M�M�#�rz/health)�defaultc�,�t||�t�
-tdd���dtjtjtj
-dtjtjtjtt�xstd�	S)Nr�zPNo verified restoration model is available; check server configuration and logs.r��ok�float32_stereo)	�statusrrr�formatrrr�
-auth_required)r�r�r
-rrrrrr�boolr�r�)r�r�s  r�healthr�s}����-�0�����e�
-�	
-�
-�%�0�0�(�6�6�'�4�4�"�!0�!F�!F�"1�"H�"H�+�<�<��i��D�0D�,D�
-�
-rz/restorer3r`�x_musify_sample_rate�x_musify_channels�x_musify_model_expectedc	��*K�t||�t�
-tdd���tj�dtj��}|r'|j�|k7rtdd|�d|�d����|d	k7s|tjvr$td
-d|�d|�d
-tj�����tjd	zdz}|jjd�}|�#	t|�}|dks||kDr
-tdd���g}	d}
-|j�23d{���}|
-t|�z
-}
-|
-|kDr
-tdd���|	j|��;#t$rtd
-d���wxYw7�P6dj|	�}|rt|�dzdk7r
-td
-d���t|�dz}
-t!j"|d��j%|
-d	�j'�}t!j(|�j+�s
-td
-d���t!j,t!j.|�t0kD�rtd
-dt0�dt0�d����t!j2|dd|��	tj5||�}n#t6$rtd d!���wxYw|j8|
-d	fk7s#t!j(|�j+�s
-td d"���t;|j=d�j?�d#d$|i�%�S�w)&Nr�zNeural model not loadedr��@i�zRequested model 'z' does not match loaded '�'r`i�zUnsupported format: channels=z, sr=z, supported=�zcontent-lengthzInvalid Content-Lengthri�z)Audio chunk exceeds configured size limitr�zDPayload must be interleaved float32 stereo PCM (multiple of 8 bytes)z<f4r^z'PCM payload contains non-finite sampleszPCM samples must be within [-z, �]rbrc)r{i�zNeural inference failedz.Model returned invalid shape or non-finite PCMzapplication/octet-streamzX-Musify-Model-Used)�content�
-media_type�headers) r�r�r
-rrr�rrr�r�r*rd�streamr�r��joinr+�
-frombuffer�reshaperirurv�anyrh�MAX_ABS_PCMrwr"�	Exceptionrerrj�tobytes)r�r�r�r�r��exact_id�	max_bytes�content_length�declared_length�chunks�received�chunk�rawrx�stereor�s                r�restorer	0s&������-�0�����4M�N�N�!�,�,�-�Q��/L�/L�.M�N�H��#:�#@�#@�#B�h�#N���&�'>�&?�?X�Ya�Xb�bc�d�
-�	
-��A��!5�_�=c�=c�!c���2�3D�2E�U�K_�J`�`l�m|�nT�nT�mU�V�
-�	
-�
- �0�0�1�4�q�8�I��_�_�(�(�)9�:�N��!�	R�!�.�1�O��Q��/�I�"=��C�8c�d�d��F��H��~�~�'���e��C��J����i���C�8c�d�d��
-�
-�e����	R��C�8P�Q�Q�	R����'�
-�(�(�6�
-�C��#�c�(�Q�,�!�#���4z�{�{�
-��X��]�F�
-�]�]�3�e�
-,�
-4�
-4�V�Q�
-?�
-D�
-D�
-F�F�
-�;�;�v��"�"�$���4]�^�^�
-�v�v�b�f�f�V�n�{�*�+���6S�T_�S`�`b�cn�bo�op�4q�r�r��G�G�F�D�#�6�*�O�"�1�1�&�:N�O����O���4M�N�N�O���~�~�&�!��$�B�K�K��,A�,E�,E�,G���4d�e�e������&�.�.�0�-�&��1���s\�CL�E�(+L�E*�E(�E*�3L�E%�%L�(E*�*D	L�4J�
-L�J"�"A1L)6r'�abcrr�collectionsrrr��loggingrIrNr��typingrrr	r
-rsr+�fastapirrr
-rrrr.r�r��app�	getLogger�loggerr�r�r�r�r�r�r*r�r�rLr�r(r)r�r�r�r��	exceptionr�r��postr	rrr�<module>rsA���6$�*���	�
-��.�.��E�E��3��(P?�<�P?�fLA��LA�^
-�
-� �<�=��	��	�	�1�	2���J�J�N�N�-�r�2�8�8�:�	��z�z�~�~�&C�W�M�S�S�U�[�[�]�ag�g���R�Z�Z�^�^�$;�T�B�C�����A��
-�A�
-B�B�"-�e�"4�
-�t�C��J��4�*.���,�'�.�����O�*�9�9�;�O��'��(�3�-��D��.�����<B�4�<P��G��H�S�M����(���*��$*�$�#7� &�u� 5�#�A�.�#)�"�#5�E�
-�E��C�=�E��E��	E�
-!�E��E��e�O�
-���9�:�N�N�O�s�G�G-�,G-
