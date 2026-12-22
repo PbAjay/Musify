@@ -174,7 +174,7 @@ fun HomeScreen(
 
     var menuSong by remember { mutableStateOf<Song?>(null) }
 
-    val heroSlides = remember(activeOutput) {
+    val heroSlides = remember(activeOutput, detectedEmotion) {
         listOf(
             HeroSlideSpec(
                 line1 = "Music",
@@ -513,7 +513,7 @@ fun HomeScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(13.dp)
                 ) {
-                    items(recentlyAddedSongs, key = { it.id }) { song ->
+                    itemsIndexed(recentlyAddedSongs, key = { idx, song -> "${song.id}_$idx" }) { _, song ->
                         RecentlyAddedSquareCard(
                             song = song,
                             onMoreClick = { menuSong = song },
@@ -541,7 +541,7 @@ fun HomeScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(personalMixes, key = { it.id }) { preset ->
+                    itemsIndexed(personalMixes, key = { idx, preset -> "${preset.id}_$idx" }) { _, preset ->
                         StationRadioCard(
                             preset = preset,
                             badgeText = "AI MIX",
@@ -568,7 +568,7 @@ fun HomeScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(artistRadios, key = { it.id }) { radio ->
+                    itemsIndexed(artistRadios, key = { idx, radio -> "${radio.id}_$idx" }) { _, radio ->
                         val portrait = artistImageMap[radio.artistName.lowercase()]
                             ?.takeIf { it.isNotBlank() }
                             ?: radio.artistImageUrl.takeIf { it.isNotBlank() }
