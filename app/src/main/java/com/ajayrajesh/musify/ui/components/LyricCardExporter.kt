@@ -31,11 +31,12 @@ object LyricCardExporter {
         selectedLines: List<String>,
         accentColorInt: Int
     ): Boolean = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val width = 1080
             val height = 1920
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
+            val outFile = try {
+                val canvas = Canvas(bitmap)
 
             val darkAccent = blendColor(accentColorInt, 0xFF0A0812.toInt(), 0.58f)
             val deepBottom = 0xFF07060C.toInt()
@@ -123,18 +124,21 @@ object LyricCardExporter {
             }
             canvas.drawText("MUSIFY  •  24-BIT HI-RES AUDIO", 144f, height - 320f, badgePaint)
 
-            val outDir = File(context.cacheDir, "shared_cards").apply { mkdirs() }
-            val outFile = File(outDir, "musify_lyric_${System.currentTimeMillis()}.png")
-            FileOutputStream(outFile).use { fos ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 96, fos)
+                val outDir = File(context.cacheDir, "shared_cards").apply { mkdirs() }
+                val target = File(outDir, "musify_lyric_${System.currentTimeMillis()}.png")
+                FileOutputStream(target).use { fos ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 96, fos)
+                }
+                target
+            } finally {
+                if (!bitmap.isRecycled) bitmap.recycle()
             }
-            bitmap.recycle()
 
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "image/png"
                 putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_TEXT, "${song.title} —${song.artist} (Musify)")
+                putExtra(Intent.EXTRA_TEXT, "${song.title} — ${song.artist} (Musify)")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
@@ -142,7 +146,11 @@ object LyricCardExporter {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             })
             true
-        }.getOrDefault(false)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private suspend fun loadBitmap(context: Context, url: String): Bitmap? {
