@@ -990,8 +990,8 @@ private fun HeroMoodBannerCard(
         if (rememberIsChristmasActive()) {
             ChristmasSnowCapOverlay(
                 modifier = Modifier.align(Alignment.TopCenter),
-                heightDp = 42,
-                alpha = 0.92f
+                variant = 2,
+                alpha = 0.90f
             )
         }
     }
@@ -1287,8 +1287,8 @@ private fun StationRadioCard(
             if (rememberIsChristmasActive()) {
                 ChristmasSnowCapOverlay(
                     modifier = Modifier.align(Alignment.TopCenter),
-                    heightDp = 30,
-                    alpha = 0.90f
+                    variant = (preset.id.hashCode() and 0x7fffffff) % 3,
+                    alpha = 0.92f
                 )
             }
         }
@@ -1335,7 +1335,7 @@ private fun AlbumTrackCard(song: Song, onMoreClick: () -> Unit = {}, onClick: ()
             if (rememberIsChristmasActive()) {
                 ChristmasSnowCapOverlay(
                     modifier = Modifier.align(Alignment.TopCenter),
-                    heightDp = 28,
+                    variant = (song.id.hashCode() and 0x7fffffff) % 3,
                     alpha = 0.90f
                 )
             }
