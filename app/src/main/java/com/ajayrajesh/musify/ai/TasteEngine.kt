@@ -324,6 +324,14 @@ class TasteEngine {
         val currentGenres = currentSignals?.typeAndGenre.orEmpty()
         val currentEmotions = currentSignals?.emotions.orEmpty()
         val currentArtist = currentSong?.let { primaryArtist(it.artist).lowercase() }.orEmpty()
+        val currentDirectors = currentSong?.tags.orEmpty().mapNotNull { t ->
+            val lt = t.lowercase()
+            when {
+                lt.startsWith("composer:") -> t.substringAfter(":").trim().lowercase()
+                lt.startsWith("director:") -> t.substringAfter(":").trim().lowercase()
+                else -> null
+            }
+        }.filter { it.isNotBlank() }.toSet()
         val currentVibeVec = currentSong?.let { s ->
             vibeVectors[s.id] ?: estimateAudioVibeVector(s, currentSignals)
         }
@@ -380,7 +388,10 @@ class TasteEngine {
                 }.filter { it.isNotBlank() }
                 val matchedDirectorHits = candidateDirectors.maxOfOrNull { d -> directorRankMap[d] ?: 0 }
                     ?: (directorRankMap[candArtistLower] ?: 0)
-                val rawDirectorPref = ln(1.0 + matchedDirectorHits.toDouble()) * 4.2
+                val sharesCurrentDirector = currentDirectors.isNotEmpty() &&
+                    (candidateDirectors.any { it in currentDirectors } || candArtistLower in currentDirectors)
+                val rawDirectorPref = ln(1.0 + matchedDirectorHits.toDouble()) * 4.2 +
+                    if (sharesCurrentDirector) 10.0 else 0.0
                 var artistScore = rawArtistPref + rawDirectorPref
 
                 // 4. Cross-artist musical similarity, VibeAttributesFilter affinity & discovery boost
@@ -925,7 +936,7 @@ class TasteEngine {
             if (clean.isNotBlank() && !clean.contains(":")) typeGenre.add(clean)
         }
 
-        val haystack = "${song.title} ${song.artist} ${song.album}".lowercase()
+        val haystack = "${song.title} ${song.artist} ${song.album} ${song.tags.joinToString(" ")}".lowercase()
 
         // Detect regional language directly from Unicode script in title/artist/album
         if (haystack.any { it in 'ഀ'..'ൿ' }) typeGenre.add("malayalam")
