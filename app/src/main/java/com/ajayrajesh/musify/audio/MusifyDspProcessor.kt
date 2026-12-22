@@ -492,18 +492,19 @@ class MusifyDspProcessor : BaseAudioProcessor() {
             midSq += midSample * midSample
             trebleSq += trebleSample * trebleSample
 
+            val monoOut = if (channels == 1) (outL + outR) * 0.5 else outL
             when (outputEncoding) {
                 C.ENCODING_PCM_24BIT -> {
                     if (bypass && inputEncoding == C.ENCODING_PCM_24BIT) {
                         writePcm24Le(out, raw24L)
                         if (channels == 2) writePcm24Le(out, raw24R)
                     } else {
-                        writePcm24Le(out, rack.quantize24Bit(outL, false))
+                        writePcm24Le(out, rack.quantize24Bit(monoOut, false))
                         if (channels == 2) writePcm24Le(out, rack.quantize24Bit(outR, true))
                     }
                 }
                 C.ENCODING_PCM_FLOAT -> {
-                    out.putFloat(safeFloat(outL))
+                    out.putFloat(safeFloat(monoOut))
                     if (channels == 2) out.putFloat(safeFloat(outR))
                 }
                 else -> {
@@ -511,7 +512,7 @@ class MusifyDspProcessor : BaseAudioProcessor() {
                         out.putShort(raw16L)
                         if (channels == 2) out.putShort(raw16R)
                     } else {
-                        out.putShort(rack.quantize16Bit(outL, false))
+                        out.putShort(rack.quantize16Bit(monoOut, false))
                         if (channels == 2) out.putShort(rack.quantize16Bit(outR, true))
                     }
                 }
@@ -526,7 +527,7 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         // rewrite THIS buffer from dry input so not even one chunk stays silent.
         liveLimiterGainReductionDb = if (limiterActive) lookaheadLimiter.currentGainReductionDb else 0f
 
-        if (anyActive && !pcmCrossfade.isFading() && pcmCrossfade.currentGain > 0.15 &&
+        if (anyActive && !pcmCrossfade.isFading() && pcmCrossfade.currentGain > 0.85 &&
             silenceWatchdog.observeBuffer(bufDryRms, bufWetRms, frameCount, sampleRate, nonFiniteWetCount)
         ) {
             rack.reset()
