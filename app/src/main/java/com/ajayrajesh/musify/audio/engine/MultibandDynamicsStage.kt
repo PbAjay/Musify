@@ -135,7 +135,7 @@ class MultibandDynamicsStage : AudioStage {
 
     /** Linear gain for a band; quadratic soft knee of [KNEE_DB] centred on the threshold. */
     private fun computeGain(env: Double, threshDb: Double, bandRatio: Double): Double {
-        if (env <= 1e-6 || bandRatio <= 1.01) return 1.0
+        if (!env.isFinite() || env <= 1e-6 || bandRatio <= 1.01) return 1.0
         val over = 20.0 * log10(env) - threshDb
         val slope = 1.0 - 1.0 / bandRatio
         val halfKnee = KNEE_DB * 0.5
@@ -151,6 +151,7 @@ class MultibandDynamicsStage : AudioStage {
     }
 
     private fun softLimit(x: Double): Double {
+        if (!x.isFinite()) return 0.0
         val ax = abs(x)
         if (ax <= CEILING_KNEE) return x
         val sign = if (x >= 0.0) 1.0 else -1.0
