@@ -285,7 +285,8 @@ class TasteEngine {
         onboarding: OnboardingPreferences = OnboardingPreferences(),
         nowMs: Long = System.currentTimeMillis(),
         maxConsecutiveSameArtist: Int = 1,
-        recentExclusionCount: Int = 30
+        recentExclusionCount: Int = 30,
+        vibeVectors: Map<String, AudioVibeVector> = emptyMap()
     ): List<RecommendationResult> {
         if (candidates.isEmpty()) return emptyList()
 
@@ -311,6 +312,10 @@ class TasteEngine {
         val currentGenres = currentSignals?.typeAndGenre.orEmpty()
         val currentEmotions = currentSignals?.emotions.orEmpty()
         val currentArtist = currentSong?.let { primaryArtist(it.artist).lowercase() }.orEmpty()
+        val currentVibeVec = currentSong?.let { s ->
+            vibeVectors[s.id] ?: estimateAudioVibeVector(s, currentSignals)
+        }
+        val liveVibeQuery = buildLiveVibeQuery(activeMood, liveEmotion, currentVibeVec)
         val recentArtistCounts = history.take(20)
             .groupingBy { primaryArtist(it.song.artist).lowercase() }
             .eachCount()
@@ -363,8 +368,10 @@ class TasteEngine {
                 val rawDirectorPref = ln(1.0 + matchedDirectorHits.toDouble()) * 4.2
                 var artistScore = rawArtistPref + rawDirectorPref
 
-                // 4. Cross-artist musical similarity & discovery boost
-                var similarityScore = 0.0
+                // 4. Cross-artist musical similarity, VibeAttributesFilter affinity & discovery boost
+                val candVibeVec = vibeVectors[candidate.id] ?: estimateAudioVibeVector(candidate, candSignals)
+                val vibeAffinity = VibeAttributesFilter.targetAffinityScore(candVibeVec, liveVibeQuery).toDouble()
+                var similarityScore = vibeAffinity * 14.0
                 var diversityScore = 0.0
                 val isSameAsCurrent = currentArtist.isNotBlank() && candArtistLower == currentArtist
                 val hasMusicalMatch = sharedGenre != null || sharedEmotion != null
@@ -1159,4 +1166,102 @@ class TasteEngine {
         return result.distinctBy { it.id }
     }
 
+
+    /**
+     * Infers a normalized 8-D [AudioVibeVector] from a song's extracted musical signals so
+     * [VibeAttributesFilter] can score every candidate even before PCM decoding.
+     */
+    fun estimateAudioVibeVector(song: Song, signals: SongSignals? = null): AudioVibeVector {
+        val sig = signals ?: extractRichSignals(song)
+        val tokens = (sig.typeAndGenre + sig.emotions + song.tags.map { it.lowercase() }).toSet()
+
+        fun hasAny(vararg keys: String): Boolean = keys.any { k -> tokens.any { it.contains(k) } }
+
+        val highEnergy = hasAny("mass", "kuthu", "workout", "gym", "edm", "dance", "party", "rap", "hip hop", "rock", "high energy", "energetic")
+        val chill = hasAny("chill", "lofi", "lo-fi", "sleep", "calm", "soft", "late night", "ambient", "study", "focus", "peaceful")
+        val melodic = hasAny("melody", "romantic", "soulful", "acoustic", "unplugged", "classical", "sad", "emotional", "ballad")
+        val bassHeavy = hasAny("bass", "edm", "hip hop", "rap", "trap", "mass", "kuthu", "club", "phonk")
+
+        val energy = when {
+            highEnergy && !chill -> 0.86f
+            chill -> 0.30f
+            melodic -> 0.46f
+            else -> 0.58f
+        }
+        val bpmNorm = when {
+            highEnergy && !chill -> 0.66f
+            chill -> 0.28f
+            melodic -> 0.40f
+            else -> 0.50f
+        }
+        val bassDensity = when {
+            bassHeavy -> 0.84f
+            highEnergy -> 0.72f
+            melodic -> 0.36f
+            else -> 0.50f
+        }
+        val vocalProminence = when {
+            melodic -> 0.84f
+            hasAny("instrumental", "piano", "flute", "bgm") -> 0.15f
+            else -> 0.62f
+        }
+        val brightness = when {
+            highEnergy -> 0.74f
+            chill -> 0.32f
+            melodic -> 0.54f
+            else -> 0.52f
+        }
+        return AudioVibeVector(
+            bpmNorm = bpmNorm,
+            energy = energy,
+            bassDensity = bassDensity,
+            midWarmth = if (melodic || chill) 0.70f else 0.52f,
+            trebleSparkle = brightness,
+            vocalProminence = vocalProminence,
+            dynamicRange = if (melodic) 0.68f else 0.46f,
+            brightness = brightness
+        )
+    }
+
+    /**
+     * Bridges [TasteEngine]'s time-of-day mood, live detected emotion, and current track vibe
+     * into a [VibeAttributeQuery] evaluated by [VibeAttributesFilter].
+     */
+    fun buildLiveVibeQuery(
+        activeMood: TimeMood,
+        liveEmotion: EmotionalState,
+        currentVibe: AudioVibeVector?
+    ): VibeAttributeQuery {
+        val basePreset = when {
+            liveEmotion.label.contains("Energy", true) || liveEmotion.label.contains("Hype", true) ->
+                VibeMoodPreset.HIGH_ENERGY_GYM.attributes
+            liveEmotion.label.contains("Late", true) || liveEmotion.label.contains("Calm", true) || liveEmotion.label.contains("Sad", true) ->
+                VibeMoodPreset.LATE_NIGHT_LOFI.attributes
+            liveEmotion.label.contains("Romantic", true) || liveEmotion.label.contains("Soul", true) ->
+                VibeMoodPreset.ACOUSTIC_VOCAL.attributes
+            activeMood == TimeMood.LATE_NIGHT -> VibeMoodPreset.LATE_NIGHT_LOFI.attributes
+            activeMood == TimeMood.MORNING -> VibeMoodPreset.ACOUSTIC_VOCAL.attributes
+            activeMood == TimeMood.AFTERNOON -> VibeMoodPreset.HIGH_ENERGY_GYM.attributes
+            else -> VibeMoodPreset.CHILL_FOCUS.attributes
+        }
+        // Keep soft target attraction (no rigid min/max cutoffs that could empty a queue),
+        // anchored 60% to the currently playing song's vibe and 40% to the session mood preset.
+        return if (currentVibe != null) {
+            VibeAttributeQuery(
+                targetEnergy = currentVibe.energy * 0.6f + (basePreset.targetEnergy ?: 0.55f) * 0.4f,
+                targetBpmNorm = currentVibe.bpmNorm * 0.6f + (basePreset.targetBpmNorm ?: 0.50f) * 0.4f,
+                targetBass = currentVibe.bassDensity * 0.6f + (basePreset.targetBass ?: 0.50f) * 0.4f,
+                targetBrightness = currentVibe.brightness * 0.6f + (basePreset.targetBrightness ?: 0.50f) * 0.4f,
+                targetVocalProminence = currentVibe.vocalProminence * 0.6f + (basePreset.targetVocalProminence ?: 0.60f) * 0.4f
+            )
+        } else {
+            VibeAttributeQuery(
+                targetEnergy = basePreset.targetEnergy,
+                targetBpmNorm = basePreset.targetBpmNorm,
+                targetBass = basePreset.targetBass,
+                targetBrightness = basePreset.targetBrightness,
+                targetVocalProminence = basePreset.targetVocalProminence
+            )
+        }
+    }
 }
