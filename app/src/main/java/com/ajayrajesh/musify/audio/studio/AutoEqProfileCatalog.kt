@@ -521,7 +521,8 @@ class ParametricEqProcessor {
             .take(AutoEqProfileCatalog.MAX_BANDS)
 
         val n = activeBands.size
-        bandCount = n
+        // Shrink bandCount to 0 before reallocating arrays so a concurrent audio-thread frame cannot index past array bounds.
+        bandCount = 0
         b0 = DoubleArray(n)
         b1 = DoubleArray(n)
         b2 = DoubleArray(n)
@@ -560,8 +561,8 @@ class ParametricEqProcessor {
                     ra2 = 1.0 - alpha / a
                 }
                 ParametricBandType.LOW_SHELF -> {
-                    val alpha = sinW0 / 2.0 * sqrt((a + 1.0 / a) * (1.0 / q - 1.0) + 2.0)
-                        .let { if (it.isFinite()) it else sinW0 / (2.0 * q) }
+                    val disc = (a + 1.0 / a) * (1.0 / q - 1.0) + 2.0
+                    val alpha = if (disc > 0.0) sinW0 * 0.5 * sqrt(disc) else sinW0 / (2.0 * q)
                     val twoSqrtAAlpha = 2.0 * sqrt(a) * alpha
                     rb0 = a * ((a + 1.0) - (a - 1.0) * cosW0 + twoSqrtAAlpha)
                     rb1 = 2.0 * a * ((a - 1.0) - (a + 1.0) * cosW0)
@@ -571,8 +572,8 @@ class ParametricEqProcessor {
                     ra2 = (a + 1.0) + (a - 1.0) * cosW0 - twoSqrtAAlpha
                 }
                 ParametricBandType.HIGH_SHELF -> {
-                    val alpha = sinW0 / 2.0 * sqrt((a + 1.0 / a) * (1.0 / q - 1.0) + 2.0)
-                        .let { if (it.isFinite()) it else sinW0 / (2.0 * q) }
+                    val disc = (a + 1.0 / a) * (1.0 / q - 1.0) + 2.0
+                    val alpha = if (disc > 0.0) sinW0 * 0.5 * sqrt(disc) else sinW0 / (2.0 * q)
                     val twoSqrtAAlpha = 2.0 * sqrt(a) * alpha
                     rb0 = a * ((a + 1.0) + (a - 1.0) * cosW0 + twoSqrtAAlpha)
                     rb1 = -2.0 * a * ((a - 1.0) + (a + 1.0) * cosW0)
@@ -597,5 +598,6 @@ class ParametricEqProcessor {
                 a2[i] = 0.0
             }
         }
+        bandCount = n
     }
 }
