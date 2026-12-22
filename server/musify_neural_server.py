@@ -28,6 +28,7 @@ Deployment Example (PC or Google Colab GPU + Cloudflare Tunnel / HTTPS reverse p
 
 from abc import ABC, abstractmethod
 from collections import defaultdict, deque
+import asyncio
 import hmac
 import logging
 import os
@@ -247,6 +248,8 @@ MAX_ABS_PCM = 4.0  # anything beyond this is not audio (corrupt/hostile payload)
 if RATE_LIMIT_RPM < 1:
     raise RuntimeError("MUSIFY_RATE_LIMIT_RPM must be at least 1")
 _rate_buckets: Dict[str, deque] = defaultdict(deque)
+_inference_semaphore = asyncio.Semaphore(1)
+MAX_RATE_BUCKET_CLIENTS = 2048
 _active_adapter: Optional[ModelAdapter] = None
 _startup_error: str = ""
 
@@ -272,6 +275,11 @@ def _check_auth_and_rate(request: Request, authorization: Optional[str]) -> None
 
     client_ip = request.client.host if request.client else "unknown"
     now = time.monotonic()
+    # Prune expired client buckets to prevent unbounded memory growth
+    if len(_rate_buckets) > MAX_RATE_BUCKET_CLIENTS:
+        stale_ips = [ip for ip, b in list(_rate_buckets.items()) if not b or (now - b[-1]) > 60.0]
+        for ip in stale_ips:
+            _rate_buckets.pop(ip, None)
     bucket = _rate_buckets[client_ip]
     while bucket and (now - bucket[0]) > 60.0:
         bucket.popleft()
@@ -359,7 +367,8 @@ async def restore(
     np.clip(stereo, -1.0, 1.0, out=stereo)
 
     try:
-        restored = _active_adapter.restore_stereo(stereo, x_musify_sample_rate)
+        async with _inference_semaphore:
+            restored = await asyncio.to_thread(_active_adapter.restore_stereo, stereo, x_musify_sample_rate)
     except Exception:
         # Keep implementation details and model internals out of client responses.
         raise HTTPException(status_code=500, detail="Neural inference failed")
