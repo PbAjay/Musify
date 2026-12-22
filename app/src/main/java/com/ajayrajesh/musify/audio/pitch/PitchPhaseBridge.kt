@@ -79,6 +79,7 @@ object PitchPhaseBridge {
         lastAnalyzedNotes = events
         val chroma = FloatArray(12)
         for (ev in events) {
+            if (ev.midiNote !in 0..127 || !ev.velocity.isFinite()) continue
             val durSec = ((ev.endMs - ev.startMs).coerceAtLeast(1L)) / 1000f
             chroma[ev.midiNote % 12] += durSec * ev.velocity
         }
