@@ -361,7 +361,8 @@ class MusifyDspProcessor : BaseAudioProcessor() {
             !MusifyNeuralCore.autoBypassActive
         val studioEffectsActive = !autoEqProcessor.canBypass() || binauralCrossfeed.isActive() || pedalboardFx.isAnyEffectActive()
         val anyActive = (rackEffectsActive || studioEffectsActive) && !silenceAutoBypassActive
-        val limiterActive = lookaheadLimiterEnabled && anyActive
+        // Keep soft-knee lookahead limiter active even in Studio Flat for clean headroom without coloring
+        val limiterActive = lookaheadLimiterEnabled && active.enabled && !silenceAutoBypassActive
         val targetWet = if (anyActive) 1.0 else 0.0
         val wetStep = 1.0 / (sampleRate * 0.025).coerceAtLeast(1.0)
         val safePreGain = safeFinite(preGain).coerceIn(0.0625, 16.0)
