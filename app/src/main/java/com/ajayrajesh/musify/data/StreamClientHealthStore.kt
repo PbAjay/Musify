@@ -122,6 +122,8 @@ class StreamClientHealthStore(
             if (newScope != NetworkScope.OFFLINE) {
                 for (rec in records.values) {
                     rec.cooldownUntilMs = 0L
+                    rec.lastFailureMs = 0L
+                    rec.lastOutcomeSuccess = true
                 }
                 persistToDiskSafely()
             }
@@ -172,7 +174,8 @@ class StreamClientHealthStore(
         return clean.replace(Regex("[^A-Z0-9_\\-]"), "_")
     }
 
-    private fun enforceSizeLimit() {
+    private fun enforceSizeLimit(incomingKey: String? = null) {
+        if (incomingKey != null && records.containsKey(incomingKey)) return
         while (records.size >= MAX_ENTRIES) {
             val eldest = records.entries.firstOrNull()?.key ?: break
             records.remove(eldest)
