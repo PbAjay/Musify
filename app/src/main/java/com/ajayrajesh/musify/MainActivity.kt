@@ -156,6 +156,7 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
         ChristmasSeasonManager.resolveRawId(context, "christmas_santa_intro") != 0
     }
     var showChristmasGreeting by remember { mutableStateOf(false) }
+    var replayChristmasIntro by remember { mutableStateOf(false) }
     val launchAction = remember(context) { (context as? android.app.Activity)?.intent?.action }
     var selectedTab by androidx.compose.runtime.saveable.rememberSaveable {
         mutableIntStateOf(
@@ -476,6 +477,14 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
                 onSignOut = {
                     showMiniSettings = false
                     vm.logoutAccount()
+                },
+                onReplayChristmasIntro = {
+                    showMiniSettings = false
+                    replayChristmasIntro = true
+                },
+                onReplayChristmasGreeting = {
+                    showMiniSettings = false
+                    showChristmasGreeting = true
                 }
             )
         }
@@ -614,9 +623,23 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
             )
         }
 
-        if (isChristmasActive && !showSplash && !showChristmasGreeting) {
+        if (isChristmasActive && !showSplash && !showChristmasGreeting && !replayChristmasIntro) {
             ChristmasSnowfallOverlay(modifier = Modifier.fillMaxSize())
             ChristmasBottomSnowDrift(modifier = Modifier.align(Alignment.BottomCenter))
+        }
+
+        AnimatedVisibility(
+            visible = replayChristmasIntro && isChristmasActive,
+            enter = fadeIn(tween(240)),
+            exit = fadeOut(tween(420))
+        ) {
+            ChristmasVideoOverlay(
+                rawResName = "christmas_santa_intro",
+                badgeText = "Musify Christmas Edition",
+                skipLabel = "Close",
+                maxDurationMs = 12_000L,
+                onFinished = { replayChristmasIntro = false }
+            )
         }
 
         AnimatedVisibility(
