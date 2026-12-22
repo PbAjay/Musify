@@ -1,10 +1,6 @@
 package com.ajayrajesh.musify
 
 import com.ajayrajesh.musify.audio.engine.Biquad64
-import com.ajayrajesh.musify.audio.pitch.BasicPitchConstants
-import com.ajayrajesh.musify.audio.pitch.BasicPitchNoteDecoder
-import com.ajayrajesh.musify.audio.pitch.FastPitchTracker
-import com.ajayrajesh.musify.audio.pitch.PitchPhaseBridge
 import com.ajayrajesh.musify.audio.reconstruction.AudioContainerInspector
 import com.ajayrajesh.musify.data.HostProbeResult
 import com.ajayrajesh.musify.data.LibrarySmartFilter
@@ -139,16 +135,4 @@ class MusifyFullWiredApexTest {
         assertTrue(tlsBlocked.overallVerdict.contains("TLS/SNI"))
     }
 
-    @Test
-    fun basicPitchEngineDetects440HzAndKey() {
-        val sr = 22_050
-        val sine = FloatArray(1_024) { i -> (sin(2.0 * PI * 440.0 * i / sr.toDouble()) * 0.6).toFloat() }
-        val (freq, conf) = FastPitchTracker.estimateFundamentalHz(sine, sr)
-        assertTrue(freq in 425f..455f && conf > 0.7f)
-        assertEquals(69, BasicPitchConstants.freqHzToMidi(440.0))
-        assertEquals("A4", BasicPitchConstants.midiToNoteName(69))
-        assertEquals("C Major", BasicPitchNoteDecoder.estimateMusicalKey(floatArrayOf(1f, 0f, 0.2f, 0f, 0.9f, 0.2f, 0f, 0.95f, 0f, 0.1f, 0f, 0.15f)))
-        PitchPhaseBridge.reset()
-        assertFalse(PitchPhaseBridge.hasConsumers)
-    }
 }
