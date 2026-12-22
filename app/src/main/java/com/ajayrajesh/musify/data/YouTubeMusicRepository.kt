@@ -1208,7 +1208,6 @@ class YouTubeMusicRepository {
                     val root = JsonParser.parseString(body).asJsonObject
                     val status = root.getAsJsonObject("playabilityStatus")?.get("status")?.asString
                     if (!status.equals("OK", ignoreCase = true)) {
-                        // Per-video playability restriction (e.g. UNPLAYABLE / LOGIN_REQUIRED / region block) is not a broken client.
                         specSucceeded = true
                         return@use
                     }
@@ -1437,7 +1436,7 @@ class YouTubeMusicRepository {
         val pool = flacFirst(streams)
         return pool.minWithOrNull(
             compareBy<CandidateStream> { abs(it.bitrateKbps - targetKbps) }
-                .thenBy { if (isFlac(it)) 0 else if (!isOpus(it)) 1 else 2 }
+                .thenBy { if (isFlac(it)) 0 else if (isOpus(it)) 1 else 2 }
         )
     }
 
@@ -1456,7 +1455,8 @@ class YouTubeMusicRepository {
             AudioQuality.VERY_HIGH -> {
                 val pool = flacFirst(streams)
                 pool.maxWithOrNull(
-                    compareBy<CandidateStream> { it.bitrateKbps }.thenBy { if (isFlac(it)) 1 else 0 }
+                    compareBy<CandidateStream> { if (isFlac(it)) 2 else if (isOpus(it)) 1 else 0 }
+                        .thenBy { it.bitrateKbps }
                 )
             }
             AudioQuality.LOSSLESS_DAC -> {
