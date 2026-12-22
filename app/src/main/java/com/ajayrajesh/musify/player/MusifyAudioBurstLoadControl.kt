@@ -80,7 +80,7 @@ object MusifyAudioBurstLoadControl {
             .setAllocator(DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE))
             .setBufferDurationsMs(minMs, maxMs, playMs, rebufMs)
             .setTargetBufferBytes(BurstBufferPolicy.targetBufferBytes(hasVideo))
-            .setPrioritizeTimeOverSizeThresholds(false)
+            .setPrioritizeTimeOverSizeThresholds(true)
             .setBackBuffer(BurstBufferPolicy.AUDIO_BACK_BUFFER_MS, false)
             .build()
     }
