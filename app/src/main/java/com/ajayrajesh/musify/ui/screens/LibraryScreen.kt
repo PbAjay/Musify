@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
@@ -240,6 +241,13 @@ fun LibraryScreen(
                             onOpenPlayer()
                         }
                     },
+                    onShuffleAll = {
+                        if (likedSongs.isNotEmpty()) {
+                            val shuffled = likedSongs.shuffled()
+                            vm.playSong(shuffled.first(), shuffled, contextLabel = "Liked Songs (Shuffled)")
+                            onOpenPlayer()
+                        }
+                    },
                     onDownloadAll = {
                         vm.downloadSongsBatch(likedSongs, vm.getActiveStreamQuality())
                     },
@@ -430,6 +438,13 @@ fun LibraryScreen(
                     onPlayAll = {
                         if (plSongs.isNotEmpty()) {
                             vm.playSong(plSongs.first(), plSongs, contextLabel = livePl?.name ?: "Playlist")
+                            onOpenPlayer()
+                        }
+                    },
+                    onShuffleAll = {
+                        if (plSongs.isNotEmpty()) {
+                            val shuffled = plSongs.shuffled()
+                            vm.playSong(shuffled.first(), shuffled, contextLabel = "${livePl?.name ?: "Playlist"} (Shuffled)")
                             onOpenPlayer()
                         }
                     },
@@ -809,6 +824,7 @@ private fun PlaylistDetailView(
     likedSongs: List<Song>,
     isLikedCollection: Boolean,
     onPlayAll: () -> Unit,
+    onShuffleAll: () -> Unit,
     onDownloadAll: () -> Unit,
     onExportFormat: ((PlaylistExportFormat) -> Unit)? = null,
     onPlaySong: (Song) -> Unit,
@@ -841,22 +857,38 @@ private fun PlaylistDetailView(
                         Text(subtitle, color = MusifyTextMuted, fontSize = 13.sp)
                     }
                     if (songs.isNotEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .size(50.dp)
-                                .depth3DSurface(
-                                    shape = CircleShape,
-                                    elevation = 10.dp,
-                                    spotColor = MusifyAccent,
-                                    ambientColor = MusifyAccent,
-                                    rimColor = Color.White.copy(alpha = 0.35f)
-                                )
-                                .clip(CircleShape)
-                                .background(Brush.linearGradient(listOf(MusifyAccent, MusifyVioletGlow)))
-                                .clickable { onPlayAll() },
-                            contentAlignment = Alignment.Center
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = "Play All", tint = Color.White, modifier = Modifier.size(30.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(MusifySurfaceElevated)
+                                    .border(1.dp, MusifyCardBorder, CircleShape)
+                                    .clickable { onShuffleAll() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Shuffle, contentDescription = "Shuffle Playlist", tint = MusifyEmerald, modifier = Modifier.size(22.dp))
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(50.dp)
+                                    .depth3DSurface(
+                                        shape = CircleShape,
+                                        elevation = 10.dp,
+                                        spotColor = MusifyAccent,
+                                        ambientColor = MusifyAccent,
+                                        rimColor = Color.White.copy(alpha = 0.35f)
+                                    )
+                                    .clip(CircleShape)
+                                    .background(Brush.linearGradient(listOf(MusifyAccent, MusifyVioletGlow)))
+                                    .clickable { onPlayAll() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = "Play All", tint = Color.White, modifier = Modifier.size(30.dp))
+                            }
                         }
                     }
                 }
