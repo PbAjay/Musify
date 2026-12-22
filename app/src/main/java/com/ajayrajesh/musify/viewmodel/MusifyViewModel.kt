@@ -503,6 +503,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 flacContainerActive = false,
                 statusLabel = if (isGenuineServerFlac) "Server FLAC failed — recovering live stream..." else "Cached FLAC failed — recovering live stream..."
             )
+            _playerState.update { it.copy(isLoadingStream = true) }
+            lastPlayedStreamUrl?.let { failedStreamUrlsForTrack.add(it) }
             playJob?.cancel()
             playJob = viewModelScope.launch {
                 val resolved = ytRepo.extractFreshAudioStream(streamSong, getActiveStreamQuality(), excludeUrl = null, forceMirrorRescue = true)
@@ -510,7 +512,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 if (resolved != null) {
                     lastPlayedStreamUrl = resolved.streamUrl
                     MusifyNeuralCore.updateSourceFormat(resolved.credits.audioCodec, resolved.credits.bitrateKbps, isOfflineVault = false)
-                    playerController.playAudioStream(resolved.song, resolved.streamUrl, song.thumbnailUrl, initialVolume = 1f, startPositionMs = resumePositionMs)
+                    playerController.playAudioStream(resolved.song.copy(id = song.id), resolved.streamUrl, song.thumbnailUrl, initialVolume = 1f, startPositionMs = resumePositionMs)
                     playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
                     _playerState.update { it.copy(currentSong = streamSong, currentCredits = resolved.credits) }
                     _snackbarMessage.value = "Recovered playback via live stream after FLAC error."
@@ -614,10 +616,20 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             streamClientHealth.invalidateNetworkScope(resolveNetworkScope())
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    _isOffline.value = false
-                    if (streamClientHealth.invalidateNetworkScope(resolveNetworkScope())) {
-                        ytRepo.clearStreamUrlCache()
-                        playbackClockStallDetector.reset()
+                    viewModelScope.launch {
+                        val wasOffline = _isOffline.value
+                        _isOffline.value = false
+                        if (streamClientHealth.invalidateNetworkScope(resolveNetworkScope())) {
+                            ytRepo.clearStreamUrlCache()
+                            playbackClockStallDetector.reset()
+                        }
+                        if (wasOffline) {
+                            val st = _playerState.value
+                            val cur = st.currentSong
+                            if (cur != null && !st.isPlaying && !st.isLoadingStream && cur.localUri.isBlank() && playerController.isPlaybackIdleOrEnded()) {
+                                playSong(cur, st.queue.ifEmpty { listOf(cur) }, contextLabel = st.queueContextLabel)
+                            }
+                        }
                     }
                 }
 
@@ -640,9 +652,11 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 }
 
                 override fun onLost(network: Network) {
-                    _isOffline.value = !isNetworkAvailable()
-                    streamClientHealth.invalidateNetworkScope(StreamClientHealthStore.NetworkScope.OFFLINE)
-                    playbackClockStallDetector.reset()
+                    viewModelScope.launch {
+                        _isOffline.value = !isNetworkAvailable()
+                        streamClientHealth.invalidateNetworkScope(StreamClientHealthStore.NetworkScope.OFFLINE)
+                        playbackClockStallDetector.reset()
+                    }
                 }
             }
             cm.registerDefaultNetworkCallback(callback)
@@ -3226,18 +3240,22 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
+        val activeId = currentState.currentSong?.id
+        if (song.id == activeId) {
+            _snackbarMessage.value = "'${song.title}' is already playing"
+            return
+        }
         val filtered = currentQueue.filterNot { it.id == song.id }
+        val newActiveIdx = filtered.indexOfFirst { it.id == activeId }
+            .takeIf { it >= 0 }
+            ?: currentState.currentIndex.coerceIn(0, (filtered.size - 1).coerceAtLeast(0))
         val insertAt = if (playNext) {
-            (currentState.currentIndex + 1).coerceIn(0, filtered.size)
+            (newActiveIdx + 1).coerceIn(0, filtered.size)
         } else {
             filtered.size
         }
         val updated = filtered.toMutableList().apply { add(insertAt, song) }
-        val adjustedIndex = if (insertAt <= currentState.currentIndex) {
-            currentState.currentIndex + 1
-        } else {
-            currentState.currentIndex
-        }
+        val adjustedIndex = updated.indexOfFirst { it.id == activeId }.takeIf { it >= 0 } ?: newActiveIdx
         _playerState.update {
             it.copy(queue = updated, currentIndex = adjustedIndex)
         }
