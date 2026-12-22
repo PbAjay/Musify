@@ -600,7 +600,8 @@ class YouTubeMusicRepository {
         excludeUrl: String? = null,
         forceMirrorRescue: Boolean = false,
         excludeUrls: Set<String> = emptySet(),
-        skipNewPipe: Boolean = false
+        skipNewPipe: Boolean = false,
+        allowMirrorRescue: Boolean = true
     ): ResolvedAudio? = withContext(Dispatchers.IO) {
         val allExcluded = buildSet {
             if (!excludeUrl.isNullOrBlank()) add(excludeUrl)
@@ -629,7 +630,8 @@ class YouTubeMusicRepository {
                 song = song,
                 excludeUrls = allExcluded,
                 verifyHttpOk = true,
-                skipNewPipe = skipNewPipe
+                skipNewPipe = skipNewPipe,
+                allowMirrorRescue = allowMirrorRescue
             )
         } ?: return@withContext null
         buildResolved(bundle, quality)
@@ -994,7 +996,8 @@ class YouTubeMusicRepository {
         song: Song,
         excludeUrls: Set<String> = emptySet(),
         verifyHttpOk: Boolean = false,
-        skipNewPipe: Boolean = false
+        skipNewPipe: Boolean = false,
+        allowMirrorRescue: Boolean = true
     ): StreamBundle? {
         val pinnedVid = verifiedPinStore?.getPinned(song.id)?.videoId?.takeIf { it.length == 11 }
         val cleanId = pinnedVid ?: extractVideoId(song.youtubeUrl) ?: song.id.takeIf { it.length == 11 }
@@ -1022,11 +1025,13 @@ class YouTubeMusicRepository {
             }
         }
 
-        // Layer 3: Automatic Mirror Video-ID Rescue (NewPipe first, then verified Innertube)
-        val rescued = rescueUnplayableSongViaMirror(song, cleanId, excludeUrls)
-        if (rescued != null) {
-            cacheBundle(song.id, rescued)
-            return rescued
+        // Layer 3: Automatic Mirror Video-ID Rescue (strictly verified same-song match only)
+        if (allowMirrorRescue) {
+            val rescued = rescueUnplayableSongViaMirror(song, cleanId, excludeUrls)
+            if (rescued != null) {
+                cacheBundle(song.id, rescued)
+                return rescued
+            }
         }
 
         return null
@@ -1380,11 +1385,19 @@ class YouTubeMusicRepository {
                         expectedDurationSec = song.durationSec,
                         candidate = StreamCandidateMeta(cand.id, cand.title, cand.artist, cand.durationSec)
                     )
-                    cand to eval
+                    val titleSim = TrackVersionMatcher.tokenSimilarity(song.title, cand.title)
+                    Triple(cand, eval, titleSim)
                 }
-                .filterNot { (_, eval) -> eval.tributeMismatch }
-                .sortedByDescending { (_, eval) -> eval.score }
-                .map { (cand, _) -> cand }
+                .filter { (_, eval, titleSim) ->
+                    // Strict identity gate: NEVER substitute an unrelated song under the old song's title!
+                    !eval.tributeMismatch &&
+                        !eval.versionMismatch &&
+                        !eval.severeDurationMismatch &&
+                        titleSim >= 0.65 &&
+                        eval.score >= 0.62
+                }
+                .sortedByDescending { (_, eval, _) -> eval.score }
+                .map { (cand, _, _) -> cand }
                 .take(3)
 
             for (mirror in candidates) {
