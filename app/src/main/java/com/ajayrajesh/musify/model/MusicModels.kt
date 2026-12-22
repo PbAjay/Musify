@@ -209,9 +209,7 @@ data class UserSettings(
     val crossfadeSeconds: Int = 3,
     val encryptedVaultDownloads: Boolean = true,
     val vaultPinHash: String = "",
-    val reconstructionQuality: ReconstructionQualityLevel = ReconstructionQualityLevel.BEST_AVAILABLE_LOSSLESS,
-    val remoteNeuralServerUrl: String = "",
-    val remoteNeuralApiToken: String = ""
+    val reconstructionQuality: ReconstructionQualityLevel = ReconstructionQualityLevel.BEST_AVAILABLE_LOSSLESS
 )
 
 data class CrossfadeUiState(
