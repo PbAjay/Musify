@@ -98,6 +98,7 @@ class AndroidAudioDecoder(private val context: Context) {
             var sawInputEos = false
             var sawOutputEos = false
 
+            var eosIdleSpins = 0
             while (!sawOutputEos) {
                 currentCoroutineContext().ensureActive()
 
@@ -117,6 +118,13 @@ class AndroidAudioDecoder(private val context: Context) {
                 }
 
                 val outIdx = codec.dequeueOutputBuffer(info, 10_000L)
+                if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                    if (sawInputEos && ++eosIdleSpins > 200) {
+                        break
+                    }
+                    continue
+                }
+                eosIdleSpins = 0
                 if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     val outFmt = codec.outputFormat
                     if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
@@ -431,14 +439,18 @@ class ReconstructionJobManager(
                 // Flush final 44.1 kHz resampler tail so duration & frame count are exact!
                 val (tailL, tailR) = resampler.flush()
                 encodeResampledBlock(tailL, tailR)
-            } finally {
-                if (currentCoroutineContext()[kotlinx.coroutines.Job]?.isCancelled == true) {
-                    flacEncoder.close()
-                }
+            } catch (t: Throwable) {
+                runCatching { flacEncoder.close() }
+                throw t
             }
 
             val pcmMd5 = pcm24.finishMd5()
-            val writtenFrames = flacEncoder.finish(pcmMd5)
+            val writtenFrames = try {
+                flacEncoder.finish(pcmMd5)
+            } catch (t: Throwable) {
+                runCatching { flacEncoder.close() }
+                throw t
+            }
             val baseValidation = qualityValidator.buildReport(
                 honestBackendLabel = plan.backendDescription,
                 neuralChunksVerified = neuralChunksOk,
