@@ -37,8 +37,8 @@ object BulkLinkAndPlaylistExporter {
         append("#PLAYLIST:").append(playlistName.replace("\n", " ").trim()).append('\n')
         for (s in songs) {
             val dur = s.durationSec.coerceAtLeast(0L)
-            val artist = s.artist.replace("\n", " ").trim()
-            val title = s.title.replace("\n", " ").trim()
+            val artist = s.artist.replace("\r", " ").replace("\n", " ").trim()
+            val title = s.title.replace("\r", " ").replace("\n", " ").trim()
             val loc = s.youtubeUrl.ifBlank { s.localUri.ifBlank { "https://www.youtube.com/watch?v=${s.id}" } }
             append("#EXTINF:").append(dur).append(',').append(artist).append(" - ").append(title).append('\n')
             append(loc).append('\n')
@@ -59,10 +59,15 @@ object BulkLinkAndPlaylistExporter {
 
     private fun csvEscape(raw: String): String {
         val clean = raw.replace("\r", " ").replace("\n", " ")
-        return if (clean.contains(',') || clean.contains('"')) {
-            "\"" + clean.replace("\"", "\"\"") + "\""
+        val neutralized = if (clean.isNotEmpty() && clean[0] in charArrayOf('=', '+', '-', '@', '\t')) {
+            "'$clean"
         } else {
             clean
+        }
+        return if (neutralized.contains(',') || neutralized.contains('"')) {
+            "\"" + neutralized.replace("\"", "\"\"") + "\""
+        } else {
+            neutralized
         }
     }
 }
