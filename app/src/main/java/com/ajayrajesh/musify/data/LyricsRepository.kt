@@ -33,6 +33,7 @@ class LyricsRepository {
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(15, TimeUnit.SECONDS)
         .build()
 
     private val cacheLock = Any()
@@ -185,8 +186,8 @@ class LyricsRepository {
                     val candTitle = obj.get("trackName")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
                     val candArtist = obj.get("artistName")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
                     val candDur = obj.get("duration")?.takeIf { !it.isJsonNull }?.asDouble?.toLong() ?: 0L
-                    val hasSynced = !obj.get("syncedLyrics").isJsonNull && obj.get("syncedLyrics").asString.isNotBlank()
-                    val hasPlain = !obj.get("plainLyrics").isJsonNull && obj.get("plainLyrics").asString.isNotBlank()
+                    val hasSynced = obj.get("syncedLyrics")?.takeIf { !it.isJsonNull }?.asString?.isNotBlank() == true
+                    val hasPlain = obj.get("plainLyrics")?.takeIf { !it.isJsonNull }?.asString?.isNotBlank() == true
                     if (!hasSynced && !hasPlain) continue
 
                     val cTitleNorm = YouTubeMetadataNormalizer.canonicalizePhonetic(candTitle)
