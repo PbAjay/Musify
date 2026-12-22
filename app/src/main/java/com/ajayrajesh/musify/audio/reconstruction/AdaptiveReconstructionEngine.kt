@@ -133,7 +133,11 @@ class RemoteNeuralRestorationBackend(
      * Executes `GET <baseUrl>/health` and validates server model identity and format contract.
      */
     fun verifyHandshake(requiredSampleRateHz: Int = 0): Result<RemoteServerInfo> {
-        if (!baseUrl.startsWith("https://", ignoreCase = true) && !baseUrl.startsWith("http://127.0.0.1") && !baseUrl.startsWith("http://localhost")) {
+        val parsedUri = runCatching { java.net.URI(baseUrl) }.getOrNull()
+        val scheme = parsedUri?.scheme?.lowercase().orEmpty()
+        val host = parsedUri?.host?.lowercase().orEmpty()
+        val allowedEndpoint = scheme == "https" || (scheme == "http" && (host == "127.0.0.1" || host == "localhost"))
+        if (!allowedEndpoint) {
             verifiedServerInfo = null
             return Result.failure(IllegalArgumentException("Remote server URL must use https:// (or localhost for local tests)"))
         }
