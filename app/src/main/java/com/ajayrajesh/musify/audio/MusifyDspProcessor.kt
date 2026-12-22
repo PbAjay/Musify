@@ -17,8 +17,6 @@ import com.ajayrajesh.musify.audio.engine.OutputHardwareOptimizer
 import com.ajayrajesh.musify.audio.studio.AutoEqProfile
 import com.ajayrajesh.musify.audio.studio.BinauralCrossfeedEngine
 import com.ajayrajesh.musify.audio.studio.CrossfeedLevel
-import com.ajayrajesh.musify.audio.pitch.PitchPhaseBridge
-import com.ajayrajesh.musify.audio.studio.LiveSpectrumAnalyzer
 import com.ajayrajesh.musify.audio.studio.MusifyLookaheadLimiter
 import com.ajayrajesh.musify.audio.studio.ParametricEqProcessor
 import com.ajayrajesh.musify.audio.studio.PcmCrossfadeController
@@ -171,8 +169,6 @@ class MusifyDspProcessor : BaseAudioProcessor() {
     val pedalboardFx = PedalboardStudioFxChain()
 
     // Pre-allocated mono analysis frame for consumer-gated Basic Pitch tracking (0% idle CPU)
-    private val pitchFrameBuf = FloatArray(1024)
-    private var pitchFramePos: Int = 0
 
     private val pendingAutoEqProfile = AtomicReference<Pair<Boolean, AutoEqProfile?>>(false to null)
     private val pendingCrossfeed = AtomicReference<Triple<CrossfeedLevel, Boolean, Double>?>(null)
@@ -365,8 +361,6 @@ class MusifyDspProcessor : BaseAudioProcessor() {
             !MusifyNeuralCore.autoBypassActive
         val studioEffectsActive = !autoEqProcessor.canBypass() || binauralCrossfeed.isActive() || pedalboardFx.isAnyEffectActive()
         val anyActive = (rackEffectsActive || studioEffectsActive) && !silenceAutoBypassActive
-        val spectrumConsumersActive = LiveSpectrumAnalyzer.hasConsumers
-        val pitchConsumersActive = PitchPhaseBridge.hasConsumers
         val limiterActive = lookaheadLimiterEnabled && anyActive
         val targetWet = if (anyActive) 1.0 else 0.0
         val wetStep = 1.0 / (sampleRate * 0.025).coerceAtLeast(1.0)
@@ -474,16 +468,6 @@ class MusifyDspProcessor : BaseAudioProcessor() {
             drySumSq += dryMono * dryMono
             val mono = (outL + outR) * 0.5
             sumSq += mono * mono
-            if (spectrumConsumersActive) {
-                LiveSpectrumAnalyzer.acceptMonoSample(mono, sampleRate)
-            }
-            if (pitchConsumersActive) {
-                pitchFrameBuf[pitchFramePos++] = safeFloat(mono)
-                if (pitchFramePos >= pitchFrameBuf.size) {
-                    pitchFramePos = 0
-                    PitchPhaseBridge.observeMonoFrame(pitchFrameBuf, sampleRate)
-                }
-            }
             lowPassMeter = safeFinite(lowPassMeter + (mono - lowPassMeter) * 0.032)
             midPassMeter = safeFinite(midPassMeter + (mono - midPassMeter) * 0.24)
             val midSample = midPassMeter - lowPassMeter
@@ -755,7 +739,6 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         autoEqProcessor.reset()
         lookaheadLimiter.reset()
         liveLimiterGainReductionDb = 0f
-        pitchFramePos = 0
         silenceAutoBypassActive = false
         silenceWatchdog.reset()
         resetMeterState()
@@ -768,7 +751,6 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         lookaheadLimiter.reset()
         pcmCrossfade.resetToUnity()
         liveLimiterGainReductionDb = 0f
-        pitchFramePos = 0
         wet = 0.0
         silenceAutoBypassActive = false
         silenceWatchdog.reset()
