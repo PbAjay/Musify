@@ -80,6 +80,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ajayrajesh.musify.ui.components.MiniPlayer
 import com.ajayrajesh.musify.ui.components.NowPlayingSheet
 import com.ajayrajesh.musify.ui.components.OfflineStatusBanner
+import com.ajayrajesh.musify.christmas.ChristmasBottomSnowDrift
+import com.ajayrajesh.musify.christmas.ChristmasSeasonManager
+import com.ajayrajesh.musify.christmas.ChristmasSnowfallOverlay
+import com.ajayrajesh.musify.christmas.ChristmasVideoOverlay
+import com.ajayrajesh.musify.christmas.rememberIsChristmasActive
 import com.ajayrajesh.musify.ui.components.SplashScreen
 import com.ajayrajesh.musify.ui.components.VaultLockOverlay
 import com.ajayrajesh.musify.ui.screens.ArtistProfileScreen
@@ -146,6 +151,11 @@ private data class NavTab(val label: String, val icon: ImageVector)
 fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
     val context = LocalContext.current
     var showSplash by remember { mutableStateOf(true) }
+    val isChristmasActive = rememberIsChristmasActive()
+    val hasChristmasIntroVideo = remember(context) {
+        ChristmasSeasonManager.resolveRawId(context, "christmas_santa_intro") != 0
+    }
+    var showChristmasGreeting by remember { mutableStateOf(false) }
     val launchAction = remember(context) { (context as? android.app.Activity)?.intent?.action }
     var selectedTab by androidx.compose.runtime.saveable.rememberSaveable {
         mutableIntStateOf(
@@ -218,8 +228,15 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
     }
 
     LaunchedEffect(Unit) {
-        delay(1700L)
+        if (isChristmasActive && hasChristmasIntroVideo) {
+            // Christmas video intro controls its own completion (~7s)
+            return@LaunchedEffect
+        }
+        delay(1700)
         showSplash = false
+        if (isChristmasActive && ChristmasSeasonManager.shouldShowDailyGreeting(context)) {
+            showChristmasGreeting = true
+        }
     }
 
     LaunchedEffect(snackbarMessage) {
@@ -597,12 +614,50 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
             )
         }
 
+        if (isChristmasActive && !showSplash && !showChristmasGreeting) {
+            ChristmasSnowfallOverlay(modifier = Modifier.fillMaxSize())
+            ChristmasBottomSnowDrift(modifier = Modifier.align(Alignment.BottomCenter))
+        }
+
+        AnimatedVisibility(
+            visible = showChristmasGreeting && isChristmasActive,
+            enter = fadeIn(tween(240)),
+            exit = fadeOut(tween(420))
+        ) {
+            ChristmasVideoOverlay(
+                rawResName = "christmas_santa_greeting",
+                badgeText = "Merry Christmas from Musify",
+                subtitleText = "Wishing you a Merry Christmas from your own Musify Santa & Ajay Rajesh!",
+                skipLabel = "Continue",
+                maxDurationMs = 14_000L,
+                onFinished = {
+                    ChristmasSeasonManager.markDailyGreetingSeen(context)
+                    showChristmasGreeting = false
+                }
+            )
+        }
+
         AnimatedVisibility(
             visible = showSplash,
             enter = fadeIn(tween(150)),
             exit = fadeOut(tween(520))
         ) {
-            SplashScreen()
+            if (isChristmasActive && hasChristmasIntroVideo) {
+                ChristmasVideoOverlay(
+                    rawResName = "christmas_santa_intro",
+                    badgeText = "Musify Christmas Edition",
+                    skipLabel = "Skip",
+                    maxDurationMs = 11_000L,
+                    onFinished = {
+                        showSplash = false
+                        if (ChristmasSeasonManager.shouldShowDailyGreeting(context)) {
+                            showChristmasGreeting = true
+                        }
+                    }
+                )
+            } else {
+                SplashScreen()
+            }
         }
     }
 }
