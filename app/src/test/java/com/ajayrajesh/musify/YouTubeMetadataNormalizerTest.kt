@@ -87,7 +87,13 @@ class YouTubeMetadataNormalizerTest {
         assertTrue(YouTubeMetadataNormalizer.isQueueAdmissible(song("Sahiba", dur = 0L)))
         assertTrue(YouTubeMetadataNormalizer.isQueueAdmissible(song("Podcast Mix Hits", local = "content://x/1")))
         assertTrue(YouTubeMetadataNormalizer.isQueueAdmissible(song("Song Name (Radio Edit)")))
-        assertTrue(YouTubeMetadataNormalizer.isQueueAdmissible(song("Song Name - Remix")))
+        assertFalse(YouTubeMetadataNormalizer.isQueueAdmissible(song("Rathinamo (Instrumental Version)")))
+        assertFalse(YouTubeMetadataNormalizer.isQueueAdmissible(song("Rathinamo X Yaarukkum Sollaama")))
+        assertTrue(YouTubeMetadataNormalizer.isUnwantedVideoOrMix(null, "Rathinamo", channel = "DJ VIM", durationSec = 200))
+        assertTrue(YouTubeMetadataNormalizer.isUnwantedVideoOrMix(null, "Rathinamo Muthinamo", channel = "DJ Hari", durationSec = 200))
+        assertTrue(YouTubeMetadataNormalizer.isUnwantedVideoOrMix(null, "Rathinamo song- female version", channel = "Tamil Song lyrics", durationSec = 180))
+        assertEquals("rathinamo", YouTubeMetadataNormalizer.coreTrackKey("Rathinamo (Instrumental Version)"))
+        assertEquals("rathinamo", YouTubeMetadataNormalizer.coreTrackKey("Rathinamo (Female Version)"))
     }
 
     @Test
