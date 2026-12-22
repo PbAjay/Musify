@@ -290,8 +290,8 @@ class MusifyRoutingDataSourceFactory(
             encryptedSource.addTransferListener(transferListener)
         }
 
-        override fun open(dataSpec: DataSpec): 
-Long {
+        override fun open(dataSpec: DataSpec): Long {
+            close()
             val uri = dataSpec.uri
             val chosen: DataSource = if (uri.scheme.equals(SCHEME_MSFY, ignoreCase = true)) {
                 encryptedSource
@@ -420,13 +420,14 @@ Int, length: Int): Int {
                 }
                 val read = inner.read(buffer, offset, toRead)
                 if (read == C.RESULT_END_OF_INPUT) {
-                    val hadData = chunkBytesRead > 0L
                     val hitKnownEnd = totalContentLength != C.LENGTH_UNSET.toLong() && currentPos >= totalContentLength
-                    val shortFinalChunk = chunkRemaining != Long.MAX_VALUE && chunkBytesRead < CHUNK_SIZE_BYTES
-                    if (!hadData || hitKnownEnd || shortFinalChunk) {
+                    val shortFinalChunkWithUnknownTotal = totalContentLength == C.LENGTH_UNSET.toLong() &&
+                        chunkRemaining != Long.MAX_VALUE && chunkBytesRead in 1L until CHUNK_SIZE_BYTES
+                    if (hitKnownEnd || shortFinalChunkWithUnknownTotal || chunkBytesRead == 0L) {
                         reachedEof = true
                         return C.RESULT_END_OF_INPUT
                     }
+                    // Mid-stream TCP reset or partial chunk while totalContentLength > currentPos: reopen next range chunk cleanly.
                     chunkRemaining = 0L
                     continue
                 }
@@ -457,12 +458,35 @@ Int, length: Int): Int {
                 .setLength(desiredLen)
                 .build()
 
-            val openedLen = try {
-                inner.open(chunkSpec)
-            } catch (e: HttpDataSource.InvalidResponseCodeException) {
-                if (!isInitial && e.responseCode == 416) return false
-                throw e
+            var lastErr: IOException? = null
+            var openedLen: Long = C.LENGTH_UNSET.toLong()
+            var succeeded = false
+            val maxAttempts = if (isInitial) 1 else 3
+            for (attempt in 1..maxAttempts) {
+                try {
+                    openedLen = inner.open(chunkSpec)
+                    succeeded = true
+                    break
+                } catch (e: HttpDataSource.InvalidResponseCodeException) {
+                    if (!isInitial && e.responseCode == 416) return false
+                    if (!isInitial && e.responseCode in 500..504 && attempt < maxAttempts) {
+                        lastErr = e
+                        runCatching { inner.close() }
+                        try { Thread.sleep(250L * attempt) } catch (_: InterruptedException) { Thread.currentThread().interrupt(); throw e }
+                        continue
+                    }
+                    throw e
+                } catch (e: IOException) {
+                    if (!isInitial && attempt < maxAttempts) {
+                        lastErr = e
+                        runCatching { inner.close() }
+                        try { Thread.sleep(250L * attempt) } catch (_: InterruptedException) { Thread.currentThread().interrupt(); throw e }
+                        continue
+                    }
+                    throw e
+                }
             }
+            if (!succeeded) throw (lastErr ?: IOException("Chunk continuation failed at offset $currentPos"))
 
             // Parse total length from Content-Range header (e.g. "bytes 0-524287/5312904")
             if (totalContentLength == C.LENGTH_UNSET.toLong()) {
