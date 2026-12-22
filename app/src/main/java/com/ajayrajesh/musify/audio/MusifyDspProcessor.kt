@@ -736,6 +736,14 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         h = 31 * h + params.preGainDb.toBits()
         h = 31 * h + params.bassAmount.toBits()
         h = 31 * h + params.exciterAmount.toBits()
+        h = 31 * h + params.aiIntensity.toBits()
+        h = 31 * h + params.normalizeLoudness.hashCode()
+        h = 31 * h + params.bitrateKbps
+        h = 31 * h + params.noiseShaping.hashCode()
+        h = 31 * h + params.bassMonoHz.toBits()
+        h = 31 * h + params.compThresholdDb.toBits()
+        h = 31 * h + params.compRatio.toBits()
+        h = 31 * h + params.compMakeupDb.toBits()
         h = 31 * h + params.eqDb.contentHashCode()
         return h
     }
