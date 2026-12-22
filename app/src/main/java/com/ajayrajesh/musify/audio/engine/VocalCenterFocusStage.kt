@@ -83,7 +83,7 @@ class VocalCenterFocusStage : AudioStage {
             z1 = 0.0; z2 = 0.0
         }
 
-        private fun flush(v: Double): Double = if (abs(v) < 1e-24) 0.0 else v
+        private fun flush(v: Double): Double = if (!v.isFinite() || abs(v) < 1e-24) 0.0 else v
     }
 
     private val vocalBandHp = VocalFilter64()
