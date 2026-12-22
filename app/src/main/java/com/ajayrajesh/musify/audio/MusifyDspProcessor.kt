@@ -739,6 +739,7 @@ class MusifyDspProcessor : BaseAudioProcessor() {
         binauralCrossfeed.reset()
         autoEqProcessor.reset()
         lookaheadLimiter.reset()
+        pcmCrossfade.resetToUnity()
         liveLimiterGainReductionDb = 0f
         silenceAutoBypassActive = false
         silenceWatchdog.reset()
