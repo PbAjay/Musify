@@ -1206,12 +1206,12 @@ class TasteEngine {
      * [VibeAttributesFilter] can score every candidate even before PCM decoding.
      */
     private fun splitAllArtists(rawArtist: String): List<String> =
-        rawArtist.split(Regex(",|&|\bfeat\.?\b|\bft\.?\b|\bx\b", RegexOption.IGNORE_CASE))
+        rawArtist.split(Regex(",|&|\\bfeat\\.?\\b|\\bft\\.?\\b|\\bx\\b", RegexOption.IGNORE_CASE))
             .map { it.trim().lowercase() }
             .filter { it.length >= 2 && it != "unknown artist" && it != "musify artist" }
             .distinct()
 
-    fun estimateAudioVibeVector(song: Song, signals: SongSignals? = null): AudioVibeVector {
+    private fun estimateAudioVibeVector(song: Song, signals: SongSignals? = null): AudioVibeVector {
         val sig = signals ?: extractRichSignals(song)
         val tokens = (sig.typeAndGenre + sig.emotions + song.tags.map { it.lowercase() }).toSet()
 
@@ -1269,7 +1269,7 @@ class TasteEngine {
      */
     fun buildLiveVibeQuery(
         activeMood: TimeMood,
-        liveEmotion: EmotionalState,
+        liveEmotion: DetectedEmotion,
         currentVibe: AudioVibeVector?
     ): VibeAttributeQuery {
         val basePreset = when {
