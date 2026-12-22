@@ -320,7 +320,9 @@ class MusifyPlaybackService : MediaSessionService() {
     private fun forceRefreshNotification() {
         mainHandler.post {
             mediaSession?.let { session ->
-                runCatching { onUpdateNotification(session, true) }
+                val needForeground = session.player.playWhenReady && session.player.playbackState != Player.STATE_IDLE
+                runCatching { onUpdateNotification(session, needForeground) }
+                    .onFailure { Log.w("MusifyService", "Notification update skipped: ${it.message}") }
             }
         }
     }
@@ -349,7 +351,9 @@ class MusifyPlaybackService : MediaSessionService() {
     private fun refreshCustomButtons() {
         mediaSession?.setCustomLayout(buildCustomButtons())
         mediaSession?.let { session ->
-            runCatching { onUpdateNotification(session, true) }
+            val needForeground = session.player.playWhenReady && session.player.playbackState != Player.STATE_IDLE
+            runCatching { onUpdateNotification(session, needForeground) }
+                .onFailure { Log.w("MusifyService", "Custom button notification refresh skipped: ${it.message}") }
         }
     }
 
