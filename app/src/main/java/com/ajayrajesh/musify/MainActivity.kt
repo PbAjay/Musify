@@ -146,15 +146,28 @@ private data class NavTab(val label: String, val icon: ImageVector)
 fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
     val context = LocalContext.current
     var showSplash by remember { mutableStateOf(true) }
-    var selectedTab by remember { mutableIntStateOf(0) }
-    var showNowPlaying by remember { mutableStateOf(false) }
-    var showListeningStats by remember { mutableStateOf(false) }
-    var showMiniSettings by remember { mutableStateOf(false) }
-    var showDevNotifs by remember { mutableStateOf(false) }
+    val launchAction = remember(context) { (context as? android.app.Activity)?.intent?.action }
+    var selectedTab by androidx.compose.runtime.saveable.rememberSaveable {
+        mutableIntStateOf(
+            when (launchAction) {
+                "com.ajayrajesh.musify.ACTION_OPEN_SEARCH" -> 1
+                "com.ajayrajesh.musify.ACTION_OPEN_LIBRARY" -> 2
+                else -> 0
+            }
+        )
+    }
+    var showNowPlaying by androidx.compose.runtime.saveable.rememberSaveable {
+        mutableStateOf(launchAction == "com.ajayrajesh.musify.ACTION_OPEN_NOW_PLAYING")
+    }
+    var showListeningStats by androidx.compose.runtime.saveable.rememberSaveable {
+        mutableStateOf(launchAction == "com.ajayrajesh.musify.ACTION_OPEN_STATS")
+    }
+    var showMiniSettings by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var showDevNotifs by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val currentUser by vm.currentUser.collectAsStateWithLifecycle()
     val savedAccountCount by vm.savedAccountCount.collectAsStateWithLifecycle()
     val devNotifs by vm.devNotifications.collectAsStateWithLifecycle()
-    var isVaultUnlocked by remember { mutableStateOf(!vm.hasVaultPin()) }
+    var isVaultUnlocked by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(!vm.hasVaultPin()) }
 
     val onboarding by vm.onboarding.collectAsStateWithLifecycle()
     val playerState by vm.playerState.collectAsStateWithLifecycle()
@@ -172,8 +185,10 @@ fun MusifyRootApp(vm: MusifyViewModel = viewModel()) {
 
     val mediaPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) {
-        vm.onMediaPermissionResultForDownload()
+    ) { grantResults ->
+        if (grantResults.values.any { it }) {
+            vm.onMediaPermissionResultForDownload()
+        }
     }
 
     LaunchedEffect(pendingDownload) {
