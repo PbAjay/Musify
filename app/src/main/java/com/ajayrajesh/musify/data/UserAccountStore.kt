@@ -244,6 +244,7 @@ class UserAccountStore(context: Context) {
         displayName: String
     ): Result<UserAccount> = signUpWithRecoveryCode(username, password, dob, displayName).map { it.account }
 
+    @Synchronized
     fun signUpWithRecoveryCode(
         username: String,
         password: String,
@@ -376,6 +377,7 @@ class UserAccountStore(context: Context) {
         return Result.success(updatedAccount)
     }
 
+    @Synchronized
     fun updateActiveProfile(
         displayName: String? = null,
         dob: String? = null,
@@ -395,6 +397,7 @@ class UserAccountStore(context: Context) {
         return if (saveAllAccounts(all, syncExternal = true)) updated else null
     }
 
+    @Synchronized
     fun deleteActiveAccount(): Boolean {
         val current = getCurrentUser() ?: return false
         val clean = current.username.trim().lowercase()
