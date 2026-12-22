@@ -50,6 +50,7 @@ class MusifyLookaheadLimiter(
 
     @Volatile
     var currentGainReductionDb: Float = 0f
+    private var meterPublishCounter: Int = 0
         private set
 
     init {
@@ -115,7 +116,9 @@ class MusifyLookaheadLimiter(
 
         val gainLinear = 10.0.pow(smoothedGainDb / 20.0)
         val safeGain = if (gainLinear.isFinite()) gainLinear.coerceIn(0.001, 1.0) else 1.0
-        currentGainReductionDb = (-smoothedGainDb).toFloat().coerceIn(0f, 48f)
+        if ((++meterPublishCounter and 0xFF) == 0) {
+            currentGainReductionDb = (-smoothedGainDb).toFloat().coerceIn(0f, 48f)
+        }
 
         // Final brickwall guard against rare numerical overshoot.
         frame[0] = (outL * safeGain).coerceIn(-ceilingLinear, ceilingLinear)
