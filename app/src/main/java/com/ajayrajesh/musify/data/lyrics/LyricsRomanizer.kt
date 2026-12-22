@@ -76,7 +76,9 @@ object LyricsRomanizer {
                 }
                 else -> {
                     // Append inherent 'a' (with Hindi word-final schwa deletion heuristic).
-                    val isWordEnd = index + 1 >= s.length || s[index + 1].isWhitespace() || !s[index + 1].isLetter()
+                    val nextCh = if (index + 1 < s.length) s[index + 1] else ' '
+                    val isDiacriticExtra = nextCh == '\u0901' || nextCh == '\u0902' || nextCh == '\u0903' || nextCh == '\u093C'
+                    val isWordEnd = index + 1 >= s.length || nextCh.isWhitespace() || (!nextCh.isLetter() && !isDiacriticExtra)
                     if (!(virama == '\u094D' && isWordEnd && cons.length <= 2)) {
                         out.append('a')
                     }
