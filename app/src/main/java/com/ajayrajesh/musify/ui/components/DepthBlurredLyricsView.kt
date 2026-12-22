@@ -40,11 +40,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.ajayrajesh.musify.data.lyrics.LyricsOffsetStore
 import com.ajayrajesh.musify.data.lyrics.LyricsRomanizer
 import com.ajayrajesh.musify.data.lyrics.SyncedLyricsEngine
 import com.ajayrajesh.musify.model.LyricsData
-import java.io.File
 import kotlin.math.abs
 
 /**
@@ -66,12 +64,7 @@ fun DepthBlurredLyricsView(
     onSeekToMs: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val reducedMotion = rememberReducedMotionEnabled()
-    val offsetStore = remember(context) {
-        LyricsOffsetStore(File(context.filesDir, "musify_lyrics_offsets.tsv"))
-    }
-    var offsetMs by remember(trackId) { mutableLongStateOf(offsetStore.getOffsetMs(trackId)) }
     var romanizeEnabled by remember(trackId) { mutableStateOf(false) }
 
     val syncedLines = remember(lyrics) {
@@ -95,8 +88,8 @@ fun DepthBlurredLyricsView(
         if (romanizeEnabled) LyricsRomanizer.romanizeLines(rawLines) else rawLines
     }
 
-    val activeIndex = remember(syncedLines, positionMs, offsetMs) {
-        SyncedLyricsEngine.findActiveLineIndex(syncedLines, positionMs, offsetMs)
+    val activeIndex = remember(syncedLines, positionMs) {
+        SyncedLyricsEngine.findActiveLineIndex(syncedLines, positionMs, 0L)
     }
 
     val listState = rememberLazyListState()
@@ -112,57 +105,15 @@ fun DepthBlurredLyricsView(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Inline Controls Bar: Offset Steppers + Offline Romanization Toggle
+        // Inline Controls Bar: Offline Romanization Toggle (lyrics auto-sync automatically)
+        if (supportsRomanization) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (syncedLines.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(Color.Black.copy(alpha = 0.45f))
-                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(50))
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "-100ms",
-                        color = Color.White.copy(alpha = 0.82f),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.clickable {
-                            offsetMs = offsetStore.nudgeOffsetMs(trackId, -100L)
-                        }
-                    )
-                    Text(
-                        text = if (offsetMs == 0L) "Sync 0ms" else "${if (offsetMs > 0) "+" else ""}${offsetMs}ms",
-                        color = if (offsetMs == 0L) Color.White.copy(alpha = 0.65f) else accentColor,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable {
-                            offsetStore.clearOffset(trackId)
-                            offsetMs = 0L
-                        }
-                    )
-                    Text(
-                        text = "+100ms",
-                        color = Color.White.copy(alpha = 0.82f),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.clickable {
-                            offsetMs = offsetStore.nudgeOffsetMs(trackId, 100L)
-                        }
-                    )
-                }
-            } else {
-                Spacer(Modifier.height(1.dp))
-            }
-
             if (supportsRomanization) {
                 Box(
                     modifier = Modifier
@@ -184,6 +135,7 @@ fun DepthBlurredLyricsView(
                     )
                 }
             }
+        }
         }
 
         if (displayLines.isEmpty()) {
@@ -246,7 +198,7 @@ fun DepthBlurredLyricsView(
                         .then(
                             if (seekTarget != null) {
                                 Modifier.clickable {
-                                    onSeekToMs((seekTarget - offsetMs).coerceAtLeast(0L))
+                                    onSeekToMs(seekTarget.coerceAtLeast(0L))
                                 }
                             } else Modifier
                         )
