@@ -63,6 +63,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -502,7 +503,7 @@ fun ChristmasBottomSnowDrift(modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .wrapContentHeight(align = Alignment.Bottom)
+            .height(32.dp)
             .pointerInput(Unit) {
                 detectDragGestures { _, dragAmount ->
                     val wipeStrength = (abs(dragAmount.x) + abs(dragAmount.y)) / 210f
@@ -522,10 +523,10 @@ fun ChristmasBottomSnowDrift(modifier: Modifier = Modifier) {
             Image(
                 painter = painterResource(id = stage1Id),
                 contentDescription = null,
-                contentScale = ContentScale.FillWidth,
+                contentScale = ContentScale.FillBounds,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .wrapContentHeight(align = Alignment.Bottom)
+                    .height(18.dp)
                     .graphicsLayer {
                         translationY = (1f - (level / 0.35f).coerceIn(0f, 1f)) * size.height * 0.65f
                         alpha = a1
@@ -536,10 +537,10 @@ fun ChristmasBottomSnowDrift(modifier: Modifier = Modifier) {
             Image(
                 painter = painterResource(id = stage2Id),
                 contentDescription = null,
-                contentScale = ContentScale.FillWidth,
+                contentScale = ContentScale.FillBounds,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .wrapContentHeight(align = Alignment.Bottom)
+                    .height(24.dp)
                     .graphicsLayer {
                         translationY = (1f - ((level - 0.25f) / 0.45f).coerceIn(0f, 1f)) * size.height * 0.6f
                         alpha = a2
@@ -550,11 +551,10 @@ fun ChristmasBottomSnowDrift(modifier: Modifier = Modifier) {
             Image(
                 painter = painterResource(id = stage3Id),
                 contentDescription = null,
-                contentScale = ContentScale.FillWidth,
+                contentScale = ContentScale.FillBounds,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 58.dp)
-                    .wrapContentHeight(align = Alignment.Bottom)
+                    .height(30.dp)
                     .graphicsLayer {
                         translationY = (1f - a3) * size.height * 0.55f
                         alpha = a3
@@ -572,7 +572,8 @@ fun ChristmasBottomSnowDrift(modifier: Modifier = Modifier) {
 fun ChristmasSnowCapOverlay(
     modifier: Modifier = Modifier,
     variant: Int = 0,
-    alpha: Float = 0.94f
+    alpha: Float = 0.94f,
+    capHeight: Dp = 18.dp
 ) {
     val context = LocalContext.current
     val capId = remember(variant) {
@@ -592,11 +593,11 @@ fun ChristmasSnowCapOverlay(
     Image(
         painter = painterResource(id = capId),
         contentDescription = null,
-        contentScale = ContentScale.FillWidth,
+        contentScale = ContentScale.FillBounds,
         alignment = Alignment.TopCenter,
         modifier = modifier
             .fillMaxWidth()
-            .wrapContentHeight(align = Alignment.Top)
+            .height(capHeight)
             .alpha(alpha)
     )
 }
@@ -670,12 +671,12 @@ fun ChristmasAlbumFrostOverlay(
             Image(
                 painter = painterResource(id = ledgeId),
                 contentDescription = null,
-                contentScale = ContentScale.FillWidth,
+                contentScale = ContentScale.FillBounds,
                 alignment = Alignment.TopCenter,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .wrapContentHeight(align = Alignment.Top)
+                    .height(22.dp)
                     .alpha((smoothFrost * 0.85f).coerceIn(0f, 0.85f))
             )
         }
