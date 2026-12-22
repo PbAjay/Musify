@@ -17,16 +17,26 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ajayrajesh.musify.R
+import com.ajayrajesh.musify.christmas.ChristmasSeasonManager
+import com.ajayrajesh.musify.christmas.ChristmasSnowfallOverlay
+import com.ajayrajesh.musify.christmas.rememberIsChristmasActive
 import com.ajayrajesh.musify.ui.theme.MusifyAccent
 import com.ajayrajesh.musify.ui.theme.MusifyMagenta
 
 @Composable
 fun SplashScreen() {
+    val context = LocalContext.current
+    val isChristmas = rememberIsChristmasActive()
+    val xmasLogoId = remember(isChristmas) {
+        if (isChristmas) ChristmasSeasonManager.resolveDrawableId(context, "christmas_musify_logo") else 0
+    }
+
     val scaleAnim = remember { Animatable(0.75f) }
     val alphaAnim = remember { Animatable(0f) }
 
@@ -48,12 +58,24 @@ fun SplashScreen() {
             .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }, onClick = {}),
         contentAlignment = Alignment.Center
     ) {
+        if (isChristmas) {
+            ChristmasSnowfallOverlay(modifier = Modifier.fillMaxSize())
+        }
+
         Box(
             modifier = Modifier
                 .size(280.dp)
                 .scale(glowScale)
                 .clip(CircleShape)
-                .background(Brush.radialGradient(listOf(Color(0x558B5CF6), Color(0x229333EA), Color.Transparent)))
+                .background(
+                    Brush.radialGradient(
+                        if (isChristmas) {
+                            listOf(Color(0x44FFD166), Color(0x448B5CF6), Color.Transparent)
+                        } else {
+                            listOf(Color(0x558B5CF6), Color(0x229333EA), Color.Transparent)
+                        }
+                    )
+                )
         )
 
         Column(
@@ -61,7 +83,7 @@ fun SplashScreen() {
             modifier = Modifier.scale(scaleAnim.value).alpha(alphaAnim.value)
         ) {
             Image(
-                painter = painterResource(id = R.drawable.ic_musify_brand_logo),
+                painter = painterResource(id = if (xmasLogoId != 0) xmasLogoId else R.drawable.ic_musify_brand_logo),
                 contentDescription = "Musify Logo",
                 modifier = Modifier.size(164.dp).clip(RoundedCornerShape(36.dp))
             )
@@ -87,8 +109,8 @@ fun SplashScreen() {
             Spacer(Modifier.height(14.dp))
 
             Text(
-                text = "TUNING YOUR AUDIO...",
-                color = Color.White.copy(alpha = 0.55f),
+                text = if (isChristmas) "TUNING YOUR CHRISTMAS AUDIO..." else "TUNING YOUR AUDIO...",
+                color = if (isChristmas) Color(0xCCFFE599) else Color.White.copy(alpha = 0.55f),
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 2.2.sp
