@@ -638,7 +638,7 @@ private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
         ) {
             Text("Lossless 24-bit / 44.1 kHz FLAC Cache", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             Text(
-                "Used strictly when Streaming Quality is set to Lossless (background full-track reconstruction + cached FLAC playback). FLAC preserves the reconstructed PCM losslessly; it cannot recreate studio data discarded by lossy YouTube compression. Stored: $losslessCacheCount tracks • ${com.ajayrajesh.musify.data.DataUsageTracker.formatBytes(losslessCacheBytes)}",
+                "Used strictly when Streaming Quality is set to Lossless (background full-track reconstruction + cached FLAC playback). FLAC preserves the reconstructed PCM losslessly; it preserves the reconstructed audio without further compression loss. Stored: $losslessCacheCount tracks • ${com.ajayrajesh.musify.data.DataUsageTracker.formatBytes(losslessCacheBytes)}",
                 color = MusifyTextMuted,
                 fontSize = 11.sp,
                 lineHeight = 16.sp
@@ -697,7 +697,7 @@ private fun MediaQualitySettingsPage(vm: MusifyViewModel) {
         ) {
             Text("Stream Network Diagnostics", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             Text(
-                "Tests DNS resolution and HTTPS/TLS handshakes for YouTube Music & LRCLIB locally (zero telemetry).",
+                "Tests DNS resolution and HTTPS/TLS handshakes for Audio Stream & Lyrics servers locally (zero telemetry).",
                 color = MusifyTextMuted,
                 fontSize = 11.sp
             )
