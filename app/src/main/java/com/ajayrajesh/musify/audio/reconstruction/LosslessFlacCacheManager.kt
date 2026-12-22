@@ -113,6 +113,7 @@ class LosslessFlacCacheManager(
 
     fun deleteCachedFlac(songId: String) {
         val f = targetFlacFile(songId)
+        verifiedStamps.keys.removeIf { it.startsWith("${f.absolutePath}:") }
         if (f.exists()) runCatching { f.delete() }
         val seg = AudioContainerInspector.manifestFileFor(f)
         if (seg.exists()) runCatching { seg.delete() }
@@ -130,6 +131,7 @@ class LosslessFlacCacheManager(
         cacheDir.listFiles()?.count { it.isFile && it.name.endsWith(".flac") } ?: 0
 
     fun clearCache(): Long {
+        verifiedStamps.clear()
         val files = cacheDir.listFiles() ?: return 0L
         var freed = 0L
         for (f in files) {
@@ -139,6 +141,23 @@ class LosslessFlacCacheManager(
             }
         }
         return freed
+    }
+
+    private fun enforceCacheBudgetLru(maxBytes: Long = 1_500L * 1024L * 1024L) {
+        val flacs = cacheDir.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".flac") }
+            ?.sortedBy { it.lastModified() }
+            ?: return
+        var total = flacs.sumOf { it.length() }
+        for (f in flacs) {
+            if (total <= maxBytes) break
+            val len = f.length()
+            verifiedStamps.keys.removeIf { it.startsWith("${f.absolutePath}:") }
+            runCatching { AudioContainerInspector.manifestFileFor(f).delete() }
+            if (runCatching { f.delete() }.getOrDefault(false)) {
+                total -= len
+            }
+        }
     }
 
     private fun hasEnoughStorage(): Boolean =
@@ -204,19 +223,25 @@ class LosslessFlacCacheManager(
             )
             val completed = reconResult.getOrElse { err -> throw err }
             val exportedFlac = File(completed.outputFlacPath)
-            if (!exportedFlac.exists() || completed.flacVerification?.bitExactMatch != true) {
-                throw IOException("Generated Lossless FLAC failed bit-exact verification")
-            }
+            try {
+                if (!exportedFlac.exists() || completed.flacVerification?.bitExactMatch != true) {
+                    throw IOException("Generated Lossless FLAC failed bit-exact verification")
+                }
 
-            currentCoroutineContext().ensureActive()
-            if (tmpCommit.exists()) tmpCommit.delete()
-            if (!exportedFlac.renameTo(tmpCommit)) {
-                exportedFlac.copyTo(tmpCommit, overwrite = true)
-                exportedFlac.delete()
+                currentCoroutineContext().ensureActive()
+                if (tmpCommit.exists()) tmpCommit.delete()
+                if (!exportedFlac.renameTo(tmpCommit)) {
+                    exportedFlac.copyTo(tmpCommit, overwrite = true)
+                    exportedFlac.delete()
+                }
+                commitAtomically(tmpCommit, finalFile)
+                AudioContainerInspector.writeSegmentManifest(finalFile)
+                markVerified(finalFile)
+                enforceCacheBudgetLru()
+            } catch (t: Throwable) {
+                runCatching { exportedFlac.delete() }
+                throw t
             }
-            commitAtomically(tmpCommit, finalFile)
-            AudioContainerInspector.writeSegmentManifest(finalFile)
-            markVerified(finalFile)
 
             onProgress("Verified 24-bit / 44.1 kHz FLAC ready", 1f)
             Result.success(finalFile)
