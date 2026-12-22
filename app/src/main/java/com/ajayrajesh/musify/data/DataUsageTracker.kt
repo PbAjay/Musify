@@ -18,10 +18,17 @@ class DataUsageTracker(private val context: Context) {
     private var lastUidTotalBytes: Long = readCurrentUidBytes()
     private val sessionStartUidBytes: Long = lastUidTotalBytes
 
+    @Synchronized
     fun sampleAndGetSnapshot(): DataUsageSnapshot {
         val nowUidBytes = readCurrentUidBytes()
-        val delta = (nowUidBytes - lastUidTotalBytes).coerceAtLeast(0L)
-        lastUidTotalBytes = nowUidBytes
+        val delta = if (nowUidBytes > 0L && lastUidTotalBytes > 0L) {
+            (nowUidBytes - lastUidTotalBytes).coerceAtLeast(0L)
+        } else {
+            0L
+        }
+        if (nowUidBytes > 0L) {
+            lastUidTotalBytes = nowUidBytes
+        }
 
         val todayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         val monthKey = SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
