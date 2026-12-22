@@ -45,6 +45,15 @@ class MusifyPlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val notificationRefreshRunnable = Runnable {
+        mediaSession?.let { session ->
+            val p = session.player
+            if (p.mediaItemCount == 0 || p.playbackState == Player.STATE_IDLE) return@let
+            val needForeground = p.isPlaying || (p.playWhenReady && p.playbackState == Player.STATE_BUFFERING)
+            runCatching { onUpdateNotification(session, needForeground) }
+                .onFailure { Log.w("MusifyService", "Notification update skipped: ${it.message}") }
+        }
+    }
 
     private val likeCommand = SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY)
     private val shuffleCommand = SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY)
@@ -188,14 +197,9 @@ class MusifyPlaybackService : MediaSessionService() {
                 MusifyAudioEnhancer.attachToSession(this@MusifyPlaybackService, audioSessionId)
             }
 
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                forceRefreshNotification()
-            }
-
-            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                forceRefreshNotification()
-            }
-
+            // Media3 MediaSessionService natively handles play/pause foreground transitions.
+            // Manually calling onUpdateNotification on every isPlaying/playWhenReady flicker
+            // caused stopForeground/startForeground thrashing & flickering notifications in background!
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 forceRefreshNotification()
             }
@@ -318,13 +322,8 @@ class MusifyPlaybackService : MediaSessionService() {
     }
 
     private fun forceRefreshNotification() {
-        mainHandler.post {
-            mediaSession?.let { session ->
-                val needForeground = session.player.playWhenReady && session.player.playbackState != Player.STATE_IDLE
-                runCatching { onUpdateNotification(session, needForeground) }
-                    .onFailure { Log.w("MusifyService", "Notification update skipped: ${it.message}") }
-            }
-        }
+        mainHandler.removeCallbacks(notificationRefreshRunnable)
+        mainHandler.postDelayed(notificationRefreshRunnable, 180L)
     }
 
     private fun buildCustomButtons(): ImmutableList<CommandButton> {
@@ -350,11 +349,7 @@ class MusifyPlaybackService : MediaSessionService() {
 
     private fun refreshCustomButtons() {
         mediaSession?.setCustomLayout(buildCustomButtons())
-        mediaSession?.let { session ->
-            val needForeground = session.player.playWhenReady && session.player.playbackState != Player.STATE_IDLE
-            runCatching { onUpdateNotification(session, needForeground) }
-                .onFailure { Log.w("MusifyService", "Custom button notification refresh skipped: ${it.message}") }
-        }
+        forceRefreshNotification()
     }
 
     @Volatile private var bufferingSinceMs: Long = 0L
@@ -368,7 +363,11 @@ class MusifyPlaybackService : MediaSessionService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = mediaSession?.player
-        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
+        if (player == null ||
+            player.mediaItemCount == 0 ||
+            player.playbackState == Player.STATE_IDLE ||
+            (!player.playWhenReady && player.playbackState == Player.STATE_ENDED)
+        ) {
             stopSelf()
         }
     }
