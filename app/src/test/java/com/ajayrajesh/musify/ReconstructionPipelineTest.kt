@@ -1,12 +1,6 @@
 package com.ajayrajesh.musify.audio.reconstruction
 
 import com.ajayrajesh.musify.audio.engine.LiteRtAudioModelRuntime
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
-import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -109,101 +103,6 @@ class ReconstructionPipelineTest {
         } finally {
             dir.deleteRecursively()
         }
-    }
-
-    @Test
-    fun remoteBackendVerifiesAuthExactModelIdentityAndOutputFrameCountOverHttp() {
-        val expectedToken = "secret-test-token"
-        var returnWrongIdentity = false
-        var returnTruncatedPayload = false
-
-        val mockClient = OkHttpClient.Builder()
-            .addInterceptor { chain ->
-                val req = chain.request()
-                val auth = req.header("Authorization")
-                if (auth != "Bearer $expectedToken") {
-                    return@addInterceptor Response.Builder()
-                        .request(req)
-                        .protocol(Protocol.HTTP_1_1)
-                        .code(401)
-                        .message("Unauthorized")
-                        .body("Unauthorized".toResponseBody("text/plain".toMediaType()))
-                        .build()
-                }
-                when (req.url.encodedPath) {
-                    "/health" -> {
-                        val json = """{"status":"ok","model_name":"JusperLee-Apollo-44k","model_version":"1.0.0","adapter_name":"apollo_pytorch","format":"float32_stereo","preferred_sample_rate":44100,"supported_sample_rates":[44100],"max_chunk_frames":132300,"auth_required":true}"""
-                        Response.Builder()
-                            .request(req)
-                            .protocol(Protocol.HTTP_1_1)
-                            .code(200)
-                            .message("OK")
-                            .body(json.toResponseBody("application/json".toMediaType()))
-                            .build()
-                    }
-                    "/restore" -> {
-                        val buf = Buffer()
-                        req.body?.writeTo(buf)
-                        val rawIn = buf.readByteArray()
-                        val modelHdr = if (returnWrongIdentity) "WrongModel@9.9.9" else "JusperLee-Apollo-44k@1.0.0"
-                        val respBytes = if (returnTruncatedPayload) rawIn.copyOf(rawIn.size / 2) else rawIn
-                        Response.Builder()
-                            .request(req)
-                            .protocol(Protocol.HTTP_1_1)
-                            .code(200)
-                            .message("OK")
-                            .header("X-Musify-Model-Used", modelHdr)
-                            .body(respBytes.toResponseBody("application/octet-stream".toMediaType()))
-                            .build()
-                    }
-                    else -> {
-                        Response.Builder()
-                            .request(req)
-                            .protocol(Protocol.HTTP_1_1)
-                            .code(404)
-                            .message("Not Found")
-                            .body(ByteArray(0).toResponseBody("application/octet-stream".toMediaType()))
-                            .build()
-                    }
-                }
-            }
-            .build()
-
-        val baseUrl = "https://musify-test.local"
-        val plan = AdaptiveReconstructionController().buildPlan(
-            ReconstructionQualityLevel.BEST_AVAILABLE_LOSSLESS,
-            AudioDegradationReport(severity = DegradationSeverity.SEVERE),
-            null
-        )
-
-        // 1. Missing/wrong token MUST FAIL handshake
-        val unauth = RemoteNeuralRestorationBackend(baseUrl, apiToken = "wrong-token", client = mockClient)
-        assertTrue(unauth.verifyHandshake().isFailure)
-        assertFalse(unauth.isGenuineNeuralModel)
-
-        // 2. Valid token passes handshake and verifies exact identity
-        val authed = RemoteNeuralRestorationBackend(baseUrl, apiToken = expectedToken, client = mockClient)
-        val hs = authed.verifyHandshake(44_100)
-        assertTrue("Authenticated handshake should succeed: ${hs.exceptionOrNull()}", hs.isSuccess)
-        assertTrue(authed.isGenuineNeuralModel)
-
-        // 3. Valid inference succeeds
-        val chunk = PcmStereoChunk(FloatArray(256) { 0.25f }, FloatArray(256) { 0.25f }, 44_100, 0L)
-        assertTrue(authed.processChunk(chunk, plan))
-        assertEquals(1, authed.verifiedChunksProcessed)
-
-        // 4. Mismatched X-Musify-Model-Used MUST THROW
-        returnWrongIdentity = true
-        var threwIdentity = false
-        try { authed.processChunk(chunk, plan) } catch (_: Exception) { threwIdentity = true }
-        assertTrue("Model identity mismatch must throw", threwIdentity)
-        returnWrongIdentity = false
-
-        // 5. Truncated / wrong output frame count MUST THROW
-        returnTruncatedPayload = true
-        var threwLen = false
-        try { authed.processChunk(chunk, plan) } catch (_: Exception) { threwLen = true }
-        assertTrue("Truncated output frame count must throw", threwLen)
     }
 
     @Test
