@@ -61,6 +61,7 @@ class PlayerController(
 
     fun prepareCrossfadeTail(url: String, startPositionMs: Long) = tail().prepare(url, startPositionMs)
     fun crossfadeTailReady(): Boolean = crossfadeTail?.isReady() == true
+    fun crossfadeTailIsPlaying(): Boolean = crossfadeTail?.isPlaying() == true
     fun crossfadeTailPositionMs(): Long = crossfadeTail?.positionMs() ?: 0L
     fun seekCrossfadeTail(positionMs: Long) { crossfadeTail?.seekTo(positionMs) }
     fun startCrossfadeTailFade(fadeMs: Long) { crossfadeTail?.startFadeOut(fadeMs) }
@@ -70,6 +71,7 @@ class PlayerController(
     @Volatile private var currentTrackId: String? = null
     @Volatile private var hasReportedEndedForTrack: Boolean = false
     @Volatile private var autoPlayPendingForTrack: String? = null
+    @Volatile private var hasAudioStartedForTrack: Boolean = false
 
     /** Actions that arrived before MediaController finished connecting to the service. */
     private val pendingActions = mutableListOf<() -> Unit>()
@@ -90,7 +92,9 @@ class PlayerController(
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            if (isPlaying) {
+            val activeId = controller?.currentMediaItem?.mediaId
+            if (isPlaying && (activeId == null || currentTrackId == null || activeId == currentTrackId)) {
+                hasAudioStartedForTrack = true
                 autoPlayPendingForTrack = null
                 pausedWhileBuffering = false
                 autoPlayWatchdogJob?.cancel()
@@ -217,10 +221,12 @@ class PlayerController(
         pausedWhileBuffering = false
 
         isSwitchingTrack = true
+        MusifyPlaybackBridge.isTrackSwitching = true
         currentTrackId = song.id
         currentStreamIsOnline = streamUrl.startsWith("http://", ignoreCase = true) ||
             streamUrl.startsWith("https://", ignoreCase = true)
         hasReportedEndedForTrack = false
+        hasAudioStartedForTrack = false
         autoPlayPendingForTrack = song.id
 
         val cachedArt = artworkCache.get(artworkSourceUrl) ?: artworkCache.get(song.thumbnailUrl)
@@ -232,6 +238,7 @@ class PlayerController(
         mc.prepare()
         mc.play()
         isSwitchingTrack = false
+        MusifyPlaybackBridge.isTrackSwitching = false
         MusifyPlaybackBridge.notifyMetadataChanged()
 
         // Safety watchdog #1: if MediaSession/AudioFocus delayed initial start after STATE_READY, kick cleanly
@@ -393,15 +400,18 @@ class PlayerController(
         midSongStallWatchdogJob?.cancel()
         pausedWhileBuffering = false
         isSwitchingTrack = true
+        MusifyPlaybackBridge.isTrackSwitching = true
         currentTrackId = newTrackId
         hasReportedEndedForTrack = false
+        hasAudioStartedForTrack = false
         autoPlayPendingForTrack = newTrackId
         controller?.let { mc ->
             runCatching {
+                // Pause silently WITHOUT calling stop() or clearMediaItems()!
+                // Clearing MediaItems caused Media3 to dismiss the lock-screen notification
+                // and drop foreground service priority during every song transition.
+                mc.volume = 0f
                 mc.pause()
-                mc.stop()
-                mc.clearMediaItems()
-                mc.volume = 1f
             }
         }
         isSwitchingTrack = false
@@ -465,7 +475,16 @@ class PlayerController(
         controller?.seekTo(positionMs.coerceAtLeast(0L))
     }
 
-    fun currentPositionMs(): Long = controller?.currentPosition?.coerceAtLeast(0L) ?: 0L
+    fun currentPositionMs(): Long {
+        val mc = controller ?: return 0L
+        val activeId = mc.currentMediaItem?.mediaId
+        if (isSwitchingTrack) return 0L
+        if (currentTrackId != null && activeId != null && activeId != currentTrackId) return 0L
+        if (!hasAudioStartedForTrack && autoPlayPendingForTrack != null) return 0L
+        return mc.currentPosition.coerceAtLeast(0L)
+    }
+
+    fun rawPositionMs(): Long = controller?.currentPosition?.coerceAtLeast(0L) ?: 0L
 
     fun durationMs(): Long {
         val d = controller?.duration ?: 0L
