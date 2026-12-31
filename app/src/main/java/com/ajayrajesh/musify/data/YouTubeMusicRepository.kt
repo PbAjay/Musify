@@ -637,6 +637,12 @@ class YouTubeMusicRepository {
         buildResolved(bundle, quality)
     }
 
+    fun isCachedFresh(songId: String): Boolean {
+        if (songId.isBlank()) return false
+        val cached = bundleCache[songId] ?: return false
+        return isFresh(cached)
+    }
+
     fun prefetch(song: Song) {
         if (song.id.isBlank()) return
         val cached = bundleCache[song.id]
@@ -646,6 +652,14 @@ class YouTubeMusicRepository {
                 runCatching { getBundle(song) }
             }
         }
+    }
+
+    /** Pre-warms the next 2-3 upcoming tracks in parallel (bounded by prefetchGate) for instant playback & crossfade. */
+    fun prefetchBatch(songs: List<Song>) {
+        songs.filter { it.id.isNotBlank() && it.localUri.isBlank() }
+            .distinctBy { it.id }
+            .take(3)
+            .forEach { prefetch(it) }
     }
 
     suspend fun fetchArtistPortraitUrl(artistName: String): String? = withContext(Dispatchers.IO) {
@@ -811,7 +825,7 @@ class YouTubeMusicRepository {
             inFlight[key] ?: repoScope.async(start = CoroutineStart.LAZY) {
                 try {
                     val t0 = System.currentTimeMillis()
-                    fetchBundleWithFullRescue(song).also {
+                    fetchBundleWithFullRescue(song, allowMirrorRescue = false).also {
                         Log.d(LOG_TAG, "stream source=FRESH song=${song.id} ok=${it != null} tookMs=${System.currentTimeMillis() - t0}")
                     }
                 } finally {
@@ -1362,18 +1376,23 @@ class YouTubeMusicRepository {
         val cleanArtist = song.artist.substringBefore(",").substringBefore("&").trim()
         if (cleanTitle.isBlank()) return null
 
-        val queries = listOf(
-            "$cleanTitle $cleanArtist",
-            cleanTitle,
-            "$cleanTitle $cleanArtist song"
-        ).filter { it.isNotBlank() }.distinct()
+        val hasKnownArtist = cleanArtist.length >= 2 &&
+            !cleanArtist.equals("Unknown Artist", ignoreCase = true) &&
+            !cleanArtist.equals("Musify Artist", ignoreCase = true) &&
+            !cleanArtist.equals("Various Artists", ignoreCase = true)
+
+        val queries = if (hasKnownArtist) {
+            listOf(
+                "$cleanTitle $cleanArtist",
+                "$cleanTitle $cleanArtist official audio"
+            )
+        } else {
+            listOf("$cleanTitle official audio", cleanTitle)
+        }.filter { it.isNotBlank() }.distinct()
 
         val seenMirrorIds = mutableSetOf<String>()
         if (!brokenVideoId.isNullOrBlank()) seenMirrorIds.add(brokenVideoId)
         seenMirrorIds.add(song.id)
-
-        val titleTokens = cleanTitle.lowercase().split(Regex("\\s+")).filter { it.length >= 2 }
-        val artistTokens = cleanArtist.lowercase().split(Regex("\\s+")).filter { it.length >= 2 }
 
         for (q in queries) {
             val candidates = searchMusicOnly(q)
@@ -1386,15 +1405,22 @@ class YouTubeMusicRepository {
                         candidate = StreamCandidateMeta(cand.id, cand.title, cand.artist, cand.durationSec)
                     )
                     val titleSim = TrackVersionMatcher.tokenSimilarity(song.title, cand.title)
-                    Triple(cand, eval, titleSim)
+                    val artistSim = TrackVersionMatcher.tokenSimilarity(cleanArtist, cand.artist)
+                    val durOk = song.durationSec <= 0L || cand.durationSec <= 0L ||
+                        kotlin.math.abs(song.durationSec - cand.durationSec) <= 22L
+                    Triple(cand, eval, Pair(titleSim, if (hasKnownArtist) artistSim else 1.0) to durOk)
                 }
-                .filter { (_, eval, titleSim) ->
-                    // Strict identity gate: NEVER substitute an unrelated song under the old song's title!
+                .filter { (_, eval, simsAndDur) ->
+                    val (sims, durOk) = simsAndDur
+                    val (titleSim, artistSim) = sims
+                    // Strict dual-identity gate: BOTH title AND artist AND duration must match so an unrelated song NEVER plays!
                     !eval.tributeMismatch &&
                         !eval.versionMismatch &&
                         !eval.severeDurationMismatch &&
-                        titleSim >= 0.65 &&
-                        eval.score >= 0.62
+                        durOk &&
+                        titleSim >= 0.72 &&
+                        artistSim >= 0.35 &&
+                        eval.score >= 0.68
                 }
                 .sortedByDescending { (_, eval, _) -> eval.score }
                 .map { (cand, _, _) -> cand }
