@@ -41,6 +41,13 @@ class CrossfadeTailPlayer(context: Context) {
         val p = try {
             ExoPlayer.Builder(appContext)
                 .setMediaSourceFactory(DefaultMediaSourceFactory(MusifyRoutingDataSourceFactory(appContext)))
+                .setLoadControl(
+                    MusifyAudioBurstLoadControl.create(
+                        hasVideo = false,
+                        bufferForPlaybackMs = 250,
+                        bufferForPlaybackAfterRebufferMs = 500
+                    )
+                )
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(C.USAGE_MEDIA)
@@ -69,6 +76,8 @@ class CrossfadeTailPlayer(context: Context) {
     }
 
     fun isReady(): Boolean = player?.playbackState == Player.STATE_READY
+
+    fun isPlaying(): Boolean = player?.isPlaying == true
 
     fun positionMs(): Long = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
 
