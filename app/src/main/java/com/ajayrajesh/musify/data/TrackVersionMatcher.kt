@@ -126,7 +126,14 @@ object TrackVersionMatcher {
         val inter = ta.intersect(tb).size.toDouble()
         val union = ta.union(tb).size.toDouble()
         val jaccard = inter / union
-        val containment = if (na.contains(nb) || nb.contains(na)) 0.85 else 0.0
+        val minLen = min(na.length, nb.length)
+        val maxLen = max(na.length, nb.length).coerceAtLeast(1)
+        val lenRatio = minLen.toDouble() / maxLen.toDouble()
+        val containment = if ((na.contains(nb) || nb.contains(na)) && minLen >= 6 && lenRatio >= 0.60) {
+            (0.65 + 0.25 * lenRatio).coerceAtMost(0.88)
+        } else {
+            0.0
+        }
         return max(jaccard, containment).coerceIn(0.0, 1.0)
     }
 
