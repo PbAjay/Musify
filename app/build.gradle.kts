@@ -14,8 +14,8 @@ android {
         applicationId = "com.ajayrajesh.musify"
         minSdk = 26
         targetSdk = 35
-        versionCode = 60
-        versionName = "1.6.3"
+        versionCode = 70
+        versionName = "1.6.4"
 
         vectorDrawables {
             useSupportLibrary = true
