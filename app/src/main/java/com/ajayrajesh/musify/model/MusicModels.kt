@@ -206,7 +206,7 @@ data class UserSettings(
     val spatialAudioMode: SpatialAudioMode = SpatialAudioMode.MUSIFY_AI,
     val dacHighRes24BitEnabled: Boolean = true,
     val enhancerLevel: EnhancerLevel = EnhancerLevel.X10000,
-    val crossfadeSeconds: Int = 3,
+    val crossfadeSeconds: Int = 5,
     val encryptedVaultDownloads: Boolean = true,
     val vaultPinHash: String = "",
     val reconstructionQuality: ReconstructionQualityLevel = ReconstructionQualityLevel.BEST_AVAILABLE_LOSSLESS
