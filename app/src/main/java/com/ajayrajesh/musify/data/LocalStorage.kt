@@ -26,8 +26,11 @@ import com.google.gson.reflect.TypeToken
  */
 class LocalStorage(context: Context) {
 
-    private val prefs = context.getSharedPreferences("musify_local_store_v1", Context.MODE_PRIVATE)
-    private val lyricsPrefs = context.getSharedPreferences("musify_lyrics_vault_v1", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext ?: context
+    private val prefs = appContext.getSharedPreferences("musify_local_store_v1", Context.MODE_PRIVATE)
+    private val lyricsPrefs = appContext.getSharedPreferences("musify_lyrics_vault_v1", Context.MODE_PRIVATE)
+    private val historyShadowFile = java.io.File(appContext.filesDir, "musify_history_shadow_v1.json")
+    @Volatile private var lastHistoryDecryptFailed: Boolean = false
 
     /**
      * Gson cannot call Kotlin constructors that have required parameters, so it falls back to
@@ -83,10 +86,31 @@ class LocalStorage(context: Context) {
         )
     }
 
-    private fun writeEncrypted(key: String, plainJson: String): Boolean {
+    private fun writeEncrypted(key: String, plainJson: String, syncCommit: Boolean = false): Boolean {
         val enc = MusifyVaultCrypto.encryptStringStrict(plainJson).getOrNull() ?: return false
-        prefs.edit().putString(key, enc).apply()
+        val editor = prefs.edit().putString(key, enc)
+        if (syncCommit) editor.commit() else editor.apply()
         return true
+    }
+
+    private fun writeShadowFileAtomic(file: java.io.File, json: String) {
+        runCatching {
+            file.parentFile?.mkdirs()
+            val tmp = java.io.File(file.parentFile, "${file.name}.tmp")
+            tmp.writeText(json, Charsets.UTF_8)
+            if (!tmp.renameTo(file)) {
+                file.writeText(json, Charsets.UTF_8)
+                tmp.delete()
+            }
+        }
+    }
+
+    private fun readShadowFile(file: java.io.File): String? {
+        return runCatching {
+            if (file.exists() && file.length() in 2L..(4L * 1024L * 1024L)) {
+                file.readText(Charsets.UTF_8).takeIf { it.isNotBlank() }
+            } else null
+        }.getOrNull()
     }
 
     private fun migratePlaintextEntriesIfNeeded() {
@@ -157,17 +181,52 @@ class LocalStorage(context: Context) {
         writeEncrypted(KEY_PLAYLISTS, gson.toJson(deduped))
     }
 
+    @Synchronized
     fun getHistory(): List<ListeningRecord> {
-        val json = readDecrypted(KEY_HISTORY) ?: return emptyList()
-        return runCatching {
+        val rawStored = prefs.getString(KEY_HISTORY, null)
+        val decrypted = readDecrypted(KEY_HISTORY)
+        if (rawStored != null && decrypted == null) {
+            lastHistoryDecryptFailed = true
+        } else if (decrypted != null) {
+            lastHistoryDecryptFailed = false
+        }
+        val json = decrypted ?: readShadowFile(historyShadowFile) ?: return emptyList()
+        val parsed = runCatching {
             val type = object : TypeToken<List<ListeningRecord>>() {}.type
-            (gson.fromJson<List<ListeningRecord>>(json, type) ?: emptyList()).map { rec -> rec.copy(song = rec.song.withUpgradedArt()) }
+            (gson.fromJson<List<ListeningRecord>>(json, type) ?: emptyList())
+                .filter { it.song.id.isNotBlank() }
+                .map { rec -> rec.copy(song = rec.song.withUpgradedArt()) }
         }.getOrDefault(emptyList())
+        // Keep shadow file warm whenever encrypted vault reads cleanly
+        if (decrypted != null && parsed.isNotEmpty() && !historyShadowFile.exists()) {
+            writeShadowFileAtomic(historyShadowFile, json)
+        }
+        return parsed
     }
 
+    @Synchronized
     fun saveHistory(records: List<ListeningRecord>) {
-        val trimmed = records.take(600)
-        writeEncrypted(KEY_HISTORY, gson.toJson(trimmed))
+        // Guard: if Keystore transiently failed on startup, merge with shadow history so we NEVER wipe past taste data!
+        val base = if (lastHistoryDecryptFailed) {
+            val recovered = readShadowFile(historyShadowFile)?.let { json ->
+                runCatching {
+                    val type = object : TypeToken<List<ListeningRecord>>() {}.type
+                    gson.fromJson<List<ListeningRecord>>(json, type) ?: emptyList()
+                }.getOrDefault(emptyList())
+            }.orEmpty()
+            (records + recovered)
+                .sortedByDescending { it.playedAt }
+                .distinctBy { "${it.song.id}_${it.playedAt / 5_000L}" }
+        } else {
+            records
+        }
+        val trimmed = base.take(600)
+        val json = gson.toJson(trimmed)
+        // Always write private app-sandbox shadow file first, then commit to encrypted SharedPreferences
+        writeShadowFileAtomic(historyShadowFile, json)
+        if (writeEncrypted(KEY_HISTORY, json, syncCommit = true)) {
+            lastHistoryDecryptFailed = false
+        }
     }
 
     fun getRecentSearches(): List<String> {
@@ -244,7 +303,7 @@ class LocalStorage(context: Context) {
                 spatialAudioMode = dspMode,
                 dacHighRes24BitEnabled = bool("dacHighRes24BitEnabled", true),
                 enhancerLevel = enhancer,
-                crossfadeSeconds = intVal("crossfadeSeconds", 3).coerceIn(0, 10),
+                crossfadeSeconds = intVal("crossfadeSeconds", 5).coerceIn(0, 10),
                 encryptedVaultDownloads = bool("encryptedVaultDownloads", true),
                 vaultPinHash = str("vaultPinHash", ""),
                 reconstructionQuality = runCatching {
@@ -255,14 +314,16 @@ class LocalStorage(context: Context) {
     }
 
     fun saveSettings(settings: UserSettings) {
-        writeEncrypted(KEY_SETTINGS, gson.toJson(settings))
+        writeEncrypted(KEY_SETTINGS, gson.toJson(settings), syncCommit = true)
     }
 
     fun clearHistoryAndAiData() {
+        lastHistoryDecryptFailed = false
+        runCatching { historyShadowFile.delete() }
         prefs.edit()
             .remove(KEY_HISTORY)
             .remove(KEY_SEARCHES)
-            .apply()
+            .commit()
     }
 
     enum class BackupImportStrategy {
