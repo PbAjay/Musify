@@ -47,6 +47,7 @@ import com.ajayrajesh.musify.player.SavedPlaybackSession
 import com.ajayrajesh.musify.data.StreamNetworkDiagnostics
 import com.ajayrajesh.musify.data.UniversalPlaylistImporter
 import com.ajayrajesh.musify.data.VerifiedStreamPinStore
+import com.ajayrajesh.musify.data.TrackVersionMatcher
 import com.ajayrajesh.musify.insights.MusifyWrappedEngine
 import com.ajayrajesh.musify.widget.MusifyWidgetSnapshot
 import com.ajayrajesh.musify.widget.MusifyWidgetStateStore
@@ -386,7 +387,9 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     @Volatile private var crossfadeOutgoingSong: Song? = null
     private val playRequestSeq = AtomicLong(0L)
     private var crossfadePrefetchedForId: String? = null
+    private var crossfadeTailPreppedForId: String? = null
     private var activeTrackId: String? = null
+    private var checkpointedHistoryForTrackId: String? = null
     private var trackWallStartMs: Long = 0L
     private var accumulatedActiveMs: Long = 0L
     private var lastTickSampleMs: Long = 0L
@@ -442,9 +445,11 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private fun handlePlayerError(message: String) {
         val song = _playerState.value.currentSong ?: return
         val reqToken = playRequestSeq.get()
-        val resumePositionMs = playerController.currentPositionMs().coerceAtLeast(0L)
+        val rawResumePos = playerController.currentPositionMs().coerceAtLeast(0L)
+        val resumePositionMs = if (rawResumePos < 4_000L) 0L else rawResumePos
         playbackClockStallDetector.reset()
-        // Never leave the main player muted if an error strikes during a crossfade handoff.
+        // Never leave the main player muted or track-switch flag stuck if an error strikes during a switch/crossfade.
+        MusifyPlaybackBridge.isTrackSwitching = false
         fadeInJob?.cancel()
         fadeInJob = null
         crossfadeTailPending = false
@@ -671,20 +676,19 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     private fun isNetworkAvailable(): Boolean = try {
         val cm = getApplication<Application>().getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
-        caps != null &&
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        // Doze / screen-off frequently drops NET_CAPABILITY_VALIDATED transiently even while audio sockets work.
+        // Checking NET_CAPABILITY_INTERNET prevents background playback from dying unnecessarily at night.
+        caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     } catch (_: Exception) {
-        true // can't tell -> assume online so behaviour matches the old logic
+        true
     }
 
     private fun skipAfterUnplayable(song: Song) {
-        // Offline / no route is not a bad track: don't burn through the queue, stay on this song.
         if (song.localUri.isBlank() && !isNetworkAvailable()) {
             _snackbarMessage.value = "No internet connection. Playback paused - tap play when you're back online."
             return
         }
-        if (consecutiveUnplayableSkips >= 6) {
+        if (consecutiveUnplayableSkips >= 10) {
             consecutiveUnplayableSkips = 0
             return
         }
@@ -733,7 +737,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 queueContext = merged,
                 contextLabel = _playerState.value.playingFromContext,
                 lockToPlaylist = isQueueLockedToPlaylist,
-                isAutoCrossfade = isAutoCrossfade
+                isAutoCrossfade = isAutoCrossfade,
+                isUserExplicitSelection = false
             )
         }
     }
@@ -1632,6 +1637,11 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                         val delta = (now - lastTickSampleMs).coerceIn(0L, 1_500L)
                         val maxCap = if (dur > 0L) dur else 600_000L
                         accumulatedActiveMs = (accumulatedActiveMs + delta).coerceAtMost(maxCap)
+                        // Checkpoint active listen at >= 12s so swiping the app away NEVER loses TasteEngine history!
+                        if (accumulatedActiveMs >= 12_000L && checkpointedHistoryForTrackId != state.currentSong.id) {
+                            checkpointedHistoryForTrackId = state.currentSong.id
+                            recordCurrentTrackEngagement(completed = false, isCheckpoint = true)
+                        }
                     }
                     lastTickSampleMs = now
 
@@ -1670,11 +1680,23 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                     if (cfSec > 0 && playingNow && !state.isLoadingStream && dur > (cfSec * 1800L) && state.repeatMode != RepeatModeState.ONE) {
                         val remainingMs = (dur - pos).coerceAtLeast(0L)
                         val cfMs = cfSec * 1000L
-                        if (remainingMs <= cfMs + 7_000L && crossfadePrefetchedForId != state.currentSong.id) {
+                        if (remainingMs <= cfMs + 12_000L && crossfadePrefetchedForId != state.currentSong.id) {
                             crossfadePrefetchedForId = state.currentSong.id
-                            schedulePrefetchNext()
+                            schedulePrefetchNext(immediate = true)
                         }
-                        if (remainingMs in 1L..(cfMs + crossfadeTailLeadMs) && crossfadeTriggeredForId != state.currentSong.id) {
+                        // Pre-buffer the tail player EARLY (6.5s ahead of crossfade start) parked cleanly at (dur - cfMs)
+                        // so it is 100% STATE_READY before crossfade begins — ZERO 1-2s blank silence gap!
+                        val outgoingUrl = lastPlayedStreamUrl
+                        if (!outgoingUrl.isNullOrBlank() &&
+                            remainingMs <= cfMs + 6_500L &&
+                            remainingMs > cfMs + 1_200L &&
+                            crossfadeTailPreppedForId != state.currentSong.id
+                        ) {
+                            crossfadeTailPreppedForId = state.currentSong.id
+                            val parkPos = (dur - cfMs).coerceAtLeast(pos + 1_500L)
+                            playerController.prepareCrossfadeTail(outgoingUrl, parkPos)
+                        }
+                        if (remainingMs in 1L..(cfMs + 350L) && crossfadeTriggeredForId != state.currentSong.id) {
                             crossfadeTriggeredForId = state.currentSong.id
                             beginOverlapCrossfade(cfMs, dur)
                         } else if (!inHandoff && fadeInJob?.isActive != true && crossfadeOutJob?.isActive != true) {
@@ -1684,9 +1706,11 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                         playerController.setVolume(1f)
                     }
 
+                    val activeMediaId = playerController.currentMediaId()
+                    val isSyncedToCurrent = activeMediaId == null || activeMediaId == state.currentSong.id
                     _playerState.update {
-                        if (it.isLoadingStream) {
-                            it.copy(durationMs = if (dur > 0L) dur else it.durationMs)
+                        if (it.isLoadingStream || !isSyncedToCurrent) {
+                            it.copy(durationMs = if (dur > 0L && isSyncedToCurrent) dur else it.durationMs)
                         } else {
                             it.copy(
                                 positionMs = pos,
@@ -1719,52 +1743,62 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
      */
     private fun beginOverlapCrossfade(cfMs: Long, durMs: Long) {
         val outgoingUrl = lastPlayedStreamUrl?.takeIf { it.isNotBlank() } ?: return
+        val curSong = _playerState.value.currentSong
         crossfadeOutJob?.cancel()
         crossfadeOutJob = null
-        crossfadeOutgoingSong = _playerState.value.currentSong
+        crossfadeOutgoingSong = curSong
         crossfadeOutgoingDurMs = durMs
         crossfadeTailPending = true
         crossfadeHandoffUntilMs = android.os.SystemClock.elapsedRealtime() + 15_000L
-        playerController.prepareCrossfadeTail(outgoingUrl, playerController.currentPositionMs() + crossfadeTailLeadMs)
-        Log.d("MusifyCrossfade", "overlap crossfade start: cf=${cfMs}ms remaining=${durMs - playerController.currentPositionMs()}ms")
+        // Reuse already pre-buffered tail player if ready; otherwise prepare it cleanly now.
+        if (crossfadeTailPreppedForId != curSong?.id || !playerController.crossfadeTailReady()) {
+            val curPos = playerController.rawPositionMs()
+            playerController.prepareCrossfadeTail(outgoingUrl, (curPos + 600L).coerceAtMost((durMs - 800L).coerceAtLeast(0L)))
+        }
+        Log.d("MusifyCrossfade", "overlap crossfade start: cf=${cfMs}ms remaining=${durMs - playerController.rawPositionMs()}ms")
         onTrackCompleted(isCrossfadeTransition = true)
     }
 
     /**
-     * Called (suspending) just before the main player swaps to the incoming track: aligns the tail
-     * player with where the ending track is right now, starts it, and mutes the main player's copy so the
-     * listener hears one continuous ending track that fades out while the new one fades in.
+     * Zero-gap handoff: waits for the pre-buffered tail player to be ready, lets the main player reach
+     * the tail's parked position (NEVER calling seekTo right before playback, which caused 1-2s rebuffer silence!),
+     * starts the tail player, confirms it is actively producing audio, and ONLY THEN mutes/swaps the main player.
      */
-    private suspend fun startCrossfadeTailForSwap(isStillCurrent: () -> Boolean) {
-        if (!crossfadeTailPending) return
+    private suspend fun startCrossfadeTailForSwap(isStillCurrent: () -> Boolean): Boolean {
+        if (!crossfadeTailPending) return false
         crossfadeTailPending = false
         try {
             var waited = 0
-            while (!playerController.crossfadeTailReady() && waited < 30) {
+            while (!playerController.crossfadeTailReady() && waited < 20) {
                 delay(40L)
                 waited++
             }
             if (!playerController.crossfadeTailReady() || !isStillCurrent()) {
                 playerController.cancelCrossfadeTail()
-                return
+                return false
             }
-            var outgoingPos = playerController.currentPositionMs()
+            var outgoingPos = playerController.rawPositionMs()
             val tailPos = playerController.crossfadeTailPositionMs()
-            if (tailPos > outgoingPos) {
-                // Tail is parked slightly ahead: let the main player catch up, then both are in sync.
-                delay((tailPos - outgoingPos).coerceAtMost(1_500L))
-                outgoingPos = playerController.currentPositionMs()
+            if (tailPos > outgoingPos + 40L) {
+                val catchUpMs = (tailPos - outgoingPos).coerceAtMost(1_400L)
+                delay(catchUpMs)
+                outgoingPos = playerController.rawPositionMs()
             }
-            val remainingMs = crossfadeOutgoingDurMs - outgoingPos
-            if (remainingMs < 600L || !isStillCurrent()) {
+            val remainingMs = (crossfadeOutgoingDurMs - outgoingPos).coerceAtLeast(0L)
+            if (remainingMs < 500L || !isStillCurrent()) {
                 playerController.cancelCrossfadeTail()
-                return
+                return false
             }
-            if (kotlin.math.abs(playerController.crossfadeTailPositionMs() - outgoingPos) > 80L) {
-                playerController.seekCrossfadeTail(outgoingPos)
-            }
+            // Start tail player WITHOUT seeking (avoiding STATE_BUFFERING silence cut!)
             playerController.startCrossfadeTailFade(remainingMs.coerceAtMost(12_000L))
-            playerController.setVolume(0f) // main player's copy of the ending track goes silent; the tail carries it
+            // Wait briefly for tail AudioTrack to actually begin playing before muting the main player
+            var playWait = 0
+            while (!playerController.crossfadeTailIsPlaying() && playWait < 8) {
+                delay(25L)
+                playWait++
+            }
+            playerController.setVolume(0f)
+            return true
         } catch (e: CancellationException) {
             playerController.cancelCrossfadeTail()
             playerController.setVolume(1f)
@@ -1772,6 +1806,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         } catch (_: Exception) {
             playerController.cancelCrossfadeTail()
             playerController.setVolume(1f)
+            return false
         }
     }
 
@@ -1946,26 +1981,33 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun schedulePrefetchNext() {
+    private fun schedulePrefetchNext(immediate: Boolean = false) {
         prefetchJob?.cancel()
         if (isDataSaverActive()) return
         prefetchJob = viewModelScope.launch {
-            delay(2500L)
+            if (!immediate) delay(900L)
             val state = _playerState.value
             val queue = state.queue
             if (queue.size < 2) return@launch
-            val next = if (state.shuffleEnabled) {
+            val upcomingToWarm = if (state.shuffleEnabled) {
                 val pick = queue.filterIndexed { idx, _ -> idx != state.currentIndex }.randomOrNull()
                 plannedShuffleNextId = pick?.id
-                pick
+                listOfNotNull(pick)
             } else {
                 plannedShuffleNextId = null
-                queue.getOrNull(state.currentIndex + 1)
-                    ?: if (state.repeatMode == RepeatModeState.ALL) queue.firstOrNull() else null
+                buildList {
+                    for (offset in 1..3) {
+                        val candidate = queue.getOrNull(state.currentIndex + offset)
+                            ?: if (offset == 1 && state.repeatMode == RepeatModeState.ALL) queue.firstOrNull() else null
+                        if (candidate != null) add(candidate)
+                    }
+                }
             }
-            if (next != null && next.localUri.isBlank()) {
-                ytRepo.prefetch(next)
-                playerController.prefetchArtwork(next.thumbnailUrl)
+            if (upcomingToWarm.isNotEmpty()) {
+                ytRepo.prefetchBatch(upcomingToWarm)
+                upcomingToWarm.firstOrNull()?.takeIf { it.localUri.isBlank() }?.let { firstNext ->
+                    playerController.prefetchArtwork(firstNext.thumbnailUrl)
+                }
             }
         }
     }
@@ -2650,12 +2692,15 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         queueContext: List<Song> = emptyList(),
         contextLabel: String = "Musify",
         lockToPlaylist: Boolean = false,
-        isAutoCrossfade: Boolean = false
+        isAutoCrossfade: Boolean = false,
+        isUserExplicitSelection: Boolean = !isAutoCrossfade
     ) {
         val reqToken = playRequestSeq.incrementAndGet()
         recordCurrentTrackEngagement(completed = false)
         crossfadeTriggeredForId = null
         crossfadePrefetchedForId = null
+        crossfadeTailPreppedForId = null
+        checkpointedHistoryForTrackId = null
         dynamicPreloadedForId = null
         lastErrorRetryTrackId = null
         errorRetryCountForTrack = 0
@@ -2774,8 +2819,10 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 trackWallStartMs = System.currentTimeMillis()
                 lastTickSampleMs = trackWallStartMs
-                val startVol = if (isAutoCrossfade && _settings.value.crossfadeSeconds > 0) 0.05f else 1f
-                startCrossfadeTailForSwap { playRequestSeq.get() == reqToken }
+                val tailActive = startCrossfadeTailForSwap { playRequestSeq.get() == reqToken }
+                val startVol = if (isAutoCrossfade && _settings.value.crossfadeSeconds > 0) {
+                    if (tailActive) 0.08f else 0.35f
+                } else 1f
                 playerController.playAudioStream(song, song.localUri, song.thumbnailUrl, initialVolume = startVol)
                 playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
                 triggerFadeInIfCrossfadeEnabled(isAutoCrossfade = isAutoCrossfade, trackId = song.id)
@@ -2788,7 +2835,9 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             val offlineItem = _downloadedTracks.value.firstOrNull { it.song.id == song.id }
                 ?: _downloadedTracks.value.firstOrNull { dl ->
                     val dlNorm = dl.song.title.substringBefore("(").substringBefore("[").trim().lowercase()
-                    dlNorm == normTitle && dlNorm.length >= 4 &&
+                    val artistMatches = song.artist.isBlank() || dl.song.artist.isBlank() ||
+                        TrackVersionMatcher.tokenSimilarity(song.artist, dl.song.artist) >= 0.45
+                    dlNorm == normTitle && dlNorm.length >= 5 && artistMatches &&
                         (song.durationSec <= 0L || dl.song.durationSec <= 0L || kotlin.math.abs(song.durationSec - dl.song.durationSec) <= 8L)
                 }
             if (offlineItem != null && songDownloader.isPlayableLocally(offlineItem.mediaStoreUri)) {
@@ -2817,8 +2866,10 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 trackWallStartMs = System.currentTimeMillis()
                 lastTickSampleMs = trackWallStartMs
-                val startVol = if (isAutoCrossfade && _settings.value.crossfadeSeconds > 0) 0.05f else 1f
-                startCrossfadeTailForSwap { playRequestSeq.get() == reqToken }
+                val tailActive = startCrossfadeTailForSwap { playRequestSeq.get() == reqToken }
+                val startVol = if (isAutoCrossfade && _settings.value.crossfadeSeconds > 0) {
+                    if (tailActive) 0.08f else 0.35f
+                } else 1f
                 playerController.playAudioStream(offlineItem.song, offlineItem.mediaStoreUri, offlineItem.song.thumbnailUrl, initialVolume = startVol)
                 playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
                 triggerFadeInIfCrossfadeEnabled(isAutoCrossfade = isAutoCrossfade, trackId = offlineItem.song.id)
@@ -2837,8 +2888,10 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                     applyGenuineServerFlacState(song, serverMatch)
                     trackWallStartMs = System.currentTimeMillis()
                     lastTickSampleMs = trackWallStartMs
-                    val startVol = if (isAutoCrossfade && _settings.value.crossfadeSeconds > 0) 0.05f else 1f
-                    startCrossfadeTailForSwap { playRequestSeq.get() == reqToken }
+                    val tailActive = startCrossfadeTailForSwap { playRequestSeq.get() == reqToken }
+                    val startVol = if (isAutoCrossfade && _settings.value.crossfadeSeconds > 0) {
+                        if (tailActive) 0.08f else 0.35f
+                    } else 1f
                     playerController.playAudioStream(song, serverMatch.streamUrl, song.thumbnailUrl, initialVolume = startVol)
                     playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
                     triggerFadeInIfCrossfadeEnabled(isAutoCrossfade = isAutoCrossfade, trackId = song.id)
@@ -2879,8 +2932,10 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     trackWallStartMs = System.currentTimeMillis()
                     lastTickSampleMs = trackWallStartMs
-                    val startVol = if (isAutoCrossfade && _settings.value.crossfadeSeconds > 0) 0.05f else 1f
-                    startCrossfadeTailForSwap { playRequestSeq.get() == reqToken }
+                    val tailActive = startCrossfadeTailForSwap { playRequestSeq.get() == reqToken }
+                    val startVol = if (isAutoCrossfade && _settings.value.crossfadeSeconds > 0) {
+                        if (tailActive) 0.08f else 0.35f
+                    } else 1f
                     playerController.playAudioStream(flacSong, flacUri, song.thumbnailUrl, initialVolume = startVol)
                     playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
                     triggerFadeInIfCrossfadeEnabled(isAutoCrossfade = isAutoCrossfade, trackId = song.id)
@@ -2898,22 +2953,47 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
                 streamClientHealth.recordSuccess("PRIMARY_STREAM")
             } else {
                 streamClientHealth.recordFailure("PRIMARY_STREAM")
-                // Unified recovery: automatically try fresh mirror rescue before skipping!
-                resolved = ytRepo.extractFreshAudioStream(song, quality, excludeUrl = null, forceMirrorRescue = true)
+                // Retry the EXACT same videoId via alternate Innertube clients BEFORE ever considering mirror rescue!
+                resolved = ytRepo.extractFreshAudioStream(
+                    song = song,
+                    quality = quality,
+                    excludeUrl = null,
+                    forceMirrorRescue = false,
+                    skipNewPipe = true,
+                    allowMirrorRescue = false
+                )
                 if (playRequestSeq.get() != reqToken) return@launch
                 if (resolved != null) {
-                    streamClientHealth.recordSuccess("MIRROR_RESCUE")
+                    streamClientHealth.recordSuccess("INNERTUBE_EXACT")
                 } else {
-                    streamClientHealth.recordFailure("MIRROR_RESCUE")
+                    // Only if the original videoId is dead across all clients, try strictly dual-verified mirror rescue.
+                    resolved = ytRepo.extractFreshAudioStream(
+                        song = song,
+                        quality = quality,
+                        excludeUrl = null,
+                        forceMirrorRescue = true
+                    )
+                    if (playRequestSeq.get() != reqToken) return@launch
+                    if (resolved != null) {
+                        streamClientHealth.recordSuccess("MIRROR_RESCUE")
+                    } else {
+                        streamClientHealth.recordFailure("MIRROR_RESCUE")
+                    }
                 }
             }
             if (playRequestSeq.get() != reqToken) return@launch
             if (resolved == null) {
+                MusifyPlaybackBridge.isTrackSwitching = false
                 playerController.cancelCrossfadeTail()
                 playerController.setVolume(1f)
                 _playerState.update { it.copy(isLoadingStream = false, isPlaying = false, crossfade = CrossfadeUiState()) }
-                _snackbarMessage.value = "Skipping unavailable track '${song.title}'..."
-                skipAfterUnplayable(song)
+                if (isUserExplicitSelection) {
+                    // User tapped this specific song — never hijack to an unrelated song!
+                    _snackbarMessage.value = "Couldn't load '${song.title}' right now. Tap play to retry."
+                } else {
+                    _snackbarMessage.value = "Skipping unavailable track '${song.title}'..."
+                    skipAfterUnplayable(song)
+                }
                 return@launch
             }
             lastPlayedStreamUrl = resolved.streamUrl
@@ -2978,8 +3058,10 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             trackWallStartMs = System.currentTimeMillis()
             lastTickSampleMs = trackWallStartMs
             if (playRequestSeq.get() != reqToken) return@launch
-            val startVol = if (isAutoCrossfade && _settings.value.crossfadeSeconds > 0) 0.05f else 1f
-            startCrossfadeTailForSwap { playRequestSeq.get() == reqToken }
+            val tailActive = startCrossfadeTailForSwap { playRequestSeq.get() == reqToken }
+            val startVol = if (isAutoCrossfade && _settings.value.crossfadeSeconds > 0) {
+                if (tailActive) 0.08f else 0.35f
+            } else 1f
             playerController.playAudioStream(enrichedSong, resolved.streamUrl, song.thumbnailUrl, initialVolume = startVol)
             playerController.setPlaybackSpeedAndPitch(_audioFx.value.speed, _audioFx.value.pitch)
             triggerFadeInIfCrossfadeEnabled(isAutoCrossfade = isAutoCrossfade, trackId = resolved.song.id)
@@ -3001,11 +3083,16 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
           } catch (e: CancellationException) {
               throw e
           } catch (e: Exception) {
+              MusifyPlaybackBridge.isTrackSwitching = false
               playerController.cancelCrossfadeTail()
               playerController.setVolume(1f)
               _playerState.update { it.copy(isLoadingStream = false, isPlaying = false, crossfade = CrossfadeUiState()) }
-              _snackbarMessage.value = "Skipping '${song.title}' — trying next track..."
-              skipAfterUnplayable(song)
+              if (isUserExplicitSelection) {
+                  _snackbarMessage.value = "Couldn't load '${song.title}' right now. Tap play to retry."
+              } else {
+                  _snackbarMessage.value = "Skipping '${song.title}' — trying next track..."
+                  skipAfterUnplayable(song)
+              }
           }
         }
     }
@@ -3117,7 +3204,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             queueContext = queue,
             contextLabel = state.playingFromContext,
             lockToPlaylist = isQueueLockedToPlaylist,
-            isAutoCrossfade = isAutoCrossfade
+            isAutoCrossfade = isAutoCrossfade,
+            isUserExplicitSelection = !isAutoCrossfade
         )
     }
 
@@ -3179,7 +3267,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun recordCurrentTrackEngagement(completed: Boolean) {
+    private fun recordCurrentTrackEngagement(completed: Boolean, isCheckpoint: Boolean = false) {
         if (_settings.value.privateSession) return
         val current = _playerState.value.currentSong ?: return
         if (activeTrackId != current.id) return
@@ -3197,7 +3285,8 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
 
         if (!completed && listenedMs < 4_000L) return
 
-        val skippedEarly = !completed && listenedMs in 1_000L..25_000L && (listenedMs.toFloat() / maxTrackMs.coerceAtLeast(1L)) < 0.20f
+        val skippedEarly = !isCheckpoint && !completed && listenedMs in 1_000L..25_000L &&
+            (listenedMs.toFloat() / maxTrackMs.coerceAtLeast(1L)) < 0.20f
 
         val record = ListeningRecord(
             song = current,
@@ -3207,16 +3296,38 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
             skippedEarly = skippedEarly
         )
 
-        accumulatedActiveMs = 0L
-        trackWallStartMs = 0L
+        if (!isCheckpoint) {
+            accumulatedActiveMs = 0L
+            trackWallStartMs = 0L
+        }
 
-        val updated = listOf(record) + _history.value
+        val prev = _history.value
+        // If we already checkpointed this same song play within the last 10 minutes, update that top entry in-place instead of duplicating!
+        val updated = if (prev.isNotEmpty() && prev.first().song.id == current.id && (now - prev.first().playedAt) < 600_000L) {
+            val merged = record.copy(
+                listenedMs = maxOf(prev.first().listenedMs, record.listenedMs),
+                completed = prev.first().completed || record.completed,
+                skippedEarly = if (prev.first().completed || record.completed) false else record.skippedEarly
+            )
+            listOf(merged) + prev.drop(1)
+        } else {
+            listOf(record) + prev
+        }
         _history.value = updated
         storage.saveHistory(updated)
         scheduleExternalBackupSync()
         if (_settings.value.personalAiEnabled) {
             recomputeTasteProfile()
             refreshLiveMixesOnly()
+        }
+    }
+
+    /** Called from MainActivity.ON_STOP and ViewModel.onCleared() so history & queue survive app swipe-kill. */
+    fun flushPlaybackState() {
+        recordCurrentTrackEngagement(completed = false, isCheckpoint = true)
+        val st = _playerState.value
+        st.currentSong?.let { cur ->
+            persistentQueueStore.saveSession(cur, st.queue, st.currentIndex, st.positionMs, st.playingFromContext)
         }
     }
 
@@ -3832,6 +3943,7 @@ class MusifyViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        flushPlaybackState()
         super.onCleared()
         losslessUpgradeJob?.cancel()
         reconstructionJob?.cancel()
