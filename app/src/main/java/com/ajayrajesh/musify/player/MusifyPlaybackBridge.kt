@@ -9,6 +9,7 @@ object MusifyPlaybackBridge {
 
     @Volatile var isCurrentSongLiked: Boolean = false
     @Volatile var isShuffleEnabled: Boolean = false
+    @Volatile var isTrackSwitching: Boolean = false
     @Volatile var onNotificationButtonsUpdated: (() -> Unit)? = null
     @Volatile var onMetadataRefreshRequested: (() -> Unit)? = null
 
