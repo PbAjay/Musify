@@ -402,13 +402,29 @@ class TasteEngine {
                 val isSameAsCurrent = currentArtist.isNotBlank() && candArtistLower == currentArtist
                 val hasMusicalMatch = sharedGenre != null || sharedEmotion != null
 
+                val currentLangTags = currentGenres.filter { it in LANGUAGE_TAGS }.toSet()
+                val candLangTags = candSignals.typeAndGenre.filter { it in LANGUAGE_TAGS }.toSet()
+                val sharesLanguage = currentLangTags.isNotEmpty() && candLangTags.any { it in currentLangTags }
+                val conflictsLanguage = currentLangTags.isNotEmpty() && candLangTags.isNotEmpty() && !sharesLanguage
+
+                if (sharesLanguage) {
+                    similarityScore += 14.0
+                } else if (conflictsLanguage) {
+                    // Strongly demote off-language unrelated tracks so they don't hijack Up Next
+                    similarityScore -= 14.0
+                }
+
                 if (!isSameAsCurrent && hasMusicalMatch) {
                     // Strong boost for DIFFERENT artist sharing the same musical vibe/style!
                     similarityScore += 16.0
                     diversityScore += 9.5
                 } else if (isSameAsCurrent) {
-                    // Penalize immediate same-artist repetition so AI mixes explore broadly
-                    diversityScore -= 18.0
+                    // Mild penalty only (the diversity scheduler already enforces maxConsecutiveSameArtist = 1),
+                    // so related same-artist tracks are NEVER pushed below zero-relevance unrelated songs!
+                    diversityScore -= 4.5
+                } else if (!hasMusicalMatch && !sharesLanguage && rawArtistPref < 1.0 && rawDirectorPref < 1.0) {
+                    // Unrelated track with zero genre, emotion, language, artist, or director link
+                    similarityScore -= 10.0
                 }
 
                 // Fresh artist discovery bonus if not heavily played recently
@@ -1045,6 +1061,11 @@ class TasteEngine {
         )
         return known.any { lower.contains(it) }
     }
+
+    private val LANGUAGE_TAGS = setOf(
+        "malayalam", "tamil", "hindi", "telugu", "kannada", "punjabi",
+        "english", "korean", "k-pop", "spanish", "arabic", "bengali", "marathi"
+    )
 
     private fun extractArtists(artistField: String): List<String> =
         artistField
