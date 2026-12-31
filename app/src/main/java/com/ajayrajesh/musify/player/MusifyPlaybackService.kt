@@ -48,8 +48,11 @@ class MusifyPlaybackService : MediaSessionService() {
     private val notificationRefreshRunnable = Runnable {
         mediaSession?.let { session ->
             val p = session.player
-            if (p.mediaItemCount == 0 || p.playbackState == Player.STATE_IDLE) return@let
-            val needForeground = p.isPlaying || (p.playWhenReady && p.playbackState == Player.STATE_BUFFERING)
+            if (p.mediaItemCount == 0) return@let
+            if (p.playbackState == Player.STATE_IDLE && !MusifyPlaybackBridge.isTrackSwitching) return@let
+            val needForeground = p.isPlaying ||
+                MusifyPlaybackBridge.isTrackSwitching ||
+                (p.playWhenReady && p.playbackState == Player.STATE_BUFFERING)
             runCatching { onUpdateNotification(session, needForeground) }
                 .onFailure { Log.w("MusifyService", "Notification update skipped: ${it.message}") }
         }
@@ -363,6 +366,7 @@ class MusifyPlaybackService : MediaSessionService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = mediaSession?.player
+        if (MusifyPlaybackBridge.isTrackSwitching) return
         if (player == null ||
             player.mediaItemCount == 0 ||
             player.playbackState == Player.STATE_IDLE ||
